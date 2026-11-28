@@ -588,11 +588,15 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setColor(0xFF0A081A.toInt())
-            .setColorized(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openIntent)
+
+        if (copy.statusBadge.endsWith("已连接")) {
+            builder.setColorized(false).setColor(android.graphics.Color.TRANSPARENT)
+        } else {
+            builder.setColor(0xFF0A081A.toInt()).setColorized(true)
+        }
 
         val customViewsBuilt = runCatching {
             val compactRv = notificationRenderer.buildCompactRemoteViews(this, copy, elapsedAnimSec, stopIntent)

@@ -122,6 +122,14 @@ internal class VpnNotificationRenderer {
         elapsedAnimSec: Float,
         stopIntent: PendingIntent
     ): RemoteViews {
+        if (isConnectedTube(copy)) {
+            return RemoteViews(context.packageName, R.layout.notification_vpn_tube_compact).apply {
+                setTextViewText(R.id.tv_title, copy.compactTitle)
+                setTextViewText(R.id.tv_stats, copy.speedLine)
+                setTextViewText(R.id.btn_disconnect, copy.compactActionLabel)
+                setOnClickPendingIntent(R.id.btn_disconnect, stopIntent)
+            }
+        }
         val bg = renderGlassBackdropBitmap(
             widthPx = COMPACT_BMP_WIDTH,
             heightPx = COMPACT_BMP_HEIGHT,
@@ -148,6 +156,16 @@ internal class VpnNotificationRenderer {
         elapsedAnimSec: Float,
         stopIntent: PendingIntent
     ): RemoteViews {
+        if (isConnectedTube(copy)) {
+            return RemoteViews(context.packageName, R.layout.notification_vpn_tube).apply {
+                setTextViewText(R.id.tv_title, copy.expandedTitle)
+                setTextViewText(R.id.tv_status_badge, copy.statusBadge)
+                setTextViewText(R.id.tv_stats, copy.speedLine)
+                setTextViewText(R.id.tv_subtitle, copy.footerSubtitle)
+                setTextViewText(R.id.btn_disconnect, copy.actionLabel)
+                setOnClickPendingIntent(R.id.btn_disconnect, stopIntent)
+            }
+        }
         val bg = renderGlassBackdropBitmap(
             widthPx = EXPANDED_BMP_WIDTH,
             heightPx = EXPANDED_BMP_HEIGHT,
@@ -168,6 +186,10 @@ internal class VpnNotificationRenderer {
             setTextViewText(R.id.btn_disconnect, copy.actionLabel)
             setOnClickPendingIntent(R.id.btn_disconnect, stopIntent)
         }
+    }
+
+    private fun isConnectedTube(copy: VpnNotificationCopy): Boolean {
+        return copy.statusBadge.endsWith("已连接")
     }
 
     internal fun renderGlassBackdropBitmap(
