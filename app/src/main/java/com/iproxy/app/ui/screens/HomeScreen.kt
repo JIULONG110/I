@@ -53,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -101,7 +100,7 @@ import com.iproxy.app.ui.theme.WarningAmber
 import kotlinx.coroutines.delay
 
 /**
- * 首页连接仪表盘：全矢量 3D 实体玻璃反应舱试管（无静态图、开关两态一致高亮且内部不置图标文字）+ 实时网速 + 当前节点 + 分流卡
+ * 首页连接仪表盘：竖直玻璃试管循环视频 + 实时网速 + 当前节点 + 分流卡
  */
 @Composable
 fun HomeScreen(
@@ -155,7 +154,7 @@ fun HomeScreen(
         ) {
             Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 24.dp))
 
-            // 中央纯矢量 3D 竖直实体玻璃试管 + 580 细 & 78 流光高速上冲粒子（开关两态亮度与动效一致，内部无文字与图标）
+            // 中央竖直玻璃试管视频：无声无缝循环，黑底裁进胶囊，点击仍切换连接
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -272,10 +271,7 @@ fun HomeScreen(
 }
 
 /**
- * 1:1 复刻 6 秒预览视频的高级 3D 竖直实体玻璃试管：
- * - 完整半圆端头竖直试管造型，略压暗的深紫-靛黑内底色
- * - 内部高速上冲 580 颗细微流光火花 + 78 颗较大景深流光粒子（紫/洋红/电蓝饱和色彩 + 粉白/青色亮芯）
- * - 多层石英玻璃纵肋高光、顶部弯月折射与底部冰青/洋红焦散环边；粒子仅留在试管腔内，两态亮度一致且无内部图标文字
+ * 首页竖直玻璃试管：同一位置播放裁好的无声循环视频，点击热区不变。
  */
 @Composable
 private fun ReactorHeroCylinder(
@@ -283,7 +279,6 @@ private fun ReactorHeroCylinder(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val reduceMotion = rememberReduceMotionState()
     val stateLabel = when (status) {
         VpnStatus.CONNECTED -> "已连接"
         VpnStatus.CONNECTING -> "连接中"
@@ -294,158 +289,16 @@ private fun ReactorHeroCylinder(
 
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val tubeHeight = (maxHeight * 0.94f).coerceIn(216.dp, 286.dp)
-        val tubeWidth = (tubeHeight * 0.295f).coerceIn(68.dp, 86.dp)
+        val tubeWidth = tubeHeight * (252f / 728f)
 
-        // 1. 竖直实体玻璃试管主体 + 580 细 + 78 流光高速上冲粒子
         Box(
             modifier = Modifier
                 .size(width = tubeWidth, height = tubeHeight)
                 .clip(CircleShape)
         ) {
-            // 略压暗的深紫靛蓝内腔体底板与内部聚焦等离子光柱
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 1f || h <= 1f) return@Canvas
-                val capR = CornerRadius(w * 0.5f, w * 0.5f)
-
-                // 略压暗的深邃宇宙紫-靛蓝玻璃基底（保持高饱和粒子色彩浓、轮廓锐利）
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color(0xF80A0618),
-                        0.26f to Color(0xFC070512),
-                        0.68f to Color(0xFC0B071D),
-                        0.90f to Color(0xFA101032),
-                        1.0f to Color(0xFA070A1D)
-                    ),
-                    cornerRadius = capR
-                )
-
-                // 内部纵向紫/洋红/电蓝流光内核雾晕（仅留在管腔内中央，呈现饱满立体体光）
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x70E82EC8),
-                            Color(0x5C8430FF),
-                            Color(0x361D6BFF),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.5f, h * 0.54f),
-                        radius = (h * 0.44f).coerceAtLeast(1f)
-                    ),
-                    topLeft = Offset(w * 0.08f, h * 0.12f),
-                    size = Size(w * 0.84f, h * 0.78f)
-                )
-
-                // 底部上升流光聚焦点（激发底部粒子向上冲击感）
-                val bottomFocusRadius = (w * 0.76f).coerceAtLeast(1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x9C38D8FF),
-                            Color(0x6CE838CE),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.5f, h * 0.85f),
-                        radius = bottomFocusRadius
-                    ),
-                    radius = bottomFocusRadius,
-                    center = Offset(w * 0.5f, h * 0.85f)
-                )
-            }
-
-            // 管腔内部 580 细 + 78 大流光高速向上冲粒子（严格裁剪于玻璃内壁中）
-            BlueConstellationParticlesCanvas(
-                reduceMotion = reduceMotion,
-                isHeroTube = true,
-                intensity = 1.24f,
-                radiusScale = 1.0f,
-                columnConcentrated = true,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp, vertical = 5.dp)
-                    .clip(CircleShape)
-            )
-
-            // 前景 3D 厚壁石英玻璃管壳：左右高光折光肋条、顶部/底部半球盖弧高光与双层紫青立体外缘
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val r = w * 0.5f
-                val capCorner = CornerRadius(r, r)
-
-                // 圆柱左右壁厚立体折光纵肋（左侧粉紫高光白 + 右侧电青高光白）
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to Color(0x5EECE4FF),
-                        0.08f to Color(0x94FFFFFF),
-                        0.15f to Color(0x3DB97CFF),
-                        0.26f to Color.Transparent,
-                        0.74f to Color.Transparent,
-                        0.85f to Color(0x4745E2FF),
-                        0.92f to Color(0x9CFFFFFF),
-                        1.0f to Color(0x6678E6FF)
-                    ),
-                    cornerRadius = capCorner
-                )
-
-                // 上半球封头石英弯月玻璃高光弧
-                val topCapInset = 5.5.dp.toPx()
-                drawArc(
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xD6F6EEFF), Color(0x3D9D7EFF), Color.Transparent)
-                    ),
-                    startAngle = 198f,
-                    sweepAngle = 144f,
-                    useCenter = false,
-                    topLeft = Offset(topCapInset, topCapInset),
-                    size = Size(w - topCapInset * 2f, w - topCapInset * 2f),
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                // 下半球封头电青/洋红玻璃底边焦散反射弧
-                val botCapInset = 5.dp.toPx()
-                drawArc(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color(0x94E88DFF), Color(0xD64BEBFF), Color(0xA652D8FF))
-                    ),
-                    startAngle = 16f,
-                    sweepAngle = 148f,
-                    useCenter = false,
-                    topLeft = Offset(botCapInset, h - w + botCapInset),
-                    size = Size(w - botCapInset * 2f, w - botCapInset * 2f),
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                // 内缩 4dp 实体玻璃内壁描边（塑造厚玻璃壁纵深）
-                val bevelInset = 4.dp.toPx()
-                val innerW = (w - bevelInset * 2f).coerceAtLeast(4f)
-                val innerH = (h - bevelInset * 2f).coerceAtLeast(4f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color(0xB8F0E8FF),
-                        0.48f to Color(0x478A6FFF),
-                        1.0f to Color(0xA64AE4FF)
-                    ),
-                    topLeft = Offset(bevelInset, bevelInset),
-                    size = Size(innerW, innerH),
-                    cornerRadius = CornerRadius(innerW * 0.5f, innerW * 0.5f),
-                    style = Stroke(width = 1.05.dp.toPx())
-                )
-
-                // 最外层高饱和紫-青-粉白立体玻璃轮廓边框
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        0.0f to Color(0xEBF2EBFF),
-                        0.32f to Color(0xC29F5CFF),
-                        0.68f to Color(0xCCDA45DF),
-                        1.0f to Color(0xE64BE8FF)
-                    ),
-                    cornerRadius = capCorner,
-                    style = Stroke(width = 1.75.dp.toPx())
-                )
-            }
+            VerticalTubeLoop(modifier = Modifier.fillMaxSize())
         }
+
 
         // 2. 透明无障碍触控热区（仅响应点击触发真实连接/断开，内部不绘制任何图标或文字）
         val interactionSource = remember { MutableInteractionSource() }
