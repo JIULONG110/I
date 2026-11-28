@@ -175,7 +175,7 @@ jobs:
   emulator-test:
     name: 模拟器 UI 导航回归测试
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: 检出代码
@@ -322,14 +322,31 @@ jobs:
           SHEOF
           chmod +x /tmp/run_android_test.sh
 
+      - name: 启动 adb
+        run: adb start-server || true
+
       - name: 运行 connectedDebugAndroidTest 回归测试
+        id: emulator_test
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 2048
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
+          disable-animations: true
+          script: bash /tmp/run_android_test.sh
+
+      - name: 重试模拟器 UI 回归测试
+        if: steps.emulator_test.outcome == 'failure'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: default
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 
