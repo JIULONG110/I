@@ -19,8 +19,8 @@ android {
         applicationId = "com.iproxy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 110
-        versionName = "1.0.10"
+        versionCode = 109
+        versionName = "1.0.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -119,11 +119,6 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
-    }
-
-    androidResources {
-        // res/raw 里的玻璃管视频必须原样存放，MediaPlayer 才能循环播放
-        noCompress += "mp4"
     }
 
     packaging {
