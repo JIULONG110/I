@@ -16,6 +16,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.iproxy.app.R
+import com.iproxy.app.core.util.BestNodeSelector
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.core.util.ReconnectPolicy
@@ -28,9 +29,11 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
+import com.iproxy.app.data.repository.AppRepository
 import com.iproxy.app.ui.MainActivity
 import com.wgtunnel.hevtunnel.TProxyService
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +73,13 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     private var reconnectPreserveTun: Boolean = false
     private var plannedSwitch: Boolean = false
     private var userRequestedStop: Boolean = false
+    private var autoSwitchJob: Job? = null
+    private var probeJob: Job? = null
+    private var lastAutoSwitchMs: Long = 0L
+    private var lastAutoSwitchEvalMs: Long = 0L
+    private var baselineLatencyMs: Long? = null
+    private var badProbeStreak: Int = 0
+    private val reconnectEntries = mutableListOf<Long>()
     private val transitionLock = AtomicBoolean(false)
 
     override fun onCreate() {
@@ -223,6 +233,10 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     lastError = null
                 )
             )
+            // 连接时基线：当前节点的最近一次测速延迟，供运行中劣化探测比较；
+            // 从未测速则基线为空，只靠探测失败触发。
+            baselineLatencyMs = node.latencyMs
+            badProbeStreak = 0
             refreshTubeNotification(_runtimeState.value)
             startTrafficStatsPolling(settings.socksPort)
             IQuickTileService.requestTileSync(applicationContext)
@@ -407,6 +421,11 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             )
         )
         IQuickTileService.requestTileSync(applicationContext)
+        if (plannedSwitch) {
+            // 计划内切换（自动选节点）失败：不 stopSelf，留给切换流程恢复重连
+            CoreLogBuffer.w(TAG, "计划内切换失败，保留服务以恢复重连")
+            return
+        }
         stopSelf()
     }
 
@@ -494,12 +513,45 @@ class IVpnService : VpnService(), CoreCallbackHandler {
 
     /**
      * 看门狗入口：连接态下核心/隧道意外死亡时触发。
-     * 锁适用则进锁定态重连；只开了重连则无锁重启；都没开则按断开处理。
+     * 10 分钟内第 3 次意外断开且开了自动选节点时，先评估换节点，不直接进重连循环；
+     * 已有换节点评估在跑时同样由它收尾，这里不再另起重连循环。
+     * 否则走常规重连处理。
      */
     private fun handleUnexpectedDisconnect(reason: String) {
         if (userRequestedStop || plannedSwitch) return
         if (_runtimeState.value.status != VpnStatus.CONNECTED) return
+        recordReconnectEntry()
         val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
+        if (autoSwitchJob?.isActive == true) {
+            updateState(_runtimeState.value.copy(status = VpnStatus.CONNECTING, lastError = reason))
+            return
+        }
+        if (settings.autoSelectBestNode && shouldEvaluateAutoSwitch()) {
+            updateState(_runtimeState.value.copy(status = VpnStatus.CONNECTING, lastError = reason))
+            launchAutoSwitchEvaluation(reason)
+            return
+        }
+        beginReconnect(reason, settings)
+    }
+
+    /** 记录一次意外断开，供“10 分钟内重连 ≥ 3 次”触发换节点评估使用。 */
+    private fun recordReconnectEntry() {
+        val now = System.currentTimeMillis()
+        reconnectEntries.add(now)
+        reconnectEntries.removeAll { now - it > RECONNECT_COUNT_WINDOW_MS }
+    }
+
+    /** 是否到了评估换节点的时机：10 分钟内意外断开 ≥ 3 次，且距上次评估 ≥ 5 分钟。 */
+    private fun shouldEvaluateAutoSwitch(): Boolean {
+        if (reconnectEntries.size < RECONNECT_COUNT_THRESHOLD) return false
+        return System.currentTimeMillis() - lastAutoSwitchEvalMs >= BestNodeSelector.SWITCH_COOLDOWN_MS
+    }
+
+    /**
+     * 意外断开后的常规处理：没开重连则停服报错；开了网络锁且 TUN 还在则进锁定态重连；
+     * 否则无锁重连。锁的前提是 TUN 还开着——TUN 已关时锁不住，改走无锁重连。
+     */
+    private fun beginReconnect(reason: String, settings: AppSettings) {
         if (!settings.autoReconnect) {
             stopVpnTunnelSync()
             updateState(
@@ -512,7 +564,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             stopSelf()
             return
         }
-        if (settings.killSwitch && !settings.proxyOnlyMode) {
+        if (settings.killSwitch && !settings.proxyOnlyMode && vpnInterface != null) {
             enterLockedState(reason)
             startReconnectLoop(preserveTun = true)
             return
@@ -629,6 +681,99 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                         break
                     }
                 }
+
+                // 延迟劣化探测：每 60 次采样对当前节点做一次单点测速
+                if (sampleCount % LATENCY_PROBE_INTERVAL_SAMPLES == 0) {
+                    launchLatencyProbe()
+                }
+            }
+        }
+    }
+
+    /**
+     * 单点延迟探测：用测速最小配置对当前节点做一次真连接测速（无本地入站监听，
+     * 不会抢占运行中实例的 SOCKS 端口）。连续两次异常（失败，或比连接时基线
+     * 差 50% 以上）才触发换节点评估，单次抖动不触发。
+     */
+    private fun launchLatencyProbe() {
+        if (probeJob?.isActive == true) return
+        probeJob = serviceScope.launch {
+            val storage = AppStorage(applicationContext)
+            val settings = storage.readSettingsSnapshotSync()
+            if (!settings.autoSelectBestNode) return@launch
+            if (_runtimeState.value.status != VpnStatus.CONNECTED) return@launch
+            val allNodes = storage.readNodesSync()
+            val node = allNodes.firstOrNull { it.id == _runtimeState.value.activeNodeId }
+                ?: storage.getSelectedNodeSync() ?: return@launch
+            if (node.isGroupNode()) return@launch
+            val delayMs = runCatching {
+                val cfg = XrayConfigGenerator.generateSpeedTestConfig(node, settings, allNodes)
+                Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl)
+            }.getOrElse { -1L }
+            val baseline = baselineLatencyMs
+            val bad = delayMs <= 0 || (baseline != null && baseline > 0 && delayMs > baseline * 3 / 2)
+            if (!bad) {
+                badProbeStreak = 0
+                return@launch
+            }
+            badProbeStreak++
+            CoreLogBuffer.w(TAG, "当前节点延迟探测异常（延迟=${delayMs}ms，基线=${baseline}ms，连续 $badProbeStreak 次）")
+            if (badProbeStreak >= BAD_PROBE_STREAK_TO_TRIGGER) {
+                badProbeStreak = 0
+                launchAutoSwitchEvaluation("当前节点延迟劣化")
+            }
+        }
+    }
+
+    private fun launchAutoSwitchEvaluation(reason: String) {
+        if (autoSwitchJob?.isActive == true) return
+        autoSwitchJob = serviceScope.launch { runAutoSwitchEvaluation(reason) }
+    }
+
+    /**
+     * 换节点评估：全量测速后挑最优节点，满足“比当前快 30% 以上 + 冷却 5 分钟”才切。
+     * 切之前置 plannedSwitch，切换不触发网络锁；切完无论成败都清标志。
+     * 不切且隧道已死时，恢复常规重连流程。
+     */
+    private suspend fun runAutoSwitchEvaluation(reason: String) {
+        lastAutoSwitchEvalMs = System.currentTimeMillis()
+        var switched = false
+        try {
+            val storage = AppStorage(applicationContext)
+            val settings = storage.readSettingsSnapshotSync()
+            if (!settings.autoSelectBestNode) return
+            val currentNode = storage.getSelectedNodeSync() ?: return
+            if (currentNode.isGroupNode()) return
+            try {
+                AppRepository(applicationContext).measureNodesDelay()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 测速失败不中断评估：用已有延迟数据继续判断
+            }
+            val nodes = storage.readNodesSync()
+            val best = BestNodeSelector.pickBest(nodes) ?: return
+            val current = nodes.firstOrNull { it.id == currentNode.id } ?: currentNode
+            if (best.id == current.id) return
+            val now = System.currentTimeMillis()
+            if (!BestNodeSelector.shouldSwitch(current.latencyMs, best.latencyMs, lastAutoSwitchMs, now)) return
+            plannedSwitch = true
+            storage.setSelectedNodeIdSync(best.id)
+            startVpnTunnelInternal()
+            if (_runtimeState.value.status == VpnStatus.CONNECTED) {
+                switched = true
+                lastAutoSwitchMs = now
+                val note = "已自动切换到更优节点「${best.name}」（延迟 ${best.latencyMs} ms）"
+                updateState(_runtimeState.value.copy(lastAutoSwitchNote = note))
+                CoreLogBuffer.i(TAG, note)
+            }
+        } finally {
+            plannedSwitch = false
+            if (!switched) {
+                val st = _runtimeState.value.status
+                if (st != VpnStatus.CONNECTED && !userRequestedStop) {
+                    beginReconnect(reason, AppStorage(applicationContext).readSettingsSnapshotSync())
+                }
             }
         }
     }
@@ -639,6 +784,10 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         reconnectJob = null
         reconnectLoopActive = false
         reconnectPreserveTun = false
+        autoSwitchJob?.cancel()
+        autoSwitchJob = null
+        probeJob?.cancel()
+        probeJob = null
         serviceScope.launch {
             stopVpnTunnelSync(resetState = true)
             IQuickTileService.requestTileSync(applicationContext)
@@ -849,6 +998,10 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         private const val HEV_TASK_STACK_SIZE = 86016
         private const val STATS_POLL_INTERVAL_MS = 1000L
         private const val TUBE_TEXT_MIN_INTERVAL_MS = 2000L
+        private const val RECONNECT_COUNT_WINDOW_MS = 10 * 60 * 1000L
+        private const val RECONNECT_COUNT_THRESHOLD = 3
+        private const val LATENCY_PROBE_INTERVAL_SAMPLES = 60
+        private const val BAD_PROBE_STREAK_TO_TRIGGER = 2
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"
 
         internal fun buildHevTunnelConfigYaml(settings: AppSettings): String {

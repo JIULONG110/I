@@ -58,6 +58,7 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
     val autoBootConnect: Boolean = false,
+    val autoSelectBestNode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.ZH_CN,
     val customDirectRules: String = "",

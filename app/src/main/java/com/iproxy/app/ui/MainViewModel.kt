@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.iproxy.app.core.update.AppUpdateInfo
 import com.iproxy.app.core.update.AppUpdateManager
 import com.iproxy.app.core.update.InstallLaunchResult
+import com.iproxy.app.core.util.BestNodeSelector
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
@@ -256,10 +257,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.selectNode(nodeId)
         IQuickTileService.requestTileSync(getApplication())
         // 若当前已处于连接状态，切换节点后自动热重连以立即生效；
-        // 锁定态同样热重连（服务侧会先取消锁的重连循环）
+        // 锁定态同样热重连（服务侧会先取消锁的重连循环）。
+        // 手动选节点不走自动选最优（尊重用户明确的选择）。
         val status = runtimeState.value.status
         if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.LOCKED) {
-            startConnectionFlow()
+            startConnectionFlow(autoPick = false)
         }
     }
 
@@ -272,7 +274,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startConnectionFlow() {
+    fun startConnectionFlow(autoPick: Boolean = true) {
+        val curSettings = settings.value
+        if (autoPick && curSettings.autoSelectBestNode) {
+            pickBestNodeAndConnect()
+            return
+        }
+        connectWithSelectedNode()
+    }
+
+    /**
+     * 连接时自动选最优：全量真连接测速后挑延迟最低的节点再连接。
+     * 当前选中节点是策略组/链式代理时跳过（Xray 内部已做最低延迟调度）。
+     * 全部测速超时则回退到当前选中节点。
+     */
+    private fun pickBestNodeAndConnect() {
+        viewModelScope.launch {
+            val selected = selectedNode.value
+            if (selected == null || nodes.value.isEmpty()) {
+                emitToast("请先导入或添加一个节点")
+                return@launch
+            }
+            if (selected.isGroupNode()) {
+                connectWithSelectedNode()
+                return@launch
+            }
+            _isTestingLatency.value = true
+            emitToast("正在测速选最优节点…")
+            repository.measureNodesDelay()
+            _isTestingLatency.value = false
+            val best = BestNodeSelector.pickBest(repository.storage.readNodesSync())
+            if (best == null) {
+                emitToast("全部节点测速超时，改用当前选中节点连接")
+                connectWithSelectedNode()
+                return@launch
+            }
+            if (best.id != selected.id) {
+                repository.selectNode(best.id)
+                emitToast("已自动选择最优节点「${best.name}」（延迟 ${best.latencyMs} ms）")
+            }
+            connectWithSelectedNode()
+        }
+    }
+
+    private fun connectWithSelectedNode() {
         val node = selectedNode.value
         if (node == null) {
             emitToast("请先导入或添加一个节点")
@@ -305,7 +350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(routingMode = mode) }
         if (runtimeState.value.status == VpnStatus.CONNECTED) {
             emitToast("已切换分流模式为「${mode.title}」，正在应用...")
-            startConnectionFlow()
+            startConnectionFlow(autoPick = false)
         }
     }
 
