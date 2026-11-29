@@ -27,7 +27,7 @@ class IQuickTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val currentStatus = IVpnService.runtimeState.value.status
-        if (currentStatus == VpnStatus.CONNECTED || currentStatus == VpnStatus.CONNECTING) {
+        if (currentStatus == VpnStatus.CONNECTED || currentStatus == VpnStatus.CONNECTING || currentStatus == VpnStatus.LOCKED) {
             IVpnService.stop(applicationContext)
             qsTile?.apply {
                 state = Tile.STATE_INACTIVE
@@ -69,7 +69,7 @@ class IQuickTileService : TileService() {
         val runtime = IVpnService.runtimeState.value
         val selectedNode = AppStorage(applicationContext).getSelectedNodeSync()
         when (runtime.status) {
-            VpnStatus.CONNECTED, VpnStatus.CONNECTING -> {
+            VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.LOCKED -> {
                 tile.state = Tile.STATE_ACTIVE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = runtime.activeNodeName ?: selectedNode?.name ?: "已连接"

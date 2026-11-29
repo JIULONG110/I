@@ -39,7 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
+import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.ui.components.BlackBrandLogo
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassDialog
@@ -64,6 +67,13 @@ import libv2ray.Libv2ray
 fun SettingsScreen(
     settings: AppSettings,
     isCheckingUpdate: Boolean,
+    batteryOptimizationIgnored: Boolean?,
+    isCheckingLeak: Boolean,
+    leakCheckResult: LeakCheckResult?,
+    leakCheckError: String?,
+    selectedNodeName: String?,
+    onRunLeakCheck: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onCheckUpdate: () -> Unit,
     onExportBackup: suspend () -> String,
@@ -117,6 +127,20 @@ fun SettingsScreen(
                 )
                 GlassDivider()
                 SettingToggleRow(
+                    title = "网络锁",
+                    subtitle = "意外断开时保持拦截流量、只走加密通道重连",
+                    checked = settings.killSwitch,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(killSwitch = v) } }
+                )
+                GlassDivider()
+                SettingToggleRow(
+                    title = "开机自动连接",
+                    subtitle = "开机后自动用上次的节点建立加密通道",
+                    checked = settings.autoBootConnect,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoBootConnect = v) } }
+                )
+                GlassDivider()
+                SettingToggleRow(
                     title = "局域网共享代理",
                     subtitle = "监听 0.0.0.0:${settings.socksPort}/${settings.httpPort}，允许同 Wi-Fi 设备共享连接",
                     checked = settings.allowLanShare,
@@ -160,7 +184,100 @@ fun SettingsScreen(
             }
         }
 
-        // 2. DNS 与本地端口
+        // 2. 电池优化与自启动
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 0.6f) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                StatusValueRow(
+                    title = "忽略电池优化",
+                    value = when (batteryOptimizationIgnored) {
+                        true -> "已加入白名单"
+                        false -> "未加入白名单"
+                        null -> "读取中…"
+                    },
+                    positive = batteryOptimizationIgnored == true
+                )
+                GlassDivider()
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassSecondaryButton(
+                        onClick = onRequestBatteryOptimization,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("去系统设置申请忽略电池优化", fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        text = VendorAutostartHint.currentHint(),
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                    Text(
+                        text = "提示：开机自启与后台保活还受厂商自启动管理影响，若开机后未自动连接，请按上方路径手动允许。",
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                }
+            }
+        }
+
+        // 3. 连接自检（检测请求经本地 SOCKS5 入站，与 TUN 转发同一条路）
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 1.5f) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("连接自检", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
+                GlassActionButton(
+                    onClick = onRunLeakCheck,
+                    enabled = !isCheckingLeak,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isCheckingLeak) "正在检测…" else "检测连接状态", fontWeight = FontWeight.SemiBold)
+                }
+                if (leakCheckError != null) {
+                    Text(leakCheckError, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFFFCA5A5))
+                }
+                if (leakCheckResult != null) {
+                    GlassDivider()
+                    LeakCheckRow(label = "出口 IP", value = leakCheckResult.publicIp)
+                    GlassDivider()
+                    LeakCheckRow(
+                        label = "所在地",
+                        value = listOf(leakCheckResult.country, leakCheckResult.region, leakCheckResult.city)
+                            .filter { it.isNotBlank() }.joinToString(" ")
+                    )
+                    GlassDivider()
+                    LeakCheckRow(label = "运营商", value = leakCheckResult.isp)
+                    GlassDivider()
+                    LeakCheckRow(
+                        label = "DNS 解析服务器",
+                        value = leakCheckResult.dnsServers.joinToString("、") +
+                            if (leakCheckResult.dnsMeasured) "" else "（隧道已配置，未实测）"
+                    )
+                }
+                Text(
+                    text = "请对照：你当前选的节点是「${selectedNodeName ?: "未选择"}」，如果上面显示的地区 / ISP 与节点所在地明显不符，说明流量可能没有走代理。",
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp,
+                    color = ProtoTextSubtle
+                )
+                if (settings.routingMode == RoutingMode.DIRECT) {
+                    Text(
+                        text = "当前为直连模式：检测请求经本地 SOCKS 走直连出口，显示的 IP 就是真实 IP，这是预期行为，不是泄漏。",
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                }
+                if (settings.proxyOnlyMode) {
+                    Text(
+                        text = "仅本地代理模式下也可检测：检测走本地 SOCKS5 入站，不依赖 VPN 通道。",
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                }
+            }
+        }
+
+        // 4. DNS 与本地端口
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 26, seedOffsetSec = 1.1f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("DNS 与本地端口", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
@@ -224,7 +341,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. 备份与工具操作行
+        // 5. 备份与工具操作行
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.0f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 UtilityActionRow(
@@ -244,7 +361,7 @@ fun SettingsScreen(
             }
         }
 
-        // 4. 关于与检查更新
+        // 6. 关于与检查更新
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 2.8f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -358,6 +475,46 @@ private fun SettingToggleRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun StatusValueRow(
+    title: String,
+    value: String,
+    positive: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 15.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 14.sp, color = ProtoTextPrimary, fontWeight = FontWeight.Medium)
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = if (positive) Color(0xFF4BE8FF) else ProtoTextMuted,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun LeakCheckRow(label: String, value: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(label, fontSize = 11.sp, color = ProtoTextMuted)
+        Text(
+            value.ifBlank { "未知" },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = ProtoTextPrimary
+        )
     }
 }
 

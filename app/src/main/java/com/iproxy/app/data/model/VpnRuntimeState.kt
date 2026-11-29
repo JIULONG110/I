@@ -8,7 +8,8 @@ enum class VpnStatus {
     CONNECTING,
     CONNECTED,
     DISCONNECTING,
-    ERROR
+    ERROR,
+    LOCKED
 }
 
 /**
@@ -26,6 +27,8 @@ data class VpnRuntimeState(
     val totalDownlinkBytes: Long = 0L,
     val lastLatencyMs: Long? = null,
     val lastError: String? = null,
+    val reconnectAttempt: Int = 0,
+    val lastAutoSwitchNote: String? = null,
     val coreVersion: String = ""
 )
 

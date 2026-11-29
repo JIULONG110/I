@@ -51,4 +51,19 @@ internal object VpnNotificationFormatter {
             fallbackText = "$speedSummary · 已连接"
         )
     }
+
+    fun formatLocked(nodeName: String, attempt: Int): VpnNotificationCopy {
+        val cleanName = nodeName.takeIf { it.isNotBlank() } ?: "安全加密通道"
+        val speedLine = "网络已锁定，重连中（第 $attempt 次）"
+        return VpnNotificationCopy(
+            compactTitle = "I · $cleanName",
+            expandedTitle = "I · $cleanName",
+            statusBadge = "网络已锁定 · 重连中",
+            speedLine = speedLine,
+            footerSubtitle = "流量已锁定，不会明文直连",
+            actionLabel = "断开连接",
+            compactActionLabel = "断开",
+            fallbackText = "$speedLine · 流量已锁定"
+        )
+    }
 }

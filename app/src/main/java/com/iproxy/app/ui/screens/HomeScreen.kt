@@ -185,6 +185,7 @@ fun HomeScreen(
                             VpnStatus.CONNECTING -> "正在建立安全加密通道..."
                             VpnStatus.DISCONNECTING -> "正在断开安全加密通道..."
                             VpnStatus.ERROR -> runtimeState.lastError ?: "连接出现异常，请检查节点设置"
+                            VpnStatus.LOCKED -> "网络已锁定，重连中 · 正在尝试第 ${runtimeState.reconnectAttempt} 次重连，流量不会明文直连"
                             VpnStatus.DISCONNECTED -> "当前未连接，上传与下载速率已归零"
                         }
                         onShowMessage(tip)
@@ -229,6 +230,40 @@ fun HomeScreen(
                         Text(
                             text = "连接提示：${runtimeState.lastError}",
                             color = Color(0xFFFCA5A5),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
+                if (runtimeState.status == VpnStatus.LOCKED) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        accentBorder = WarningAmber,
+                        particleCount = 16
+                    ) {
+                        Text(
+                            text = "网络已锁定，重连中 · 正在尝试第 ${runtimeState.reconnectAttempt} 次重连，流量不会明文直连",
+                            color = Color(0xFFFDE68A),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
+                if (!runtimeState.lastAutoSwitchNote.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        accentBorder = Color(0xFF4BE8FF),
+                        particleCount = 16
+                    ) {
+                        Text(
+                            text = runtimeState.lastAutoSwitchNote,
+                            color = Color(0xFF9BEAFF),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
@@ -284,6 +319,7 @@ private fun ReactorHeroCylinder(
         VpnStatus.CONNECTING -> "连接中"
         VpnStatus.DISCONNECTING -> "正在断开"
         VpnStatus.ERROR -> "异常"
+        VpnStatus.LOCKED -> "已锁定"
         VpnStatus.DISCONNECTED -> "未连接"
     }
 
@@ -333,7 +369,7 @@ private fun TrafficSummaryCard(
         runtimeState.status == VpnStatus.CONNECTING || runtimeState.status == VpnStatus.DISCONNECTING
     val statusDotColor = when (runtimeState.status) {
         VpnStatus.CONNECTED -> Color(0xFF4BE8FF)
-        VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> WarningAmber
+        VpnStatus.CONNECTING, VpnStatus.DISCONNECTING, VpnStatus.LOCKED -> WarningAmber
         VpnStatus.ERROR -> ErrorRed
         VpnStatus.DISCONNECTED -> Color(0xFF8C72D8)
     }
@@ -342,6 +378,7 @@ private fun TrafficSummaryCard(
         VpnStatus.CONNECTING -> "正在建立通道..."
         VpnStatus.DISCONNECTING -> "正在断开通道..."
         VpnStatus.ERROR -> "通道连接异常"
+        VpnStatus.LOCKED -> "网络已锁定 · 重连中"
         VpnStatus.DISCONNECTED -> "待命中 · 未连接"
     }
 
