@@ -56,6 +56,7 @@ data class AppSettings(
     val perAppMode: PerAppMode = PerAppMode.DISABLED,
     val selectedAppPackages: Set<String> = emptySet(),
     val autoReconnect: Boolean = true,
+    val killSwitch: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.ZH_CN,
     val customDirectRules: String = "",

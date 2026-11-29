@@ -117,6 +117,13 @@ fun SettingsScreen(
                 )
                 GlassDivider()
                 SettingToggleRow(
+                    title = "网络锁",
+                    subtitle = "意外断开时保持拦截流量、只走加密通道重连",
+                    checked = settings.killSwitch,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(killSwitch = v) } }
+                )
+                GlassDivider()
+                SettingToggleRow(
                     title = "局域网共享代理",
                     subtitle = "监听 0.0.0.0:${settings.socksPort}/${settings.httpPort}，允许同 Wi-Fi 设备共享连接",
                     checked = settings.allowLanShare,

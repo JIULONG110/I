@@ -237,16 +237,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectNode(nodeId: String) {
         repository.selectNode(nodeId)
         IQuickTileService.requestTileSync(getApplication())
-        // 若当前已处于连接状态，切换节点后自动热重连以立即生效
+        // 若当前已处于连接状态，切换节点后自动热重连以立即生效；
+        // 锁定态同样热重连（服务侧会先取消锁的重连循环）
         val status = runtimeState.value.status
-        if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING) {
+        if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.LOCKED) {
             startConnectionFlow()
         }
     }
 
     fun toggleConnection() {
         val current = runtimeState.value.status
-        if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING) {
+        if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING || current == VpnStatus.LOCKED) {
             IVpnService.stop(getApplication())
         } else {
             startConnectionFlow()
