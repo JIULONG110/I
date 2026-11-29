@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Launcher label under the icon. U+3164 HANGUL FILLER looks blank; it is not a space or an empty string. -->
+    <string name="launcher_name">\u3164</string>
+    <!-- Application label. The VPN notification header uses this name, so it stays the readable letter I. -->
     <string name="app_name">I</string>
 </resources>

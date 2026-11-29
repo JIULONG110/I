@@ -87,7 +87,7 @@ class NavigationRegressionTest {
 
     @Test
     fun openAllFourTabs_switchRepeatedly_andClickCommonControls_doesNotCrash() {
-        composeRule.waitUntil(timeoutMillis = 12_000L) {
+        composeRule.waitUntil(timeoutMillis = 20_000L) {
             composeRule.onAllNodesWithText("极简加密代理").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("正在检查版本更新...").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodes(hasContentDescription("玻璃试管主体，点击切换连接"))

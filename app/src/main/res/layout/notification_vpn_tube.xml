@@ -513,7 +513,7 @@
             android:layout_height="28dp"
             android:layout_marginEnd="10dp"
             android:contentDescription="@null"
-            android:src="@mipmap/ic_launcher_round" />
+            android:src="@drawable/ic_notif_tube_logo" />
 
         <LinearLayout
             android:layout_width="wrap_content"

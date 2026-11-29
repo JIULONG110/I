@@ -48,9 +48,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iproxy.app.ui.components.AppUpdateDialog
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
+import com.iproxy.app.ui.components.ColdOpenSplash
+import com.iproxy.app.ui.components.ColdOpenSplashGate
 import com.iproxy.app.ui.components.LiquidBackdrop
 import com.iproxy.app.ui.components.LiquidBottomNavBar
-import com.iproxy.app.ui.components.SplashBrandOverlay
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.screens.HomeScreen
@@ -60,7 +61,6 @@ import com.iproxy.app.ui.screens.QrScanScreen
 import com.iproxy.app.ui.screens.RulesAndLogsScreen
 import com.iproxy.app.ui.screens.SettingsScreen
 import com.iproxy.app.ui.theme.IProxyTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -107,15 +107,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     var showQrScanner by remember { mutableStateOf(false) }
     var showPerAppSelector by remember { mutableStateOf(false) }
     var openSubDialogOnNodes by remember { mutableStateOf(false) }
-    var showSplashOverlay by remember { mutableStateOf(true) }
+    var showColdOpenSplash by remember { mutableStateOf(!ColdOpenSplashGate.finished) }
 
-    // 简短黑曜石液态开屏展示，随后平滑进入主界面；期间发现更新会立即弹窗
-    LaunchedEffect(Unit) {
-        delay(650L)
-        showSplashOverlay = false
-    }
-
-    // Android 13+ 通知权限引导（用于展示实时网速通知栏）
+    // Android 13+ 通知权限引导（用于展示实时网速通知栏）。等开屏视频播完再问，避免挡住整段开屏。
     val notificationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -144,7 +138,8 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showColdOpenSplash) {
+        if (showColdOpenSplash) return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -212,6 +207,15 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     }
 
     IProxyTheme(themeMode = settings.themeMode) {
+        if (showColdOpenSplash) {
+            ColdOpenSplash(
+                onFinished = {
+                    ColdOpenSplashGate.finished = true
+                    showColdOpenSplash = false
+                }
+            )
+            return@IProxyTheme
+        }
         LiquidBackdrop(status = runtimeState.status) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
@@ -371,11 +375,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                         }
                     }
                 }
-
-                SplashBrandOverlay(
-                    visible = showSplashOverlay,
-                    isCheckingUpdate = isCheckingUpdate
-                )
 
                 availableUpdate?.let { update ->
                     AppUpdateDialog(
