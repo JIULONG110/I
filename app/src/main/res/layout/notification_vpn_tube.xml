@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="115dp"
+    android:layout_height="104dp"
+    android:layout_marginStart="-8dp"
+    android:layout_marginTop="-10dp"
+    android:layout_marginEnd="-8dp"
+    android:layout_marginBottom="-4dp"
+    android:padding="0dp"
     android:background="@android:color/transparent">
 
     <ViewFlipper
@@ -16,481 +21,481 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_00" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_01" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_02" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_03" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_04" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_05" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_06" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_07" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_08" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_09" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_10" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_11" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_12" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_13" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_14" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_15" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_16" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_17" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_18" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_19" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_20" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_21" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_22" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_23" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_24" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_25" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_26" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_27" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_28" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_29" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_30" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_31" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_32" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_33" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_34" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_35" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_36" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_37" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_38" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_39" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_40" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_41" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_42" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_43" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_44" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_45" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_46" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_47" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_48" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_49" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_50" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_51" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_52" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_53" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_54" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_55" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_56" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_57" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_58" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_59" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_60" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_61" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_62" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_63" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_64" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_65" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_66" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_67" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_68" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_69" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_70" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_71" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_72" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_73" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_74" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_75" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_76" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_77" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_78" />
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter"
+            android:scaleType="fitXY"
             android:src="@drawable/notif_tube_79" />
     </ViewFlipper>
 </FrameLayout>

@@ -517,8 +517,9 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     /**
-     * VPN 前台服务通知只播放 10 秒实体试管原片帧。
-     * targetSdk 31+ 时系统仍会强制加上标准标题栏（小图标 + 应用名），应用无法去掉。
+     * VPN 前台服务通知只播放 10 秒实体试管原片帧，并尽量贴紧系统标题栏。
+     * targetSdk 31+ 时系统仍强制绘制标准标题栏（小图标 + 应用名）。
+     * 展开/收起箭头同样由系统绘制，没有公开 API 可以关掉。
      * 通知只在开启时发布一次，避免反复 notify 把 ViewFlipper 动画打回第一帧。
      */
     private fun buildTubeNotification(): Notification {
