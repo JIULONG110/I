@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.ui.components.BlackBrandLogo
 import com.iproxy.app.ui.components.GlassActionButton
@@ -64,6 +65,8 @@ import libv2ray.Libv2ray
 fun SettingsScreen(
     settings: AppSettings,
     isCheckingUpdate: Boolean,
+    batteryOptimizationIgnored: Boolean?,
+    onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onCheckUpdate: () -> Unit,
     onExportBackup: suspend () -> String,
@@ -124,6 +127,13 @@ fun SettingsScreen(
                 )
                 GlassDivider()
                 SettingToggleRow(
+                    title = "开机自动连接",
+                    subtitle = "开机后自动用上次的节点建立加密通道",
+                    checked = settings.autoBootConnect,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoBootConnect = v) } }
+                )
+                GlassDivider()
+                SettingToggleRow(
                     title = "局域网共享代理",
                     subtitle = "监听 0.0.0.0:${settings.socksPort}/${settings.httpPort}，允许同 Wi-Fi 设备共享连接",
                     checked = settings.allowLanShare,
@@ -167,7 +177,43 @@ fun SettingsScreen(
             }
         }
 
-        // 2. DNS 与本地端口
+        // 2. 电池优化与自启动
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 0.6f) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                StatusValueRow(
+                    title = "忽略电池优化",
+                    value = when (batteryOptimizationIgnored) {
+                        true -> "已加入白名单"
+                        false -> "未加入白名单"
+                        null -> "读取中…"
+                    },
+                    positive = batteryOptimizationIgnored == true
+                )
+                GlassDivider()
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassSecondaryButton(
+                        onClick = onRequestBatteryOptimization,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("去系统设置申请忽略电池优化", fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        text = VendorAutostartHint.currentHint(),
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                    Text(
+                        text = "提示：开机自启与后台保活还受厂商自启动管理影响，若开机后未自动连接，请按上方路径手动允许。",
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextSubtle
+                    )
+                }
+            }
+        }
+
+        // 3. DNS 与本地端口
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 26, seedOffsetSec = 1.1f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("DNS 与本地端口", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
@@ -231,7 +277,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. 备份与工具操作行
+        // 4. 备份与工具操作行
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.0f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 UtilityActionRow(
@@ -251,7 +297,7 @@ fun SettingsScreen(
             }
         }
 
-        // 4. 关于与检查更新
+        // 5. 关于与检查更新
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 2.8f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -365,6 +411,30 @@ private fun SettingToggleRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun StatusValueRow(
+    title: String,
+    value: String,
+    positive: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 15.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 14.sp, color = ProtoTextPrimary, fontWeight = FontWeight.Medium)
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = if (positive) Color(0xFF4BE8FF) else ProtoTextMuted,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

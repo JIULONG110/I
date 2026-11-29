@@ -3,6 +3,7 @@ package com.iproxy.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.VpnService
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.iproxy.app.core.update.AppUpdateInfo
@@ -102,10 +103,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _requestInstallPermissionEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val requestInstallPermissionEvent: SharedFlow<Unit> = _requestInstallPermissionEvent.asSharedFlow()
 
+    private val _requestBatteryOptimizationEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val requestBatteryOptimizationEvent: SharedFlow<Unit> = _requestBatteryOptimizationEvent.asSharedFlow()
+
+    private val _batteryOptimizationIgnored = MutableStateFlow<Boolean?>(null)
+    val batteryOptimizationIgnored: StateFlow<Boolean?> = _batteryOptimizationIgnored.asStateFlow()
+
     private var initialCheckFailed = false
     private var hasCompletedUpdateCheck = false
 
     init {
+        refreshBatteryOptimizationState()
         checkForAppUpdate(silentIfLatest = true)
         viewModelScope.launch {
             runtimeState.collect { state ->
@@ -271,6 +279,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onVpnPermissionGranted() {
         IVpnService.start(getApplication())
+    }
+
+    fun refreshBatteryOptimizationState() {
+        val app = getApplication<Application>()
+        val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        _batteryOptimizationIgnored.value = pm.isIgnoringBatteryOptimizations(app.packageName)
+    }
+
+    fun requestBatteryOptimization() {
+        _requestBatteryOptimizationEvent.tryEmit(Unit)
     }
 
     fun setRoutingMode(mode: RoutingMode) {

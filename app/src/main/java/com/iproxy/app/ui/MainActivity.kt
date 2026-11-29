@@ -97,6 +97,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
 
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
+    val batteryOptimizationIgnored by viewModel.batteryOptimizationIgnored.collectAsState()
     val isDownloadingUpdate by viewModel.isDownloadingUpdate.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val updateDownloadError by viewModel.updateDownloadError.collectAsState()
@@ -138,6 +139,13 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
+    // 忽略电池优化设置返回后刷新白名单状态
+    val batteryOptLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshBatteryOptimizationState()
+    }
+
     LaunchedEffect(showColdOpenSplash) {
         if (showColdOpenSplash) return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -176,6 +184,15 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                 }
                 installPermLauncher.launch(intent)
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.requestBatteryOptimizationEvent.collect {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+            batteryOptLauncher.launch(intent)
         }
     }
 
@@ -316,6 +333,8 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 3 -> SettingsScreen(
                                     settings = settings,
                                     isCheckingUpdate = isCheckingUpdate,
+                                    batteryOptimizationIgnored = batteryOptimizationIgnored,
+                                    onRequestBatteryOptimization = { viewModel.requestBatteryOptimization() },
                                     onUpdateSettings = { viewModel.updateSettings(it) },
                                     onCheckUpdate = { viewModel.checkForAppUpdate(silentIfLatest = false) },
                                     onExportBackup = { viewModel.exportBackupJson() },
