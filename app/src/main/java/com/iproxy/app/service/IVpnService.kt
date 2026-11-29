@@ -510,6 +510,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     private fun startForegroundWithNotification() {
+        if (tubeAnimStartMs == 0L) tubeAnimStartMs = System.currentTimeMillis()
         val notification = buildTubeNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceCompat.startForeground(
@@ -530,13 +531,14 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     /**
      * VPN 前台服务通知：只有实体试管，没有其他边框和卡片。
      * 管内动效是 10 秒原片逐帧（notif_tube_00..79，125ms 一帧，循环 10 秒），
-     * 节点名和实时速率直接叠在试管里面。
+     * logo + 节点名和实时速率直接叠在试管里面。
      * targetSdk 31+ 时系统仍会强制加上标准标题栏（小图标 + 应用名），应用无法去掉。
      *
-     * 文字刷新只改两行 TextView（RemoteViews.setTextViewText），不碰 ViewFlipper：
-     * 系统对同布局通知走 reapply，只更新文字，翻帧动画继续跑，不会打回第一帧。
+     * 保证 10 秒播满、循环不断：每次 notify 都按流逝时间把 ViewFlipper 指到
+     * 应有的帧（setDisplayedChild），这样即使系统重建通知视图，动画也不会
+     * 被打回第一帧，而是从 10 秒循环里正确的位置继续播。
      */
-    private fun buildTubeNotification(nodeText: String? = null, speedText: String? = null): Notification {
+    private fun buildTubeNotification(nodeText: String? = null, speedText: String? = null, frameIndex: Int = 0): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -549,10 +551,12 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         val tubeViews = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
             if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
             if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+            setInt(R.id.vf_tube, "setDisplayedChild", frameIndex)
         }
         val tubeViewsBig = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
             if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
             if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+            setInt(R.id.vf_tube, "setDisplayedChild", frameIndex)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -575,6 +579,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
 
     private var lastTubeText: Pair<String, String>? = null
     private var lastTubeNotifyMs = 0L
+    private var tubeAnimStartMs = 0L
     private var proxyOnlyMode = false
 
     /**
@@ -606,8 +611,11 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         if (lastTubeText != null && now - lastTubeNotifyMs < TUBE_TEXT_MIN_INTERVAL_MS) return
         lastTubeText = text
         lastTubeNotifyMs = now
+        if (tubeAnimStartMs == 0L) tubeAnimStartMs = now
+        // 10 秒循环里的当前帧：刷新文字时也把动画指到正确位置，保证播满 10 秒
+        val frameIndex = (((now - tubeAnimStartMs) / 125) % 80).toInt()
         val manager = getSystemService(NotificationManager::class.java)
-        runCatching { manager.notify(NOTIFICATION_ID, buildTubeNotification(nodeText, speedText)) }
+        runCatching { manager.notify(NOTIFICATION_ID, buildTubeNotification(nodeText, speedText, frameIndex)) }
     }
     // endregion
 
