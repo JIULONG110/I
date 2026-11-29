@@ -34,8 +34,8 @@ internal object ColdOpenSplashGate {
 }
 
 /**
- * Full-screen playback of res/raw/open_splash. The clip runs to completion
- * (it is not the short home-screen tube loop), then [onFinished] runs.
+ * Full-screen playback of the first 2 seconds of res/raw/open_splash.
+ * The rest of the clip is not played. [onFinished] then opens the normal UI.
  */
 @Composable
 internal fun ColdOpenSplash(onFinished: () -> Unit) {
@@ -70,6 +70,7 @@ private class ColdOpenSplashHost(
     private var videoWidth = 0
     private var videoHeight = 0
     private var playbackStartedAt = 0L
+    private var pausedAt = 0L
     private var lifecycleOwner: androidx.lifecycle.LifecycleOwner? = null
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
@@ -82,37 +83,34 @@ private class ColdOpenSplashHost(
     private val prepareWatchdog = Runnable {
         if (!prepared && !completed) finishOnce()
     }
-    private val safety = Runnable { checkPlaybackSafety() }
+    private val safety = Runnable { checkClipLimit() }
 
-    private fun checkPlaybackSafety() {
+    private fun checkClipLimit() {
         if (completed || released) return
-        val mp = player
-        val durationMs: Int = try {
-            mp?.duration ?: 0
-        } catch (_: RuntimeException) {
-            0
+        if (pausedByLifecycle) {
+            mainHandler.postDelayed(safety, 100L)
+            return
         }
         val positionMs: Int = try {
-            mp?.currentPosition ?: 0
+            player?.currentPosition ?: 0
         } catch (_: RuntimeException) {
             0
         }
-        val playing: Boolean = try {
-            mp?.isPlaying == true
-        } catch (_: RuntimeException) {
-            false
-        }
         val elapsed = if (playbackStartedAt == 0L) 0L else SystemClock.uptimeMillis() - playbackStartedAt
-        val mediaDuration = if (durationMs > 0) durationMs.toLong() else FALLBACK_DURATION_MS
-        val cap = mediaDuration + SAFETY_GRACE_MS
-        val atEnd = prepared && mp != null && !playing && !pausedByLifecycle &&
-            positionMs >= (durationMs - 500).coerceAtLeast(0)
-        val stuck = playbackStartedAt != 0L && !pausedByLifecycle && elapsed >= cap && !playing
-        val hardStop = playbackStartedAt != 0L && !pausedByLifecycle && elapsed >= cap + HARD_STOP_EXTRA_MS
-        if (atEnd || stuck || hardStop) {
+        val reachedClip = positionMs >= SPLASH_LIMIT_MS
+        // Only a stuck player hits this. Normal playback stops on the 2000ms media position.
+        val playbackStuck = playbackStartedAt != 0L && positionMs < SPLASH_LIMIT_MS &&
+            elapsed >= SPLASH_LIMIT_MS + CLIP_GRACE_MS
+        if (reachedClip || playbackStuck) {
+            runCatching {
+                player?.setVolume(0f, 0f)
+                if (player?.isPlaying == true) player?.pause()
+            }
+            Log.i(TAG, "cold-open splash stopped at ${positionMs}ms (limit ${SPLASH_LIMIT_MS}ms)")
             finishOnce()
         } else {
-            mainHandler.postDelayed(safety, 500L)
+            val remain = (SPLASH_LIMIT_MS - positionMs).coerceIn(40, 200)
+            mainHandler.postDelayed(safety, remain.toLong())
         }
     }
 
@@ -181,6 +179,7 @@ private class ColdOpenSplashHost(
 
     private fun pauseForBackground() {
         pausedByLifecycle = true
+        if (pausedAt == 0L) pausedAt = SystemClock.uptimeMillis()
         val mp = player ?: return
         if (!prepared || completed) return
         runCatching {
@@ -189,6 +188,10 @@ private class ColdOpenSplashHost(
     }
 
     private fun resumeIfNeeded() {
+        if (pausedAt != 0L && playbackStartedAt != 0L) {
+            playbackStartedAt += SystemClock.uptimeMillis() - pausedAt
+        }
+        pausedAt = 0L
         pausedByLifecycle = false
         val mp = player ?: return
         if (!prepared || completed || released) return
@@ -246,11 +249,10 @@ private class ColdOpenSplashHost(
             }
             applyCenterInside()
             playbackStartedAt = SystemClock.uptimeMillis()
-            val durationMsLong = mp.duration.takeIf { it > 0 }?.toLong() ?: FALLBACK_DURATION_MS
-            mainHandler.postDelayed(safety, durationMsLong + SAFETY_GRACE_MS)
             if (!pausedByLifecycle) {
                 runCatching { mp.start() }
             }
+            mainHandler.post(safety)
         }
         mp.setOnInfoListener { _, what, _ ->
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
@@ -318,8 +320,7 @@ private class ColdOpenSplashHost(
     private companion object {
         const val TAG = "ColdOpenSplash"
         const val PREPARE_WATCHDOG_MS = 8_000L
-        const val SAFETY_GRACE_MS = 1_500L
-        const val HARD_STOP_EXTRA_MS = 12_000L
-        const val FALLBACK_DURATION_MS = 8_000L
+        const val SPLASH_LIMIT_MS = 2_000
+        const val CLIP_GRACE_MS = 2_000L
     }
 }

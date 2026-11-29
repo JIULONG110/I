@@ -6,8 +6,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -56,11 +58,8 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -78,7 +77,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -97,7 +95,6 @@ import com.iproxy.app.data.model.ThemeMode
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.ui.theme.IProxyTheme
 import com.iproxy.app.ui.theme.LocalLiquidPalette
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -201,79 +198,6 @@ fun LiquidGlassCard(
 }
 
 /**
- * 实体试管动效卡：以 10 秒试管循环的 80 帧 WebP（notif_tube_00..79，去渐变、
- * 全程满宽，与通知栏试管同一套动效）为底，内容直接显示在试管玻璃内。
- * 卡片本身就是一根横置试管（全胶囊形），内容左右各留 28dp 以上，
- * 避免文字压到两端圆角。减弱动效时只显示首帧静态画面。
- * 80 帧按共享粒子时钟取帧，四张卡严格同步；时钟缺失时各自递增。
- */
-@Composable
-fun TubeCard(
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val clickableModifier = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else {
-        Modifier
-    }
-
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .then(clickableModifier)
-    ) {
-        TubeEffectBackground(modifier = Modifier.matchParentSize())
-        // 轻微暗角，保证文字在粒子流上清晰可读，动效本身依然醒目
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(Color.Black.copy(alpha = 0.18f))
-        )
-        Column(modifier = Modifier.fillMaxWidth()) {
-            CompositionLocalProvider(LocalContentColor provides ProtoTextPrimary) {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-internal fun TubeEffectBackground(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val frameIds = remember {
-        (0 until 80).map { i ->
-            context.resources.getIdentifier(
-                "notif_tube_%02d".format(i),
-                "drawable",
-                context.packageName
-            ).takeIf { it != 0 } ?: R.drawable.notif_tube_00
-        }
-    }
-    val clock = LocalSharedParticleClockSec.current
-    val reduceMotion = rememberReduceMotionState()
-    var frameIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reduceMotion) {
-        if (reduceMotion) return@LaunchedEffect
-        while (true) {
-            delay(125L)
-            frameIndex = if (clock != null) {
-                ((clock.value * 8f).toInt() % frameIds.size + frameIds.size) % frameIds.size
-            } else {
-                (frameIndex + 1) % frameIds.size
-            }
-        }
-    }
-    Image(
-        painter = painterResource(id = frameIds[frameIndex]),
-        contentDescription = null,
-        contentScale = ContentScale.FillBounds,
-        modifier = modifier
-    )
-}
-
-/**
  * 原型 1:1 智能分流模式卡：选中态与未选中态均具实体玻璃 3D 边缘与高速蓝色流动粒子，
  * 选中项以亮钴蓝玻璃与高亮青边框一目了然区分真实模式。
  */
@@ -296,16 +220,18 @@ fun PrototypeRoutingModeCard(
         routingMode.subtitle
     }
 
-    // 分流卡本体换成实体试管动效，内容（标题 / 三个模式按钮 / 说明）直接显示在试管内
-    TubeCard(
+    LiquidGlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 145.dp)
+            .heightIn(min = 145.dp),
+        cornerRadius = 24.dp,
+        particleCount = 24,
+        seedOffsetSec = 0.9f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 30.dp, end = 30.dp, top = 16.dp, bottom = 13.dp)
+                .padding(start = 13.dp, end = 13.dp, top = 14.dp, bottom = 13.dp)
         ) {
             Text(
                 text = title,
@@ -1337,6 +1263,11 @@ fun LiquidBottomNavBar(
     )
 
     val reduceMotion = rememberReduceMotionState()
+    val animatedTabIndex by animateFloatAsState(
+        targetValue = currentTab.coerceIn(0, items.lastIndex).toFloat(),
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "darkDockSelectedSlide"
+    )
 
     Box(
         modifier = modifier
@@ -1356,13 +1287,11 @@ fun LiquidBottomNavBar(
             shadowElevation = 14.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // 底部导航栏本体换成实体试管动效，四个 tab 图标与文字直接显示在试管内；
-                // 选中态仍由图标与文字颜色区分
-                TubeEffectBackground(modifier = Modifier.matchParentSize())
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.18f))
+                DarkParticleDockBackdrop(
+                    animatedSelectedIndex = animatedTabIndex,
+                    tabCount = items.size,
+                    reduceMotion = reduceMotion,
+                    modifier = Modifier.matchParentSize()
                 )
 
                 Row(

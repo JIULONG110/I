@@ -92,7 +92,6 @@ import com.iproxy.app.ui.components.ProtoTextPrimary
 import com.iproxy.app.ui.components.ProtoTextSecondary
 import com.iproxy.app.ui.components.PrototypeRoutingModeCard
 import com.iproxy.app.ui.components.ProvideParticleAnimationClock
-import com.iproxy.app.ui.components.TubeCard
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.theme.ConnectedGreen
@@ -330,6 +329,8 @@ private fun TrafficSummaryCard(
     onClick: () -> Unit
 ) {
     val isConnected = runtimeState.status == VpnStatus.CONNECTED
+    val isTransitioning =
+        runtimeState.status == VpnStatus.CONNECTING || runtimeState.status == VpnStatus.DISCONNECTING
     val statusDotColor = when (runtimeState.status) {
         VpnStatus.CONNECTED -> Color(0xFF4BE8FF)
         VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> WarningAmber
@@ -344,17 +345,19 @@ private fun TrafficSummaryCard(
         VpnStatus.DISCONNECTED -> "待命中 · 未连接"
     }
 
-    // 速率卡本体换成实体试管动效，状态行与上下行速率直接显示在试管内
-    TubeCard(
+    LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compactHeight) 86.dp else 94.dp),
+        cornerRadius = 24.dp,
+        isActive = isConnected || isTransitioning,
+        seedOffsetSec = 0.3f,
         onClick = onClick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 30.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -481,19 +484,21 @@ private fun CurrentNodeCard(
     onCardClick: () -> Unit,
     onSpeedTestClick: () -> Unit
 ) {
-    // 节点卡本体换成实体试管动效，节点名 / 协议 / 延迟 / 测速按钮直接显示在试管内
-    TubeCard(
+    LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compactHeight) 88.dp else 96.dp),
+        cornerRadius = 24.dp,
+        particleCount = 26,
+        seedOffsetSec = 1.4f,
         onClick = onCardClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = 30.dp,
-                    end = 24.dp,
+                    start = if (narrowWidth) 13.dp else 16.dp,
+                    end = if (narrowWidth) 10.dp else 14.dp,
                     top = 14.dp,
                     bottom = 14.dp
                 ),
