@@ -591,7 +591,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                 val name = state.activeNodeName?.takeIf { it.isNotBlank() } ?: "安全加密通道"
                 val copy = VpnNotificationFormatter.formatConnected(
                     nodeName = name,
-                    protocolBadge = state.activeNodeProtocol,
+                    protocolBadge = state.activeNodeProtocol ?: "",
                     uplinkBps = state.uplinkSpeedBps,
                     downlinkBps = state.downlinkSpeedBps,
                     proxyOnlyMode = proxyOnlyMode
