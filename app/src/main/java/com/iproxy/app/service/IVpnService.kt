@@ -138,6 +138,8 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                 coreVersion = runCatching { Libv2ray.checkVersionX() }.getOrDefault("")
             )
         )
+        proxyOnlyMode = settings.proxyOnlyMode
+        refreshTubeNotification(_runtimeState.value)
 
         try {
             val assetDir = ensureXrayAssetsDirectory(applicationContext)
@@ -182,6 +184,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     lastError = null
                 )
             )
+            refreshTubeNotification(_runtimeState.value)
             startTrafficStatsPolling()
             IQuickTileService.requestTileSync(applicationContext)
         } catch (e: UnsatisfiedLinkError) {
@@ -431,6 +434,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                         totalDownlinkBytes = totalDown
                     )
                 )
+                refreshTubeNotification(_runtimeState.value)
             }
         }
     }
@@ -487,10 +491,17 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     // region 通知管理
     private fun ensureNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java)
+        // 渠道重要性创建后不可修改：只有 IMPORTANCE_DEFAULT 才能让试管通知
+        // 排在通知栏上方（LOW 会被归入底部静默区）。已建的旧渠道先删掉再重建，
+        // 只在重要性不符时删，避免每次启动都重置用户的渠道设置。
+        // 再配合 setSilent(true) / setOnlyAlertOnce(true)：只置顶，不响铃不震动。
+        if (manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_DEFAULT) {
+            runCatching { manager.deleteNotificationChannel(CHANNEL_ID) }
+        }
         val channel = NotificationChannel(
             CHANNEL_ID,
             "I 代理运行状态",
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "持续显示当前 VPN 连接状态与实时网速"
             setShowBadge(false)
@@ -517,11 +528,15 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     /**
-     * VPN 前台服务通知只播放 10 秒实体试管原片帧。
+     * VPN 前台服务通知：只有实体试管，没有其他边框和卡片。
+     * 管内动效是 10 秒原片逐帧（notif_tube_00..79，125ms 一帧，循环 10 秒），
+     * 节点名和实时速率直接叠在试管里面。
      * targetSdk 31+ 时系统仍会强制加上标准标题栏（小图标 + 应用名），应用无法去掉。
-     * 通知只在开启时发布一次，避免反复 notify 把 ViewFlipper 动画打回第一帧。
+     *
+     * 文字刷新只改两行 TextView（RemoteViews.setTextViewText），不碰 ViewFlipper：
+     * 系统对同布局通知走 reapply，只更新文字，翻帧动画继续跑，不会打回第一帧。
      */
-    private fun buildTubeNotification(): Notification {
+    private fun buildTubeNotification(nodeText: String? = null, speedText: String? = null): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -531,21 +546,68 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val tubeViews = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
+            if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
+            if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+        }
+        val tubeViewsBig = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
+            if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
+            if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_i)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openIntent)
             .setColor(android.graphics.Color.TRANSPARENT)
             .setColorized(false)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setCustomContentView(RemoteViews(packageName, R.layout.notification_vpn_tube))
-            .setCustomBigContentView(RemoteViews(packageName, R.layout.notification_vpn_tube))
+            .setCustomContentView(tubeViews)
+            .setCustomBigContentView(tubeViewsBig)
             .build()
+    }
+
+    private var lastTubeText: Pair<String, String>? = null
+    private var lastTubeNotifyMs = 0L
+    private var proxyOnlyMode = false
+
+    /**
+     * 刷新试管通知里的节点名和速率（连接中 / 已连接时）。
+     * 文字没变就不刷；速率最多 2 秒刷一次，避免无谓 notify。
+     */
+    private fun refreshTubeNotification(state: VpnRuntimeState) {
+        val (nodeText, speedText) = when (state.status) {
+            VpnStatus.CONNECTING -> {
+                val name = state.activeNodeName?.takeIf { it.isNotBlank() } ?: "安全加密通道"
+                name to "正在连接…"
+            }
+            VpnStatus.CONNECTED -> {
+                val name = state.activeNodeName?.takeIf { it.isNotBlank() } ?: "安全加密通道"
+                val copy = VpnNotificationFormatter.formatConnected(
+                    nodeName = name,
+                    protocolBadge = state.activeNodeProtocol,
+                    uplinkBps = state.uplinkSpeedBps,
+                    downlinkBps = state.downlinkSpeedBps,
+                    proxyOnlyMode = proxyOnlyMode
+                )
+                name to copy.speedLine
+            }
+            else -> return
+        }
+        val text = nodeText to speedText
+        if (lastTubeText == text) return
+        val now = System.currentTimeMillis()
+        if (lastTubeText != null && now - lastTubeNotifyMs < TUBE_TEXT_MIN_INTERVAL_MS) return
+        lastTubeText = text
+        lastTubeNotifyMs = now
+        val manager = getSystemService(NotificationManager::class.java)
+        runCatching { manager.notify(NOTIFICATION_ID, buildTubeNotification(nodeText, speedText)) }
     }
     // endregion
 
@@ -558,6 +620,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         private const val SOCKS_PROBE_TIMEOUT_MS = 500
         private const val HEV_TASK_STACK_SIZE = 86016
         private const val STATS_POLL_INTERVAL_MS = 1000L
+        private const val TUBE_TEXT_MIN_INTERVAL_MS = 2000L
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"
 
         internal fun buildHevTunnelConfigYaml(settings: AppSettings): String {
