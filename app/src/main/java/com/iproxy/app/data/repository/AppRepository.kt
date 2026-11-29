@@ -3,6 +3,9 @@ package com.iproxy.app.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.iproxy.app.core.parser.ShareLinkParser
 import com.iproxy.app.core.parser.SubscriptionParser
 import com.iproxy.app.core.util.CoreLogBuffer
@@ -25,6 +28,8 @@ import libv2ray.Libv2ray
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -34,6 +39,22 @@ data class InstalledAppInfo(
     val packageName: String,
     val label: String,
     val isSystemApp: Boolean
+)
+
+/**
+ * 泄漏自检结果
+ *
+ * @param dnsMeasured DNS 是否为实测结果；false 表示显示的是隧道已配置的 DNS，未实测
+ */
+data class LeakCheckResult(
+    val publicIp: String,
+    val country: String,
+    val region: String,
+    val city: String,
+    val isp: String,
+    val dnsServers: List<String>,
+    val dnsMeasured: Boolean,
+    val checkedAtMs: Long
 )
 
 /**
@@ -275,6 +296,129 @@ class AppRepository(
             }
         }
         storage.saveNodesSync(updated)
+    }
+
+    /**
+     * 一键泄漏自检：经本地 SOCKS5 入站（与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）
+     * 查询出口 IP / 地理 / ISP，并尽力探测实际使用的 DNS 解析服务器。
+     *
+     * 关键点：App 自身进程的流量默认被 addDisallowedApplication 排除在 TUN 之外，
+     * 直接发请求会走明文直连、永远显示真实 IP，所以必须显式走 SOCKS 代理。
+     * ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），应用已放行明文流量。
+     */
+    suspend fun runLeakCheck(): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val settings = storage.readSettingsSnapshotSync()
+            val proxiedClient = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.socksPort)))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+
+            val ipJson = proxiedClient.newCall(
+                Request.Builder()
+                    .url("http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query")
+                    .build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (resp.code == 429) error("IP 查询被限流，请稍后再试")
+                    error("IP 查询失败（HTTP ${resp.code}）")
+                }
+                resp.body.string()
+            }
+            val ipObj = JsonParser.parseString(ipJson).asJsonObject
+            if (ipObj.optString("status") != "success") {
+                error("IP 查询失败：${ipObj.optString("message", "未知错误")}")
+            }
+            val publicIp = ipObj.optString("query")
+            if (publicIp.isBlank()) error("IP 查询未返回出口地址")
+
+            val (dnsServers, dnsMeasured) = probeDnsServers(proxiedClient, settings.remoteDns)
+
+            LeakCheckResult(
+                publicIp = publicIp,
+                country = ipObj.optString("country"),
+                region = ipObj.optString("regionName"),
+                city = ipObj.optString("city"),
+                isp = ipObj.optString("isp"),
+                dnsServers = dnsServers,
+                dnsMeasured = dnsMeasured,
+                checkedAtMs = System.currentTimeMillis()
+            )
+        }.recoverCatching { err ->
+            if (err is java.io.IOException) {
+                throw IllegalStateException("无法连接检测服务，请检查网络或节点是否可用")
+            }
+            throw err
+        }.onFailure { err ->
+            CoreLogBuffer.e("LeakCheck", "泄漏自检失败: ${err.message}")
+        }
+    }
+
+    /**
+     * 探测实际使用的 DNS 解析服务器（尽力而为）：
+     * 先试 api.bash.ws/dnsleak，拿不到可用结果时回退为隧道已配置的 remoteDns，
+     * 并标记为未实测，绝不编造一个“检测到”的结果。
+     */
+    private fun probeDnsServers(proxiedClient: OkHttpClient, configuredDns: String): Pair<List<String>, Boolean> {
+        val probeClient = proxiedClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val measured = runCatching {
+            probeClient.newCall(
+                Request.Builder().url("https://api.bash.ws/dnsleak").build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList<String>()
+                parseDnsLeakResponse(resp.body.string())
+            }
+        }.getOrDefault(emptyList())
+        if (measured.isNotEmpty()) return measured to true
+        return listOf(configuredDns) to false
+    }
+
+    /** 容忍式解析 dnsleak 响应：只认 dns/servers/resolvers 下的 IPv4 地址串，拿不到就返回空列表走回退。 */
+    private fun parseDnsLeakResponse(body: String): List<String> {
+        val found = LinkedHashSet<String>()
+        runCatching { collectDnsIps(JsonParser.parseString(body), found) }
+        return found.toList()
+    }
+
+    private fun collectDnsIps(element: JsonElement, out: MutableSet<String>) {
+        when {
+            element.isJsonObject -> {
+                val obj = element.asJsonObject
+                for ((key, value) in obj.entrySet()) {
+                    if (key == "dns" || key == "servers" || key == "resolvers") {
+                        collectServerIps(value, out)
+                    }
+                }
+            }
+            element.isJsonArray -> element.asJsonArray.forEach { collectServerIps(it, out) }
+        }
+    }
+
+    private fun collectServerIps(element: JsonElement, out: MutableSet<String>) {
+        when {
+            element.isJsonObject -> {
+                element.asJsonObject.get("ip")
+                    ?.takeIf { it.isJsonPrimitive }?.asString
+                    ?.takeIf { it.isIpv4() }?.let { out += it }
+            }
+            element.isJsonArray -> element.asJsonArray.forEach { collectServerIps(it, out) }
+            element.isJsonPrimitive -> element.asString.takeIf { it.isIpv4() }?.let { out += it }
+        }
+    }
+
+    private fun String.isIpv4(): Boolean {
+        val parts = split(".")
+        if (parts.size != 4) return false
+        return parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
+    }
+
+    private fun JsonObject.optString(key: String, default: String = ""): String {
+        val el = get(key) ?: return default
+        return if (el.isJsonPrimitive) el.asString else default
     }
 
     /**

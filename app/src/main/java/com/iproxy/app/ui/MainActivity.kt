@@ -98,6 +98,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
     val batteryOptimizationIgnored by viewModel.batteryOptimizationIgnored.collectAsState()
+    val isCheckingLeak by viewModel.isCheckingLeak.collectAsState()
+    val leakCheckResult by viewModel.leakCheckResult.collectAsState()
+    val leakCheckError by viewModel.leakCheckError.collectAsState()
     val isDownloadingUpdate by viewModel.isDownloadingUpdate.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val updateDownloadError by viewModel.updateDownloadError.collectAsState()
@@ -334,6 +337,11 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     settings = settings,
                                     isCheckingUpdate = isCheckingUpdate,
                                     batteryOptimizationIgnored = batteryOptimizationIgnored,
+                                    isCheckingLeak = isCheckingLeak,
+                                    leakCheckResult = leakCheckResult,
+                                    leakCheckError = leakCheckError,
+                                    selectedNodeName = selectedNode?.name,
+                                    onRunLeakCheck = { viewModel.runLeakCheck() },
                                     onRequestBatteryOptimization = { viewModel.requestBatteryOptimization() },
                                     onUpdateSettings = { viewModel.updateSettings(it) },
                                     onCheckUpdate = { viewModel.checkForAppUpdate(silentIfLatest = false) },

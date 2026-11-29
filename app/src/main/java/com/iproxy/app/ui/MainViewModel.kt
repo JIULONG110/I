@@ -20,6 +20,7 @@ import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.data.repository.AppRepository
 import com.iproxy.app.data.repository.InstalledAppInfo
+import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -60,6 +61,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isTestingLatency = MutableStateFlow(false)
     val isTestingLatency: StateFlow<Boolean> = _isTestingLatency.asStateFlow()
+
+    private val _isCheckingLeak = MutableStateFlow(false)
+    val isCheckingLeak: StateFlow<Boolean> = _isCheckingLeak.asStateFlow()
+
+    private val _leakCheckResult = MutableStateFlow<LeakCheckResult?>(null)
+    val leakCheckResult: StateFlow<LeakCheckResult?> = _leakCheckResult.asStateFlow()
+
+    private val _leakCheckError = MutableStateFlow<String?>(null)
+    val leakCheckError: StateFlow<String?> = _leakCheckError.asStateFlow()
 
     private val _isRefreshingSubs = MutableStateFlow(false)
     val isRefreshingSubs: StateFlow<Boolean> = _isRefreshingSubs.asStateFlow()
@@ -390,6 +400,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isTestingLatency.value = true
             repository.measureNodesDelay(listOf(nodeId))
             _isTestingLatency.value = false
+        }
+    }
+
+    fun runLeakCheck() {
+        if (_isCheckingLeak.value) return
+        viewModelScope.launch {
+            if (runtimeState.value.status != VpnStatus.CONNECTED) {
+                _leakCheckError.value = "未连接，无法检测"
+                return@launch
+            }
+            _isCheckingLeak.value = true
+            _leakCheckError.value = null
+            repository.runLeakCheck()
+                .onSuccess { _leakCheckResult.value = it }
+                .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
+            _isCheckingLeak.value = false
         }
     }
 
