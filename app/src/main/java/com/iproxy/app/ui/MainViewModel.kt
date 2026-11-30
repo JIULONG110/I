@@ -9,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.iproxy.app.core.update.AppUpdateInfo
 import com.iproxy.app.core.update.AppUpdateManager
 import com.iproxy.app.core.update.InstallLaunchResult
-import com.iproxy.app.core.util.BestNodeSelector
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
@@ -24,6 +23,8 @@ import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -257,11 +258,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.selectNode(nodeId)
         IQuickTileService.requestTileSync(getApplication())
         // 若当前已处于连接状态，切换节点后自动热重连以立即生效；
-        // 锁定态同样热重连（服务侧会先取消锁的重连循环）。
-        // 手动选节点不走自动选最优（尊重用户明确的选择）。
+        // 锁定态同样热重连（服务侧会先取消锁的重连循环）
         val status = runtimeState.value.status
         if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.LOCKED) {
-            startConnectionFlow(autoPick = false)
+            startConnectionFlow()
         }
     }
 
@@ -274,50 +274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startConnectionFlow(autoPick: Boolean = true) {
-        val curSettings = settings.value
-        if (autoPick && curSettings.autoSelectBestNode) {
-            pickBestNodeAndConnect()
-            return
-        }
-        connectWithSelectedNode()
-    }
-
-    /**
-     * 连接时自动选最优：全量真连接测速后挑延迟最低的节点再连接。
-     * 当前选中节点是策略组/链式代理时跳过（Xray 内部已做最低延迟调度）。
-     * 全部测速超时则回退到当前选中节点。
-     */
-    private fun pickBestNodeAndConnect() {
-        viewModelScope.launch {
-            val selected = selectedNode.value
-            if (selected == null || nodes.value.isEmpty()) {
-                emitToast("请先导入或添加一个节点")
-                return@launch
-            }
-            if (selected.isGroupNode()) {
-                connectWithSelectedNode()
-                return@launch
-            }
-            _isTestingLatency.value = true
-            emitToast("正在测速选最优节点…")
-            repository.measureNodesDelay()
-            _isTestingLatency.value = false
-            val best = BestNodeSelector.pickBest(repository.storage.readNodesSync())
-            if (best == null) {
-                emitToast("全部节点测速超时，改用当前选中节点连接")
-                connectWithSelectedNode()
-                return@launch
-            }
-            if (best.id != selected.id) {
-                repository.selectNode(best.id)
-                emitToast("已自动选择最优节点「${best.name}」（延迟 ${best.latencyMs} ms）")
-            }
-            connectWithSelectedNode()
-        }
-    }
-
-    private fun connectWithSelectedNode() {
+    fun startConnectionFlow() {
         val node = selectedNode.value
         if (node == null) {
             emitToast("请先导入或添加一个节点")
@@ -350,7 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(routingMode = mode) }
         if (runtimeState.value.status == VpnStatus.CONNECTED) {
             emitToast("已切换分流模式为「${mode.title}」，正在应用...")
-            startConnectionFlow(autoPick = false)
+            startConnectionFlow()
         }
     }
 
@@ -457,10 +414,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isCheckingLeak.value = true
             _leakCheckError.value = null
-            repository.runLeakCheck()
-                .onSuccess { _leakCheckResult.value = it }
-                .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
-            _isCheckingLeak.value = false
+            try {
+                repository.runLeakCheck()
+                    .onSuccess { _leakCheckResult.value = it }
+                    .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
+            } finally {
+                _isCheckingLeak.value = false
+            }
         }
     }
 
@@ -478,9 +438,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isUpdatingGeo.value = true
             repository.updateGeoDatabases()
-                .onSuccess { emitToast("GeoIP / GeoSite 规则库已更新至最新版") }
+                .onSuccess { info ->
+                    repository.storage.updateSettings {
+                        it.copy(geoDbVersion = info.tag, geoDbUpdatedAtMs = info.updatedAtMs)
+                    }
+                    if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                        IVpnService.reapply(getApplication())
+                        emitToast("规则库已更新，正在重新连接以生效")
+                    } else {
+                        emitToast("规则库已更新，下次连接时生效")
+                    }
+                }
                 .onFailure { err -> emitToast("规则库更新失败: ${err.message}") }
             _isUpdatingGeo.value = false
+        }
+    }
+
+    /** 广告拦截开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setBlockAds(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(blockAds = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启广告拦截，正在重新应用..." else "已关闭广告拦截，正在重新应用...")
+            }
+        }
+    }
+
+    /** Mux 开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setMuxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(enableMux = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启 Mux 多路复用，正在重新应用..." else "已关闭 Mux 多路复用，正在重新应用...")
+            }
+        }
+    }
+
+    /** TCP Fast Open 开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setTcpFastOpen(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(tcpFastOpen = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启 TCP Fast Open，正在重新应用..." else "已关闭 TCP Fast Open，正在重新应用...")
+            }
+        }
+    }
+
+    private var muxConcurrencyReapplyJob: Job? = null
+
+    /**
+     * Mux 并发流数：设置立即写（界面数字马上变），重建防抖 800ms——
+     * 连点 + / − 时只在停手后重建一次隧道，避免反复闪断。
+     */
+    fun setMuxConcurrency(value: Int) {
+        val clamped = value.coerceIn(1, 128)
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(muxConcurrency = clamped) }
+        }
+        muxConcurrencyReapplyJob?.cancel()
+        muxConcurrencyReapplyJob = viewModelScope.launch {
+            delay(800)
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast("Mux 并发流数已设为 $clamped，正在重新应用...")
+            }
         }
     }
 

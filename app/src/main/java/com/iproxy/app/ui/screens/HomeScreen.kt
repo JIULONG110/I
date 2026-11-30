@@ -253,23 +253,6 @@ fun HomeScreen(
                     }
                 }
 
-                if (!runtimeState.lastAutoSwitchNote.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LiquidGlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 18.dp,
-                        accentBorder = Color(0xFF4BE8FF),
-                        particleCount = 16
-                    ) {
-                        Text(
-                            text = runtimeState.lastAutoSwitchNote,
-                            color = Color(0xFF9BEAFF),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.navigationBarsPadding())
                 Spacer(modifier = Modifier.height(112.dp))
             }

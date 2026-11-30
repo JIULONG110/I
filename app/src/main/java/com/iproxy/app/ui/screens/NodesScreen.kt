@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,7 +68,6 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.core.util.FormatUtils
-import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
@@ -91,7 +89,6 @@ import com.iproxy.app.ui.components.GlassTextField
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
-import com.iproxy.app.ui.components.PrototypeSwitch
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import java.text.SimpleDateFormat
@@ -113,7 +110,6 @@ fun NodesScreen(
     nodes: List<ServerNode>,
     subscriptions: List<Subscription>,
     selectedNodeId: String?,
-    settings: AppSettings,
     isTestingLatency: Boolean,
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
@@ -125,7 +121,6 @@ fun NodesScreen(
     onMeasureAll: () -> Unit,
     onSortByLatency: () -> Unit,
     onClearUnreachable: () -> Unit,
-    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onImportClipboard: () -> Unit,
     onImportRawText: (String) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -353,26 +348,6 @@ fun NodesScreen(
                     .padding(bottom = 8.dp)
             )
         }
-
-        LiquidGlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 18.dp,
-            particleCount = 18,
-            seedOffsetSec = 1.4f
-        ) {
-            AutoSelectNodeRow(
-                checked = settings.autoSelectBestNode,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(autoSelectBestNode = v) } }
-            )
-            Text(
-                text = "切换时会短暂重建隧道，正在进行的下载或视频会闪断一下，这是正常现象。",
-                fontSize = 11.sp,
-                color = ProtoTextMuted,
-                modifier = Modifier.padding(start = 15.dp, end = 15.dp, bottom = 12.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
 
         GlassTextField(
             value = searchQuery,
@@ -916,32 +891,4 @@ private fun AddSubscriptionDialog(
             }
         }
     )
-}
-
-/**
- * 自动选最优节点开关行（与 SettingsScreen 的 SettingToggleRow 同款，
- * SettingToggleRow 是私有 composable，节点页不能直接用，这里就地写一个同款）。
- */
-@Composable
-private fun AutoSelectNodeRow(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 65.dp)
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 15.dp, vertical = 13.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("自动选择最优节点", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("连接时测速选延迟最低的节点，运行中劣化时自动切换", fontSize = 11.sp, color = ProtoTextMuted)
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
-    }
 }

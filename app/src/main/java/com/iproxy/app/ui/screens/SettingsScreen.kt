@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,9 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.DnsVerdict
+import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
@@ -75,6 +80,9 @@ fun SettingsScreen(
     onRunLeakCheck: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSetMuxEnabled: (Boolean) -> Unit,
+    onSetMuxConcurrency: (Int) -> Unit,
+    onSetTcpFastOpen: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onExportBackup: suspend () -> String,
     onImportBackup: (String) -> Unit,
@@ -170,9 +178,23 @@ fun SettingsScreen(
                 GlassDivider()
                 SettingToggleRow(
                     title = "Mux 多路复用",
-                    subtitle = "合并并发 TCP 连接（不适用于 XTLS Vision 与 XHTTP）",
+                    subtitle = "多条流复用一条连接，减少握手开销；不适用于 XTLS Vision 与 XHTTP",
                     checked = settings.enableMux,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableMux = v) } }
+                    onCheckedChange = { v -> onSetMuxEnabled(v) }
+                )
+                if (settings.enableMux) {
+                    MuxConcurrencyRow(
+                        value = settings.muxConcurrency,
+                        enabled = true,
+                        onValueChange = { v -> onSetMuxConcurrency(v) }
+                    )
+                }
+                GlassDivider()
+                SettingToggleRow(
+                    title = "TCP Fast Open",
+                    subtitle = "握手时携带数据，减少一次往返延迟；部分网络/运营商支持不好，开启后连接异常请关闭",
+                    checked = settings.tcpFastOpen,
+                    onCheckedChange = { v -> onSetTcpFastOpen(v) }
                 )
                 GlassDivider()
                 SettingToggleRow(
@@ -236,6 +258,42 @@ fun SettingsScreen(
                 }
                 if (leakCheckResult != null) {
                     GlassDivider()
+                    val (verdictText, verdictColor) = when (leakCheckResult.verdict) {
+                        LeakVerdict.NOT_LEAKED -> "隧道 · 未泄漏" to Color(0xFF4ADE80)
+                        LeakVerdict.LEAK_DETECTED -> "隧道 · 检测到泄漏" to Color(0xFFF87171)
+                        LeakVerdict.UNKNOWN -> "隧道 · 无法判断" to Color(0xFFFBBF24)
+                    }
+                    Text(
+                        verdictText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = verdictColor
+                    )
+                    Text(
+                        leakCheckResult.verdictReason,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = ProtoTextSubtle
+                    )
+                    GlassDivider()
+                    val (dnsVerdictText, dnsVerdictColor) = when (leakCheckResult.dnsVerdict) {
+                        DnsVerdict.NOT_LEAKED -> "DNS · 未泄漏" to Color(0xFF4ADE80)
+                        DnsVerdict.LEAK_DETECTED -> "DNS · 检测到DNS泄漏" to Color(0xFFF87171)
+                        DnsVerdict.NOT_MEASURED -> "DNS · 未测出" to Color(0xFFFBBF24)
+                    }
+                    Text(
+                        dnsVerdictText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = dnsVerdictColor
+                    )
+                    Text(
+                        leakCheckResult.dnsVerdictReason,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = ProtoTextSubtle
+                    )
+                    GlassDivider()
                     LeakCheckRow(label = "出口 IP", value = leakCheckResult.publicIp)
                     GlassDivider()
                     LeakCheckRow(
@@ -245,12 +303,27 @@ fun SettingsScreen(
                     )
                     GlassDivider()
                     LeakCheckRow(label = "运营商", value = leakCheckResult.isp)
+                    if (leakCheckResult.directIp.isNotBlank()) {
+                        GlassDivider()
+                        LeakCheckRow(label = "直连 IP", value = leakCheckResult.directIp)
+                    }
                     GlassDivider()
                     LeakCheckRow(
-                        label = "DNS 解析服务器",
-                        value = leakCheckResult.dnsServers.joinToString("、") +
-                            if (leakCheckResult.dnsMeasured) "" else "（隧道已配置，未实测）"
+                        label = "DNS 查到的 IP",
+                        value = if (leakCheckResult.dnsMeasured) {
+                            leakCheckResult.dnsResolverIp + "（实测）"
+                        } else {
+                            "未测出"
+                        }
                     )
+                    if (leakCheckResult.dnsServerId.isNotBlank()) {
+                        Text(
+                            text = "解析服务器：${leakCheckResult.dnsServerId}（Cloudflare）",
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp,
+                            color = ProtoTextSubtle
+                        )
+                    }
                 }
                 Text(
                     text = "请对照：你当前选的节点是「${selectedNodeName ?: "未选择"}」，如果上面显示的地区 / ISP 与节点所在地明显不符，说明流量可能没有走代理。",
@@ -475,6 +548,60 @@ private fun SettingToggleRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Mux 并发流数步进器：− / + 按钮 + 当前数字，仅 Mux 开启时显示。
+ */
+@Composable
+private fun MuxConcurrencyRow(
+    value: Int,
+    enabled: Boolean,
+    onValueChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 15.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("并发流数", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) ProtoTextPrimary else ProtoTextMuted)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("多条流复用一条连接，减少握手开销；范围 1-128，默认 8", fontSize = 11.sp, color = ProtoTextMuted)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassSecondaryButton(
+                onClick = { onValueChange(value - 1) },
+                enabled = enabled && value > 1,
+                modifier = Modifier.width(44.dp),
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
+            ) {
+                Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = value.toString(),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
+                modifier = Modifier.widthIn(min = 32.dp),
+                textAlign = TextAlign.Center
+            )
+            GlassSecondaryButton(
+                onClick = { onValueChange(value + 1) },
+                enabled = enabled && value < 128,
+                modifier = Modifier.width(44.dp),
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
+            ) {
+                Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 

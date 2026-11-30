@@ -46,6 +46,8 @@ data class AppSettings(
     val enableFakeDns: Boolean = false,
     val enableIpv6: Boolean = false,
     val enableMux: Boolean = false,
+    val muxConcurrency: Int = 8,
+    val tcpFastOpen: Boolean = false,
     val enableFragment: Boolean = false,
     val allowLanShare: Boolean = false,
     val proxyOnlyMode: Boolean = false,
@@ -58,12 +60,13 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
     val autoBootConnect: Boolean = false,
-    val autoSelectBestNode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.ZH_CN,
     val customDirectRules: String = "",
     val customProxyRules: String = "",
-    val customBlockRules: String = ""
+    val customBlockRules: String = "",
+    val geoDbVersion: String = "",
+    val geoDbUpdatedAtMs: Long = 0L
 ) {
     /**
      * 防止 Gson UnsafeAllocator 在读取旧版本/残缺 JSON 时注入 null，并兜底非法端口与 MTU。
@@ -83,6 +86,9 @@ data class AppSettings(
         language = (language as AppLanguage?) ?: AppLanguage.ZH_CN,
         customDirectRules = (customDirectRules as String?) ?: "",
         customProxyRules = (customProxyRules as String?) ?: "",
-        customBlockRules = (customBlockRules as String?) ?: ""
+        customBlockRules = (customBlockRules as String?) ?: "",
+        geoDbVersion = (geoDbVersion as String?) ?: "",
+        muxConcurrency = if (muxConcurrency in 1..128) muxConcurrency else 8,
+        tcpFastOpen = (tcpFastOpen as Boolean?) ?: false
     )
 }
