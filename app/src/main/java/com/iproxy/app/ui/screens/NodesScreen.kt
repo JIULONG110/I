@@ -74,7 +74,6 @@ import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.ui.QrCodeHelper
-import com.iproxy.app.worker.NodeAutoSpeedTestWorker
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassCheckbox
@@ -116,8 +115,8 @@ fun NodesScreen(
     isTestingLatency: Boolean,
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
-    autoSpeedTestEnabled: Boolean,
     onDismissAddSubInitial: () -> Unit,
+    onRefreshPurity: () -> Unit,
     onSelectNode: (String) -> Unit,
     onSaveNode: (ServerNode) -> Unit,
     onDeleteNode: (String) -> Unit,
@@ -137,13 +136,10 @@ fun NodesScreen(
     onCopyText: (String, String) -> Unit
 ) {
     val context = LocalContext.current
-    // 打开节点页时补测：自动测速开着、且上次测速超过 30 分钟（或从没测过），
-    // 后台测一次，防系统省电把每小时定时推迟导致排序过时。
+    // 打开节点页时补查纯净度：还有没测过的节点就刷一次，直连查不走代理。
     LaunchedEffect(Unit) {
-        if (!autoSpeedTestEnabled || nodes.isEmpty()) return@LaunchedEffect
-        val latestTestedAt = nodes.maxOf { it.lastTestedAt }
-        if (System.currentTimeMillis() - latestTestedAt > 30L * 60L * 1000L) {
-            NodeAutoSpeedTestWorker.enqueueOneTime(context)
+        if (nodes.any { it.ipPurity == IpPurity.UNKNOWN }) {
+            onRefreshPurity()
         }
     }
     var searchQuery by remember { mutableStateOf("") }
