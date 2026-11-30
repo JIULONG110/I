@@ -25,6 +25,22 @@ object XrayConfigGenerator {
     private val gson = GsonBuilder().setPrettyPrinting().create()
     private const val PROXY_BALANCER_TAG = "proxy-balancer"
 
+    /**
+     * DNS 探测专用 SOCKS 入站端口：主 SOCKS 端口 +2（默认 10810），
+     * 若撞上 httpPort 再往后挪。
+     *
+     * 探测必须走这个入站，不能走主 socks 入站：主 socks 入站的 53 端口流量
+     * 会被路由规则截到 DNS 模块（dns-out），而 Xray 的 DNS 出站只接管
+     * A/AAAA、其余类型（包括 whoami 用的 TXT）一律回空包，于是 DNS
+     * 永远“未测出”。socks-dns 入站不在那条规则的 inboundTag 里，
+     * 53 端口流量按普通规则走代理出站，能真正问到 ns3。
+     */
+    fun dnsProbeSocksPort(settings: AppSettings): Int {
+        var port = settings.socksPort + 2
+        while (port == settings.httpPort) port++
+        return port
+    }
+
     /** TCP 系代理协议：TCP Fast Open 只对这类出站的 TCP 拨号生效。 */
     private val TCP_STREAM_PROTOCOLS = setOf(
         ProtocolType.VLESS,
@@ -532,6 +548,20 @@ object XrayConfigGenerator {
                     addProperty("userLevel", 8)
                 })
                 add("sniffing", sniffing)
+            })
+            // DNS 探测专用 SOCKS 入站：只给泄漏自检的 DNS 探测用，不接管
+            // TUN/hev 流量。故意不加 sniffing、不进 53 端口拦截规则，
+            // 让探测的 DNS-over-TCP 直通代理出站、真正问到 ns3。
+            add(JsonObject().apply {
+                addProperty("tag", "socks-dns")
+                addProperty("listen", listenHost)
+                addProperty("port", dnsProbeSocksPort(settings))
+                addProperty("protocol", "socks")
+                add("settings", JsonObject().apply {
+                    addProperty("auth", "noauth")
+                    addProperty("udp", true)
+                    addProperty("userLevel", 8)
+                })
             })
             add(JsonObject().apply {
                 addProperty("tag", "http")

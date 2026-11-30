@@ -353,6 +353,8 @@ class AppRepository(
      * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
      * @param socksHost SOCKS 主机（默认 127.0.0.1）；测试时指向本地 SOCKS 桩
      * @param socksPort SOCKS 端口（默认取设置里的 socksPort）；测试时指向本地 SOCKS 桩的端口
+     * @param dnsSocksPort DNS 探测用的 SOCKS 端口（默认取探测专用入站端口，
+     *   见 XrayConfigGenerator.dnsProbeSocksPort）；测试时指向本地 SOCKS 桩的端口
      * @param dnsResolverHost DNS 探测用的解析服务器（默认 1.1.1.1）；测试时指向本地假 DNS 服务器
      * @param dnsResolverPort DNS 探测用的端口（默认 53）；测试时指向本地假 DNS 服务器的端口
      */
@@ -361,12 +363,15 @@ class AppRepository(
         directIpApiUrl: String = ipApiUrl,
         socksHost: String = "127.0.0.1",
         socksPort: Int? = null,
+        dnsSocksPort: Int? = null,
         dnsResolverHost: String = DnsLeakCheck.CLOUDFLARE_DNS,
         dnsResolverPort: Int = DnsLeakCheck.DNS_PORT
     ): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val settings = storage.readSettingsSnapshotSync()
             val port = socksPort ?: settings.socksPort
+            // DNS 探测走专用入站（见 dnsProbeSocksPort）：主 socks 入站的 53
+            // 端口会被 DNS 模块拦截、TXT 一律回空包，探测永远测不出。
 
             val directClient = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
@@ -406,9 +411,10 @@ class AppRepository(
             if (publicIp.isBlank()) error("IP 查询未返回出口地址")
 
             // 真实 DNS 检测：向 ns3 要 whoami TXT，对照出口 IP；查不到/超时只标“未测出”，
-            // 绝不影响隧道结论、绝不走失败分支。
+            // 绝不影响隧道结论、绝不走失败分支。注意走探测专用 SOCKS 端口。
+            val dnsPort = dnsSocksPort ?: XrayConfigGenerator.dnsProbeSocksPort(settings)
             val realDns = runCatching {
-                DnsLeakCheck.probeRealDns(socksHost, port, dnsResolverHost, dnsResolverPort)
+                DnsLeakCheck.probeRealDns(socksHost, dnsPort, dnsResolverHost, dnsResolverPort)
             }.getOrNull()
             val dnsVerdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
                 DnsVerdictResult(DnsVerdict.NOT_MEASURED, "当前为直连模式，不适用泄漏判断")

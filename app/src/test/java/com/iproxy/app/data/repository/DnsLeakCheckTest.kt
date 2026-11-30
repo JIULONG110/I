@@ -79,6 +79,7 @@ class DnsLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = socks.port,
+            dnsSocksPort = socks.port,
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = dns.port
         )
@@ -98,6 +99,7 @@ class DnsLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = socks.port,
+            dnsSocksPort = socks.port,
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = dns.port
         )
@@ -115,6 +117,7 @@ class DnsLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = socks.port,
+            dnsSocksPort = socks.port,
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = dns.port
         )
@@ -130,6 +133,7 @@ class DnsLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = socks.port,
+            dnsSocksPort = socks.port,
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = closedPort()
         )
@@ -147,6 +151,7 @@ class DnsLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = closedPort(),
+            dnsSocksPort = closedPort(),
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = dns.port
         )

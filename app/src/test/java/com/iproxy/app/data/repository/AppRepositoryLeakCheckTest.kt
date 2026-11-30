@@ -78,6 +78,7 @@ class AppRepositoryLeakCheckTest {
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
             socksPort = socks.port,
+            dnsSocksPort = socks.port,
             dnsResolverHost = "127.0.0.1",
             dnsResolverPort = dns.port
         )
@@ -97,7 +98,8 @@ class AppRepositoryLeakCheckTest {
         val result = repository.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
-            socksPort = closedPort()
+            socksPort = closedPort(),
+            dnsSocksPort = closedPort(),
         )
         assertTrue(result.isSuccess, "隧道已死时也必须返回成功结果带结论，而不是失败")
         val check = result.getOrThrow()
@@ -113,7 +115,8 @@ class AppRepositoryLeakCheckTest {
             val result = repository.runLeakCheck(
                 ipApiUrl = directUrl(bypassServer),
                 directIpApiUrl = directUrl(directServer),
-                socksPort = socks.port
+                socksPort = socks.port,
+                dnsSocksPort = socks.port
             )
             assertTrue(result.isSuccess)
             val check = result.getOrThrow()
@@ -129,7 +132,8 @@ class AppRepositoryLeakCheckTest {
         val result = repository.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = "http://127.0.0.1:${closedPort()}/json",
-            socksPort = socks.port
+            socksPort = socks.port,
+            dnsSocksPort = socks.port
         )
         assertTrue(result.isSuccess)
         assertEquals(LeakVerdict.UNKNOWN, result.getOrThrow().verdict)
@@ -149,7 +153,8 @@ class AppRepositoryLeakCheckTest {
         val result = directRepo.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
-            socksPort = socks.port
+            socksPort = socks.port,
+            dnsSocksPort = socks.port
         )
         assertTrue(result.isSuccess)
         assertEquals(LeakVerdict.UNKNOWN, result.getOrThrow().verdict)
@@ -171,7 +176,8 @@ class AppRepositoryLeakCheckTest {
             val result = repository.runLeakCheck(
                 ipApiUrl = directUrl(failingServer),
                 directIpApiUrl = directUrl(directServer),
-                socksPort = socks.port
+                socksPort = socks.port,
+                dnsSocksPort = socks.port
             )
             assertTrue(result.isFailure, "业务失败应走失败分支，不应给出结论")
         } finally {
