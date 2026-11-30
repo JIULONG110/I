@@ -36,6 +36,7 @@ class NodeAutoSpeedTestWorker(
         runCatching {
             repo.measureNodesDelay()
             repo.sortNodesByLatency()
+            repo.refreshNodesPurity()
         }.onFailure { err ->
             CoreLogBuffer.e("AutoSpeedTest", "自动测速失败: ${err.message ?: err.javaClass.simpleName}")
             return Result.retry()

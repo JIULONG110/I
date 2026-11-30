@@ -1,5 +1,6 @@
 package com.iproxy.app.data.model
 
+import com.iproxy.app.core.util.IpPurity
 import java.util.UUID
 
 /**
@@ -142,6 +143,9 @@ data class ServerNode(
     // 运行态元数据
     val latencyMs: Long? = null,
     val lastTestedAt: Long = 0L,
+    // 出口 IP 纯净度（机房/住宅/未测出）：由自动测速/订阅更新时查出口
+    // 服务器 IP 的 hosting 标记得到；链式代理取最后一跳。未测出时不显示。
+    val ipPurity: IpPurity = IpPurity.UNKNOWN,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     /**
@@ -234,7 +238,8 @@ data class ServerNode(
         childNodeIds = safeChildNodeIds(),
         policySubscriptionId = safeStr(policySubscriptionId),
         policyFilter = safeStr(policyFilter),
-        customRawJson = safeStr(customRawJson)
+        customRawJson = safeStr(customRawJson),
+        ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN)
     )
 
     @Suppress("USELESS_ELVIS")
