@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iproxy.app.core.util.FormatUtils
+import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
@@ -583,6 +584,7 @@ private fun CurrentNodeCard(
                             color = latencyColor,
                             maxLines = 1
                         )
+                        PurityBadge(purity = selectedNode.ipPurity, trustScore = selectedNode.ipTrustScore)
                     }
                 }
             }
@@ -868,13 +870,20 @@ private fun NodeSelectorBottomSheet(
                                                     node.latencyMs <= 0L -> "超时"
                                                     else -> "${node.latencyMs} ms"
                                                 }
-                                                Text(
-                                                    text = "${node.badgeText()} · ${node.displayAddressSummary()} · $pingText",
-                                                    fontSize = 12.sp,
-                                                    color = Color(0xFFA99FD2),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${node.badgeText()} · ${node.displayAddressSummary()} · $pingText",
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFFA99FD2),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    PurityBadge(purity = node.ipPurity, trustScore = node.ipTrustScore)
+                                                }
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Box(
@@ -939,6 +948,22 @@ fun LatencyBadge(latencyMs: Long?) {
     }
     Text(
         text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = color
+    )
+}
+
+/** 节点出口 IP 纯净度小标：住宅绿、机房黄，后面跟信任分（0-100）；未测出不显示。 */
+@Composable
+fun PurityBadge(purity: IpPurity, trustScore: Int? = null) {
+    val (label, color) = when (purity) {
+        IpPurity.RESIDENTIAL -> "住宅" to Color(0xFF4ADE80)
+        IpPurity.DATACENTER -> "机房" to Color(0xFFFBBF24)
+        IpPurity.UNKNOWN -> return
+    }
+    Text(
+        text = if (trustScore != null) "$label $trustScore" else label,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = color

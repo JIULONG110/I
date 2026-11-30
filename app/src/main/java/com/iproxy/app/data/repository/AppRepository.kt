@@ -84,7 +84,9 @@ data class LeakCheckResult(
     val checkedAtMs: Long,
     val ipPurity: IpPurity = IpPurity.UNKNOWN,
     val ipPurityReason: String = "",
-    val ipAsn: String = ""
+    val ipAsn: String = "",
+    // 出口 IP 信任分（0-100，ip.net.coffee 的 trust_score；null = 没测到）。
+    val ipTrustScore: Int? = null
 )
 
 /**
@@ -350,11 +352,12 @@ class AppRepository(
     }
 
     /**
-     * 刷新各节点出口 IP 纯净度（机房/住宅），结果存到节点上，节点列表
-     * 里直接标出来，不用一个个连过去自检。
+     * 刷新各节点出口 IP 纯净度（机房/住宅）与信任分，结果存到节点上，
+     * 节点列表、首页当前节点、选节点弹窗里直接标出来，不用一个个连过去自检。
      *
      * 做法：取节点的出口服务器 IP（链式代理取最后一跳），直连查
-     * ip-api 的 hosting 标记。直连查，不走代理、不耗机场流量。
+     * ip-api 的 hosting 标记得纯净度，再查 ip.net.coffee 的 trust_score
+     * 得信任分。直连查，不走代理、不耗机场流量。
      * 注意这是服务器 IP 的属性；极少数入口与出口 IP 不同的中转服务
      * （入口机房、出口住宅）会按入口算，不准确，但自建节点基本不会。
      * 查不到（域名解析失败、限流、超时）就保持原来的值，不报错。
@@ -369,22 +372,34 @@ class AppRepository(
             targets.map { node ->
                 async {
                     semaphore.withPermit {
-                        val purity = lookupExitPurity(node, allNodes)
-                        node.id to purity
+                        val (purity, trustScore) = lookupExitPurity(node, allNodes)
+                        node.id to (purity to trustScore)
                     }
                 }
             }.awaitAll().toMap()
         }
 
         val updated = storage.readNodesSync().map { node ->
-            val purity = results[node.id]
-            if (purity != null) node.copy(ipPurity = purity) else node
+            val result = results[node.id]
+            if (result != null) {
+                val (purity, trustScore) = result
+                node.copy(
+                    ipPurity = purity ?: node.ipPurity,
+                    ipTrustScore = trustScore ?: node.ipTrustScore
+                )
+            } else {
+                node
+            }
         }
         storage.saveNodesSync(updated)
     }
 
-    /** 查一个节点出口服务器 IP 的纯净度；查不到返回 null（调用方保持原值）。 */
-    private fun lookupExitPurity(node: ServerNode, allNodes: List<ServerNode>): IpPurity? {
+    /**
+     * 查一个节点出口服务器 IP 的纯净度与信任分。
+     * 返回 (纯净度, 信任分)，纯净度查不到为 null（调用方保持原值），
+     * 信任分查不到为 null（只显示纯净度，不猜分）。
+     */
+    private fun lookupExitPurity(node: ServerNode, allNodes: List<ServerNode>): Pair<IpPurity?, Int?> {
         // 链式代理的出口是最后一跳；其他节点就是自己。
         val exitNode = if (node.protocol == ProtocolType.PROXY_CHAIN && node.childNodeIds.isNotEmpty()) {
             allNodes.firstOrNull { it.id == node.childNodeIds.last() } ?: node
@@ -392,13 +407,29 @@ class AppRepository(
             node
         }
         val host = exitNode.server.trim()
-        if (host.isBlank()) return null
+        if (host.isBlank()) return null to null
         val ip = runCatching { java.net.InetAddress.getByName(host).hostAddress }.getOrNull()
-            ?: return null
-        if (ip.contains(":")) return null // IPv6 暂不查
-        return runCatching {
+            ?: return null to null
+        if (ip.contains(":")) return null to null // IPv6 暂不查
+        val purity = runCatching {
             val obj = fetchIpObject(httpClient, "http://ip-api.com/json/$ip?fields=status,hosting,proxy,query")
             IpPurity.decide(obj.optBoolean("hosting"), obj.optBoolean("proxy")).purity
+        }.getOrNull() ?: return null to null
+        val trustScore = fetchTrustScore(ip)
+        return purity to trustScore
+    }
+
+    /** 直连查 ip.net.coffee 的 trust_score（0-100），查不到返回 null。 */
+    private fun fetchTrustScore(ip: String): Int? {
+        return runCatching {
+            httpClient.newCall(
+                Request.Builder().url("https://ip.net.coffee/api/ip/lookup/$ip").build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val obj = JsonParser.parseString(resp.body.string()).asJsonObject
+                val score = obj.get("trust_score")?.asInt ?: return null
+                if (score in 0..100) score else null
+            }
         }.getOrNull()
     }
 
@@ -508,8 +539,10 @@ class AppRepository(
             }
 
             // IP 纯净度：ip-api 的 hosting 标记判定机房/住宅，as 字段取 ASN 编号。
+            // 信任分：ip.net.coffee 的 trust_score，查不到就不显示。
             val purityResult = IpPurity.decide(ipObj.optBoolean("hosting"), ipObj.optBoolean("proxy"))
             val ipAsn = ipObj.optString("as").substringBefore(" ")
+            val trustScore = fetchTrustScore(publicIp)
 
             LeakCheckResult(
                 publicIp = publicIp,
@@ -529,7 +562,8 @@ class AppRepository(
                 checkedAtMs = System.currentTimeMillis(),
                 ipPurity = purityResult.purity,
                 ipPurityReason = purityResult.reason,
-                ipAsn = ipAsn
+                ipAsn = ipAsn,
+                ipTrustScore = trustScore
             )
         }.onFailure { err ->
             CoreLogBuffer.e("LeakCheck", "泄漏自检失败: ${err.message}")

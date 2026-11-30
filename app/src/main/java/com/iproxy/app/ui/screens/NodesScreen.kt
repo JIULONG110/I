@@ -809,7 +809,7 @@ private fun NodeItemCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     LatencyBadge(latencyMs = node.latencyMs)
-                    PurityBadge(purity = node.ipPurity)
+                    PurityBadge(purity = node.ipPurity, trustScore = node.ipTrustScore)
                 }
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -900,21 +900,5 @@ private fun AddSubscriptionDialog(
                 Text("拉取并保存", fontWeight = FontWeight.SemiBold)
             }
         }
-    )
-}
-
-/** 节点出口 IP 纯净度小标：住宅绿、机房黄，未测出不显示。 */
-@Composable
-private fun PurityBadge(purity: IpPurity) {
-    val (text, color) = when (purity) {
-        IpPurity.RESIDENTIAL -> "住宅" to Color(0xFF4ADE80)
-        IpPurity.DATACENTER -> "机房" to Color(0xFFFBBF24)
-        IpPurity.UNKNOWN -> return
-    }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = color
     )
 }
