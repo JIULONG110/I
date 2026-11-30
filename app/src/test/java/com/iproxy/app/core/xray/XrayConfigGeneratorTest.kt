@@ -45,9 +45,12 @@ class XrayConfigGeneratorTest {
         val root = JsonParser.parseString(json).asJsonObject
 
         val inbounds = root.getAsJsonArray("inbounds")
-        assertEquals(2, inbounds.size())
+        assertEquals(3, inbounds.size())
         assertEquals("0.0.0.0", inbounds[0].asJsonObject.get("listen").asString)
         assertEquals(10808, inbounds[0].asJsonObject.get("port").asInt)
+        // DNS 探测专用入站：socksPort + 2，不进 53 端口拦截规则
+        assertEquals("socks-dns", inbounds[1].asJsonObject.get("tag").asString)
+        assertEquals(10810, inbounds[1].asJsonObject.get("port").asInt)
 
         val proxyOutbound = root.getAsJsonArray("outbounds")[0].asJsonObject
         assertEquals("vless", proxyOutbound.get("protocol").asString)
@@ -102,6 +105,13 @@ class XrayConfigGeneratorTest {
         val rulesStr = root.getAsJsonObject("routing").getAsJsonArray("rules").toString()
         assertFalse(rulesStr.contains("geoip:cn"))
         assertFalse(rulesStr.contains("geosite:category-ads-all"))
+    }
+
+    @Test
+    fun `dnsProbeSocksPort defaults to socksPort plus 2 and skips httpPort`() {
+        assertEquals(10810, XrayConfigGenerator.dnsProbeSocksPort(AppSettings(socksPort = 10808, httpPort = 10809)))
+        // httpPort 恰好占了 +2 的位置时再往后挪一位
+        assertEquals(10811, XrayConfigGenerator.dnsProbeSocksPort(AppSettings(socksPort = 10808, httpPort = 10810)))
     }
 
     @Test
