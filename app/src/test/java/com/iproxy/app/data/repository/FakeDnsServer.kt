@@ -78,8 +78,8 @@ class FakeDnsServer(
 
     private fun buildResponse(query: Message): Message {
         val response = Message(query.header.id)
-        response.header.setFlag(Flags.QR)
-        response.header.setFlag(Flags.RA)
+        response.header.setFlag(Flags.QR.toInt())
+        response.header.setFlag(Flags.RA.toInt())
         val question = query.question ?: return response
         val name = question.name.toString()
         when {
@@ -89,14 +89,14 @@ class FakeDnsServer(
                     Section.ANSWER
                 )
             }
-            question.type == Type.TXT && question.dclass == DClass.IN &&
+            question.type == Type.TXT && question.getDClass() == DClass.IN &&
                 name == "whoami.cloudflare.com." -> {
                 response.addRecord(
                     TXTRecord(question.name, DClass.IN, 60, listOf(whoamiIp)),
                     Section.ANSWER
                 )
             }
-            question.type == Type.TXT && question.dclass == DClass.CH &&
+            question.type == Type.TXT && question.getDClass() == DClass.CH &&
                 name == "id.server." -> {
                 response.addRecord(
                     TXTRecord(question.name, DClass.CH, 60, listOf(serverId)),
