@@ -73,6 +73,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _leakCheckError = MutableStateFlow<String?>(null)
     val leakCheckError: StateFlow<String?> = _leakCheckError.asStateFlow()
 
+    // 上一次做过泄漏自检的节点 id；切换节点后自动重测，用的就是它来判断
+    private var lastAutoLeakCheckNodeId: String? = null
+    private var autoLeakCheckJob: Job? = null
+
     private val _isRefreshingSubs = MutableStateFlow(false)
     val isRefreshingSubs: StateFlow<Boolean> = _isRefreshingSubs.asStateFlow()
 
@@ -131,6 +135,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runtimeState.collect { state ->
                 if (state.status == VpnStatus.CONNECTED && initialCheckFailed && !hasCompletedUpdateCheck) {
                     checkForAppUpdate(silentIfLatest = true)
+                }
+            }
+        }
+        // 切换节点后自动重测泄漏：连上新节点就立刻刷新自检结果，不用再手动点
+        viewModelScope.launch {
+            runtimeState.collect { state ->
+                val nodeId = state.activeNodeId
+                if (state.status == VpnStatus.CONNECTED && nodeId != null && nodeId != lastAutoLeakCheckNodeId) {
+                    autoLeakCheckJob?.cancel()
+                    autoLeakCheckJob = viewModelScope.launch {
+                        while (_isCheckingLeak.value) delay(500)
+                        if (runtimeState.value.status == VpnStatus.CONNECTED
+                            && runtimeState.value.activeNodeId == nodeId
+                            && lastAutoLeakCheckNodeId != nodeId
+                        ) {
+                            runLeakCheck()
+                        }
+                    }
                 }
             }
         }
@@ -412,6 +434,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _leakCheckError.value = "未连接，无法检测"
                 return@launch
             }
+            // 记下这次测的是哪个节点，手动点了也不用再自动重测一次
+            lastAutoLeakCheckNodeId = runtimeState.value.activeNodeId
+            autoLeakCheckJob?.cancel()
             _isCheckingLeak.value = true
             _leakCheckError.value = null
             try {
