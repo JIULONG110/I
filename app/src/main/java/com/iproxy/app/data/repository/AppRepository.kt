@@ -416,6 +416,12 @@ class AppRepository(
             val realDns = runCatching {
                 DnsLeakCheck.probeRealDns(socksHost, dnsPort, dnsResolverHost, dnsResolverPort)
             }.getOrNull()
+            // 诊断用：只记测没测到和解析服务器，不记 IP。
+            CoreLogBuffer.i(
+                "LeakCheck",
+                "DNS 探测：whoami=${if (realDns?.whoamiIp != null) "已测到" else "未测到"}，" +
+                    "解析服务器=${realDns?.serverId ?: "无"}"
+            )
             val dnsVerdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
                 DnsVerdictResult(DnsVerdict.NOT_MEASURED, "当前为直连模式，不适用泄漏判断")
             } else {
