@@ -21,7 +21,6 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
-import com.iproxy.app.worker.NodeAutoSpeedTestWorker
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -279,10 +278,8 @@ class AppRepository(
             )
             storage.saveSubscriptionsSync(subs)
             CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 更新成功，共 ${parsed.nodes.size} 个节点")
-            // 新节点进来立刻测一次，不用等下一轮每小时定时。
-            if (storage.getSettingsOnce().autoSpeedTest) {
-                NodeAutoSpeedTestWorker.enqueueOneTime(context)
-            }
+            // 新节点进来立刻查一次出口纯净度，直连查不走代理。
+            refreshNodesPurity()
             parsed.nodes.size
         }.onFailure { err ->
             subs[index] = sub.copy(lastError = err.message ?: "更新失败")

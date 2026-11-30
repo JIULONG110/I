@@ -84,7 +84,6 @@ fun SettingsScreen(
     onSetMuxEnabled: (Boolean) -> Unit,
     onSetMuxConcurrency: (Int) -> Unit,
     onSetTcpFastOpen: (Boolean) -> Unit,
-    onSetAutoSpeedTest: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onExportBackup: suspend () -> String,
     onImportBackup: (String) -> Unit,
@@ -197,13 +196,6 @@ fun SettingsScreen(
                     subtitle = "握手时携带数据，减少一次往返延迟；部分网络/运营商支持不好，开启后连接异常请关闭",
                     checked = settings.tcpFastOpen,
                     onCheckedChange = { v -> onSetTcpFastOpen(v) }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "节点自动测速",
-                    subtitle = "每小时自动测一次全部节点延迟并按快慢排序；导入新订阅后立刻测一次",
-                    checked = settings.autoSpeedTest,
-                    onCheckedChange = { v -> onSetAutoSpeedTest(v) }
                 )
                 GlassDivider()
                 SettingToggleRow(
