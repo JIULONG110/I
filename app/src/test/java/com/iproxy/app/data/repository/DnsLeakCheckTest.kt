@@ -9,6 +9,7 @@ import com.iproxy.app.data.model.RoutingMode
 import com.sun.net.httpserver.HttpServer
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -56,6 +57,11 @@ class DnsLeakCheckTest {
         dns = FakeDnsServer(whoamiIp = EXIT_IP)
         val storage = mockk<AppStorage>()
         every { storage.readSettingsSnapshotSync() } returns settings(socks.port)
+        // AppRepository 构造时就会读这四个 Flow（nodesFlow 等），不桩会抛 MockKException。
+        every { storage.nodesFlow } returns MutableStateFlow(emptyList())
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow(null)
+        every { storage.settingsFlow } returns MutableStateFlow(settings(socks.port))
         repository = AppRepository(mockk<Context>(), storage)
     }
 
