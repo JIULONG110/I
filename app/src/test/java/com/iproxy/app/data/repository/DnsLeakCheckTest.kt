@@ -93,6 +93,30 @@ class DnsLeakCheckTest {
     }
 
     @Test
+    fun `ns3首个IP不可达_换下一个IP仍能测出DNS未泄漏`() = runBlocking {
+        // ns3 有多个 A 记录；第一个是不可达的保留段 IP（SOCKS 桩直接拒绝），
+        // 探测应换下一个 IP（假 DNS 自己）继续问 whoami，而不是整个未测出。
+        val fallbackDns = FakeDnsServer(ns3Ips = listOf("192.0.2.1", "127.0.0.1"), whoamiIp = EXIT_IP)
+        try {
+            val result = repository.runLeakCheck(
+                ipApiUrl = directUrl(proxiedServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                dnsSocksPort = socks.port,
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = fallbackDns.port
+            )
+            assertTrue(result.isSuccess)
+            val check = result.getOrThrow()
+            assertEquals(DnsVerdict.NOT_LEAKED, check.dnsVerdict)
+            assertEquals(EXIT_IP, check.dnsResolverIp)
+            assertEquals(true, check.dnsMeasured)
+        } finally {
+            fallbackDns.stop()
+        }
+    }
+
+    @Test
     fun `分流切直连_DNS查到的IP等于直连基线_报DNS泄漏`() = runBlocking {
         dns.whoamiIp = DIRECT_IP
         val result = repository.runLeakCheck(

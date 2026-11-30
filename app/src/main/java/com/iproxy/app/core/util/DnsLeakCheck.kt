@@ -55,11 +55,17 @@ object DnsLeakCheck {
         timeoutMs: Int = DNS_TIMEOUT_MS
     ): RealDnsResult {
         val resolver = InetAddress.getByName(resolverHost)
-        val ns3Ip = queryAViaSocks(socksHost, socksPort, resolver, resolverPort, NS3_NAME, timeoutMs)
-            .firstOrNull() ?: return RealDnsResult(null, null)
-        val whoamiIp = queryTxtViaSocks(
-            socksHost, socksPort, ns3Ip, resolverPort, WHOAMI_NAME, DClass.IN, timeoutMs
-        ).firstOrNull { it.isIpv4() }
+        val ns3Ips = queryAViaSocks(socksHost, socksPort, resolver, resolverPort, NS3_NAME, timeoutMs)
+        if (ns3Ips.isEmpty()) return RealDnsResult(null, null)
+        // ns3 有多个 A 记录，只取第一个可能撞上个别不可达的 IP；逐个试，
+        // 单个失败（超时/拒绝）就换下一个，不让一次失败毁掉整个探测。
+        val whoamiIp = ns3Ips.firstNotNullOfOrNull { ns3Ip ->
+            runCatching {
+                queryTxtViaSocks(
+                    socksHost, socksPort, ns3Ip, resolverPort, WHOAMI_NAME, DClass.IN, timeoutMs
+                ).firstOrNull { it.isIpv4() }
+            }.getOrNull()
+        }
         val serverId = runCatching {
             queryTxtViaSocks(
                 socksHost, socksPort, resolver, resolverPort, "id.server.", DClass.CH, timeoutMs

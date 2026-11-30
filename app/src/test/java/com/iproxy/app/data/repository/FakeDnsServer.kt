@@ -28,7 +28,7 @@ import kotlin.concurrent.thread
  * 测试 IP 均取自文档保留段（RFC 5737），不会和真实地址撞上。
  */
 class FakeDnsServer(
-    private val ns3Ip: String = "127.0.0.1",
+    private val ns3Ips: List<String> = listOf("127.0.0.1"),
     var whoamiIp: String = "203.0.113.10",
     private val serverId: String = "test-pop"
 ) {
@@ -84,10 +84,12 @@ class FakeDnsServer(
         val name = question.name.toString()
         when {
             question.type == Type.A && name == "ns3.cloudflare.com." -> {
-                response.addRecord(
-                    ARecord(question.name, DClass.IN, 60, InetAddress.getByName(ns3Ip)),
-                    Section.ANSWER
-                )
+                ns3Ips.forEach { ip ->
+                    response.addRecord(
+                        ARecord(question.name, DClass.IN, 60, InetAddress.getByName(ip)),
+                        Section.ANSWER
+                    )
+                }
             }
             question.type == Type.TXT && question.getDClass() == DClass.IN &&
                 name == "whoami.cloudflare.com." -> {
