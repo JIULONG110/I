@@ -34,7 +34,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -599,15 +598,6 @@ private fun CurrentNodeCard(
                 isLoading = isTestingLatency && selectedNode != null,
                 narrowWidth = narrowWidth,
                 onClick = onSpeedTestClick
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "选择节点",
-                tint = Color(0xFFD2C7FA),
-                modifier = Modifier.size(20.dp)
             )
         }
     }
