@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iproxy.app.core.util.FormatUtils
+import com.iproxy.app.core.util.DownloadSpeedResult
+import com.iproxy.app.core.util.formatDownloadSpeed
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
@@ -109,10 +111,13 @@ fun HomeScreen(
     nodeCount: Int,
     settings: AppSettings,
     isTestingLatency: Boolean,
+    isTestingDownloadSpeed: Boolean,
+    downloadSpeedResult: DownloadSpeedResult?,
     onToggleConnect: () -> Unit,
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
     onTestCurrentNode: (String) -> Unit,
+    onTestDownloadSpeed: () -> Unit,
     onChangeRoutingMode: (RoutingMode) -> Unit,
     onImportClipboard: () -> Unit,
     onOpenQrScan: () -> Unit,
@@ -200,6 +205,8 @@ fun HomeScreen(
                     compactHeight = compactHeight,
                     narrowWidth = narrowWidth,
                     isTestingLatency = isTestingLatency,
+                    isTestingDownloadSpeed = isTestingDownloadSpeed,
+                    downloadSpeedResult = downloadSpeedResult,
                     onCardClick = { showNodeModal = true },
                     onSpeedTestClick = {
                         if (selectedNode != null) {
@@ -207,7 +214,8 @@ fun HomeScreen(
                         } else {
                             showNodeModal = true
                         }
-                    }
+                    },
+                    onDownloadSpeedTestClick = onTestDownloadSpeed
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -500,8 +508,11 @@ private fun CurrentNodeCard(
     compactHeight: Boolean,
     narrowWidth: Boolean,
     isTestingLatency: Boolean,
+    isTestingDownloadSpeed: Boolean,
+    downloadSpeedResult: DownloadSpeedResult?,
     onCardClick: () -> Unit,
-    onSpeedTestClick: () -> Unit
+    onSpeedTestClick: () -> Unit,
+    onDownloadSpeedTestClick: () -> Unit
 ) {
     LiquidGlassCard(
         modifier = Modifier
@@ -585,20 +596,51 @@ private fun CurrentNodeCard(
                         )
                     }
                 }
+                // 下载测速结果：独立功能，只在测过或正在测时显示一行
+                if (isTestingDownloadSpeed || downloadSpeedResult != null) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = when {
+                            isTestingDownloadSpeed -> "下载测速中…"
+                            downloadSpeedResult != null ->
+                                "下载 ${formatDownloadSpeed(downloadSpeedResult.speedMBps)}"
+                            else -> ""
+                        },
+                        fontSize = 11.sp,
+                        color = Color(0xFF4BE8FF),
+                        maxLines = 1
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            SpeedPillButton(
-                label = when {
-                    selectedNode == null -> "导入"
-                    isTestingLatency -> "测速中"
-                    else -> "测速"
-                },
-                isLoading = isTestingLatency && selectedNode != null,
-                narrowWidth = narrowWidth,
-                onClick = onSpeedTestClick
-            )
+            // 两个独立测速入口：延迟测速 / 下载测速，各自一个按钮
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeedPillButton(
+                    label = when {
+                        selectedNode == null -> "导入"
+                        isTestingLatency -> "测速中"
+                        else -> "测速"
+                    },
+                    isLoading = isTestingLatency && selectedNode != null,
+                    narrowWidth = narrowWidth,
+                    onClick = onSpeedTestClick
+                )
+                SpeedPillButton(
+                    label = when {
+                        selectedNode == null -> "导入"
+                        isTestingDownloadSpeed -> "测下载中"
+                        else -> "测下载"
+                    },
+                    isLoading = isTestingDownloadSpeed && selectedNode != null,
+                    narrowWidth = narrowWidth,
+                    onClick = onDownloadSpeedTestClick
+                )
+            }
         }
     }
 }

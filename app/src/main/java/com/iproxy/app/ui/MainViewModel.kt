@@ -10,6 +10,7 @@ import com.iproxy.app.core.update.AppUpdateInfo
 import com.iproxy.app.core.update.AppUpdateManager
 import com.iproxy.app.core.update.InstallLaunchResult
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.DownloadSpeedResult
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.RoutingMode
@@ -63,6 +64,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isTestingLatency = MutableStateFlow(false)
     val isTestingLatency: StateFlow<Boolean> = _isTestingLatency.asStateFlow()
+
+    private val _isTestingDownloadSpeed = MutableStateFlow(false)
+    val isTestingDownloadSpeed: StateFlow<Boolean> = _isTestingDownloadSpeed.asStateFlow()
+
+    private val _downloadSpeedResult = MutableStateFlow<DownloadSpeedResult?>(null)
+    val downloadSpeedResult: StateFlow<DownloadSpeedResult?> = _downloadSpeedResult.asStateFlow()
 
     private val _isCheckingLeak = MutableStateFlow(false)
     val isCheckingLeak: StateFlow<Boolean> = _isCheckingLeak.asStateFlow()
@@ -402,6 +409,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isTestingLatency.value = true
             repository.measureNodesDelay(listOf(nodeId))
             _isTestingLatency.value = false
+        }
+    }
+
+    /** 下载测速（独立功能）：经当前节点隧道下载测速文件，实测下载速度。 */
+    fun runDownloadSpeedTest() {
+        if (_isTestingDownloadSpeed.value) return
+        viewModelScope.launch {
+            if (runtimeState.value.status != VpnStatus.CONNECTED) {
+                emitToast("未连接，无法测下载速度")
+                return@launch
+            }
+            _isTestingDownloadSpeed.value = true
+            try {
+                repository.measureDownloadSpeed()
+                    .onSuccess { _downloadSpeedResult.value = it }
+                    .onFailure { err -> emitToast(err.message ?: "下载测速失败") }
+            } finally {
+                _isTestingDownloadSpeed.value = false
+            }
         }
     }
 

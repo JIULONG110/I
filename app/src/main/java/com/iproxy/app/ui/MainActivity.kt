@@ -90,6 +90,8 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val runtimeState by viewModel.runtimeState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isTestingLatency by viewModel.isTestingLatency.collectAsState()
+    val isTestingDownloadSpeed by viewModel.isTestingDownloadSpeed.collectAsState()
+    val downloadSpeedResult by viewModel.downloadSpeedResult.collectAsState()
     val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsState()
     val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
@@ -272,10 +274,13 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     nodeCount = nodes.size,
                                     settings = settings,
                                     isTestingLatency = isTestingLatency,
+                                    isTestingDownloadSpeed = isTestingDownloadSpeed,
+                                    downloadSpeedResult = downloadSpeedResult,
                                     onToggleConnect = { viewModel.toggleConnection() },
                                     onSelectNode = { viewModel.selectNode(it) },
                                     onOpenNodesTab = { currentTab = 1 },
                                     onTestCurrentNode = { viewModel.measureSingleNode(it) },
+                                    onTestDownloadSpeed = { viewModel.runDownloadSpeedTest() },
                                     onChangeRoutingMode = { viewModel.setRoutingMode(it) },
                                     onImportClipboard = { importFromClipboard() },
                                     onOpenQrScan = { showQrScanner = true },

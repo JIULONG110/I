@@ -11,8 +11,10 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.DnsVerdictResult
+import com.iproxy.app.core.util.DownloadSpeedResult
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
+import com.iproxy.app.core.util.computeSpeedMBps
 import com.iproxy.app.core.xray.XrayConfigGenerator
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
@@ -331,6 +333,53 @@ class AppRepository(
     }
 
     /**
+     * 下载测速（独立功能，与延迟测速分开）：
+     * 经本地 SOCKS 代理下载 Cloudflare 测速文件，实测当前节点的下载吞吐。
+     * 必须在 VPN 已连接时调用——隧道未起时 SOCKS 入站不监听，连接会直接失败。
+     *
+     * @param downloadUrl 测试文件地址（默认 Cloudflare 测速端点，10 MB）；测试时指向本地假服务器
+     * @param socksHost SOCKS 主机（默认 127.0.0.1）；测试时指向本地 SOCKS 桩
+     * @param socksPort SOCKS 端口（默认取设置里的 socksPort）；测试时指向本地 SOCKS 桩的端口
+     */
+    suspend fun measureDownloadSpeed(
+        downloadUrl: String = DOWNLOAD_SPEED_TEST_URL,
+        socksHost: String = "127.0.0.1",
+        socksPort: Int? = null
+    ): Result<DownloadSpeedResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val settings = storage.readSettingsSnapshotSync()
+            val port = socksPort ?: settings.socksPort
+            val client = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, port)))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+            val request = Request.Builder().url(downloadUrl).build()
+            val startMs = System.currentTimeMillis()
+            var bytes = 0L
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("下载测速请求失败：${response.code}")
+                val body = response.body ?: error("下载测速无响应体")
+                val buffer = ByteArray(64 * 1024)
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        bytes += read
+                    }
+                }
+            }
+            val elapsedMs = System.currentTimeMillis() - startMs
+            DownloadSpeedResult(
+                speedMBps = computeSpeedMBps(bytes, elapsedMs),
+                bytesDownloaded = bytes,
+                elapsedMs = elapsedMs,
+                testedAtMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    /**
      * 一键泄漏自检：查两次，对照出结论。
      * (a) 直连查一次，拿到设备真实 IP 做基线；(b) 经本地 SOCKS5 入站
      * （与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）查一次，
@@ -636,6 +685,10 @@ class AppRepository(
         // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
         private const val IP_API_URL =
             "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query"
+        // Cloudflare 官方测速端点：按字节数返回随机数据，专用于测速；默认 10 MB，
+        // 快节点几秒测完，慢节点也在 60 秒读超时内完成。
+        private const val DOWNLOAD_SPEED_TEST_URL =
+            "https://speed.cloudflare.com/__down?bytes=10000000"
         private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
         private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
         // 校验下限依据：上游最新 release（202611292204）geoip.dat 16,676,025 字节、
