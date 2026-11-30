@@ -433,9 +433,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isUpdatingGeo.value = true
             repository.updateGeoDatabases()
-                .onSuccess { emitToast("GeoIP / GeoSite 规则库已更新至最新版") }
+                .onSuccess { info ->
+                    repository.storage.updateSettings {
+                        it.copy(geoDbVersion = info.tag, geoDbUpdatedAtMs = info.updatedAtMs)
+                    }
+                    if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                        IVpnService.reapply(getApplication())
+                        emitToast("规则库已更新，正在重新连接以生效")
+                    } else {
+                        emitToast("规则库已更新，下次连接时生效")
+                    }
+                }
                 .onFailure { err -> emitToast("规则库更新失败: ${err.message}") }
             _isUpdatingGeo.value = false
+        }
+    }
+
+    /** 广告拦截开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setBlockAds(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(blockAds = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启广告拦截，正在重新应用..." else "已关闭广告拦截，正在重新应用...")
+            }
         }
     }
 

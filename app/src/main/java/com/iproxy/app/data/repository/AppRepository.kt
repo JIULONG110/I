@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Semaphore
@@ -27,7 +28,9 @@ import kotlinx.coroutines.withContext
 import libv2ray.Libv2ray
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
+import java.io.FileInputStream
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -56,6 +59,16 @@ data class LeakCheckResult(
     val dnsMeasured: Boolean,
     val checkedAtMs: Long
 )
+
+/**
+ * 规则库更新结果：上游 release tag（拿不到时为空串）与本次更新时间
+ */
+data class GeoDbUpdateInfo(
+    val tag: String,
+    val updatedAtMs: Long
+)
+
+private data class GeoDbFile(val name: String, val minSizeBytes: Long)
 
 /**
  * 核心业务仓库：统一管理节点、订阅拉取、真连接测速、规则库更新与系统应用列表
@@ -423,30 +436,116 @@ class AppRepository(
 
     /**
      * 在线更新最新的 geoip.dat 与 geosite.dat 分流规则库
+     *
+     * 多源 + 重试：直连 GitHub 失败时依次走 ghproxy 镜像，每个源最多 2 次。
+     * 两个文件先全部下载到 .tmp 并校验通过，全部通过后才统一原子替换；
+     * 任一文件失败，已下载的 .tmp 直接丢弃，旧文件原封不动。
+     * 版本号取上游 release tag（下载跳转 URL 里带，或调 GitHub API 取）。
      */
-    suspend fun updateGeoDatabases(): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun updateGeoDatabases(): Result<GeoDbUpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = IVpnService.ensureXrayAssetsDirectory(context)
-            val urls = mapOf(
-                "geoip.dat" to "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
-                "geosite.dat" to "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+            val files = listOf(
+                GeoDbFile("geoip.dat", GEOIP_MIN_SIZE_BYTES),
+                GeoDbFile("geosite.dat", GEOSITE_MIN_SIZE_BYTES)
             )
-            urls.forEach { (name, url) ->
-                val req = Request.Builder().url(url).build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error("下载 $name 失败: HTTP ${resp.code}")
-                    val tmpFile = File(dir, "$name.tmp")
-                    resp.body.byteStream().use { input ->
-                        tmpFile.outputStream().use { output -> input.copyTo(output) }
+            val staged = files.map { file -> file to File(dir, "${file.name}.tmp") }
+            try {
+                val tag = staged.map { (file, tmp) -> downloadGeoDbFile(file, tmp) }
+                    .firstOrNull { it.isNotBlank() } ?: fetchLatestGeoDbTag()
+                staged.forEach { (file, tmp) ->
+                    if (!tmp.renameTo(File(dir, file.name))) error("替换 ${file.name} 失败，旧规则库未动")
+                }
+                val info = GeoDbUpdateInfo(tag = tag, updatedAtMs = System.currentTimeMillis())
+                CoreLogBuffer.i("GeoData", "GeoIP 与 GeoSite 规则库已更新至最新版 (${info.tag})")
+                info
+            } catch (e: Throwable) {
+                staged.forEach { (_, tmp) -> tmp.delete() }
+                throw e
+            }
+        }
+    }
+
+    /**
+     * 下载单个规则库文件：依次尝试直连 GitHub 与 ghproxy 镜像，每个源最多 2 次；
+     * 写 .tmp 后校验大小与文件头（protobuf 首字节 0x0A），不通过直接报错。
+     * 返回下载过程中观测到的上游 release tag（走镜像时拿不到，返回空串）。
+     */
+    private suspend fun downloadGeoDbFile(file: GeoDbFile, tmp: File): String {
+        val path = "Loyalsoldier/v2ray-rules-dat/releases/latest/download/${file.name}"
+        val sources = listOf(
+            "https://github.com/$path",
+            "https://ghproxy.net/https://github.com/$path",
+            "https://gh-proxy.com/https://github.com/$path"
+        )
+        var lastFailure = ""
+        var observedTag = ""
+        for (source in sources) {
+            repeat(GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE) { attempt ->
+                try {
+                    val req = Request.Builder().url(source).build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("下载 ${file.name} 失败: HTTP ${resp.code}")
+                        if (observedTag.isBlank()) observedTag = extractGeoDbTag(resp)
+                        tmp.outputStream().use { out -> resp.body.byteStream().copyTo(out) }
                     }
-                    if (tmpFile.length() < 500_000L) error("$name 下载内容异常")
-                    val target = File(dir, name)
-                    if (target.exists()) target.delete()
-                    tmpFile.renameTo(target)
+                    validateGeoDbFile(file, tmp)
+                    CoreLogBuffer.i("GeoData", "${file.name} 已下载 (${tmp.length()} 字节，源: $source)")
+                    return observedTag
+                } catch (e: Throwable) {
+                    lastFailure = e.message ?: e.javaClass.simpleName
+                    tmp.delete()
+                    if (attempt + 1 < GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE) delay(GEO_DOWNLOAD_RETRY_DELAY_MS)
                 }
             }
-            CoreLogBuffer.i("GeoData", "GeoIP 与 GeoSite 规则库已更新至最新版")
         }
+        error("下载 ${file.name} 失败：$lastFailure")
+    }
+
+    /** 校验规则库文件：大小下限 + protobuf 文件头（GeoIP/GeoSite 列表首字段固定为 0x0A）。 */
+    private fun validateGeoDbFile(file: GeoDbFile, tmp: File) {
+        if (tmp.length() < file.minSizeBytes) error("${file.name} 下载不完整（${tmp.length()} 字节）")
+        FileInputStream(tmp).use { input ->
+            if (input.read() != 0x0A) error("${file.name} 内容异常：不是有效的规则库文件")
+        }
+    }
+
+    /** 从下载响应的跳转链里取上游 release tag：最终 URL 或 302 Location 形如 …/releases/download/<tag>/geoip.dat。 */
+    private fun extractGeoDbTag(resp: Response): String {
+        var current: Response? = resp
+        while (current != null) {
+            extractTagFromGeoUrl(current.request.url.toString())
+                .takeIf { it.isNotBlank() }?.let { return it }
+            current.header("Location")?.let { location ->
+                extractTagFromGeoUrl(location).takeIf { it.isNotBlank() }?.let { return it }
+            }
+            current = current.priorResponse
+        }
+        return ""
+    }
+
+    private fun extractTagFromGeoUrl(url: String): String {
+        val marker = "/releases/download/"
+        val idx = url.indexOf(marker)
+        if (idx < 0) return ""
+        val tag = url.substring(idx + marker.length).split("/").firstOrNull().orEmpty()
+        return if (tag == "geoip.dat" || tag == "geosite.dat") "" else tag
+    }
+
+    /** 调 GitHub API 取 latest release 的 tag_name；拿不到返回空串，不影响已下载的更新本身。 */
+    private fun fetchLatestGeoDbTag(): String {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
+                val body = resp.body.string()
+                JsonParser.parseString(body).asJsonObject.get("tag_name")
+                    ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            }
+        }.getOrDefault("")
     }
 
     /**
@@ -470,4 +569,13 @@ class AppRepository(
     }
 
     fun exportNodeShareLink(node: ServerNode): String = ShareLinkParser.toShareLink(node)
+
+    companion object {
+        private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
+        private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
+        // 校验下限依据：上游最新 release（202611292204）geoip.dat 16,676,025 字节、
+        // geosite.dat 11,589,481 字节；下限取实际大小约一半，错误页/截断文件绝无可能通过。
+        private const val GEOIP_MIN_SIZE_BYTES = 8_000_000L
+        private const val GEOSITE_MIN_SIZE_BYTES = 5_000_000L
+    }
 }

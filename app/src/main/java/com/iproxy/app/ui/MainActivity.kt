@@ -321,6 +321,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     isUpdatingGeo = isUpdatingGeo,
                                     onUpdateSettings = { viewModel.updateSettings(it) },
                                     onSetRoutingMode = { viewModel.setRoutingMode(it) },
+                                    onSetBlockAds = { viewModel.setBlockAds(it) },
                                     onUpdateGeoDatabases = { viewModel.updateGeoDatabases() },
                                     onOpenPerAppSelector = { showPerAppSelector = true },
                                     onCopyLogs = {

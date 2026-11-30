@@ -86,21 +86,33 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                 stopVpnTunnel()
                 return START_NOT_STICKY
             }
+            ACTION_REAPPLY -> {
+                // 计划内重建隧道（规则库更新 / 广告开关切换）：先置位，重启期间
+                // shutdown 回调、看门狗与重连循环都不把它当成意外掉线或泄漏。
+                plannedSwitch = true
+                startForegroundWithNotification()
+                launchTunnelStart()
+                return START_STICKY
+            }
             ACTION_START, SERVICE_INTERFACE, null -> {
                 startForegroundWithNotification()
-                if (transitionLock.compareAndSet(false, true)) {
-                    serviceScope.launch {
-                        try {
-                            startVpnTunnelInternal()
-                        } finally {
-                            transitionLock.set(false)
-                        }
-                    }
-                }
+                launchTunnelStart()
                 return START_STICKY
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun launchTunnelStart() {
+        if (transitionLock.compareAndSet(false, true)) {
+            serviceScope.launch {
+                try {
+                    startVpnTunnelInternal()
+                } finally {
+                    transitionLock.set(false)
+                }
+            }
+        }
     }
 
     override fun onRevoke() {
@@ -223,6 +235,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     lastError = null
                 )
             )
+            plannedSwitch = false
             refreshTubeNotification(_runtimeState.value)
             startTrafficStatsPolling(settings.socksPort)
             IQuickTileService.requestTileSync(applicationContext)
@@ -378,6 +391,8 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         retry: Boolean = false
     ) {
         CoreLogBuffer.e(TAG, logMessage, throwable)
+        // 计划内重建失败：清掉标志，否则后续真掉线也会被当成计划内切换而忽略。
+        plannedSwitch = false
         if (retry && reconnectLoopActive) {
             // 重连循环中的一次尝试失败：不停止服务，只更新状态，
             // 由循环按退避再试。锁仍适用则回锁定态，否则降级为无锁。
@@ -635,6 +650,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
 
     private fun stopVpnTunnel() {
         userRequestedStop = true
+        plannedSwitch = false
         reconnectJob?.cancel()
         reconnectJob = null
         reconnectLoopActive = false
@@ -873,6 +889,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
 
         const val ACTION_START = "com.iproxy.app.action.START"
         const val ACTION_STOP = "com.iproxy.app.action.STOP"
+        const val ACTION_REAPPLY = "com.iproxy.app.action.REAPPLY"
 
         private val _runtimeState = MutableStateFlow(VpnRuntimeState())
         val runtimeState: StateFlow<VpnRuntimeState> = _runtimeState.asStateFlow()
@@ -884,6 +901,14 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         fun start(context: Context) {
             val intent = Intent(context, IVpnService::class.java).apply {
                 action = ACTION_START
+            }
+            context.startForegroundService(intent)
+        }
+
+        /** 计划内重建隧道：用新设置/新规则库重启一次，重启期间不触发网络锁与重连循环。 */
+        fun reapply(context: Context) {
+            val intent = Intent(context, IVpnService::class.java).apply {
+                action = ACTION_REAPPLY
             }
             context.startForegroundService(intent)
         }

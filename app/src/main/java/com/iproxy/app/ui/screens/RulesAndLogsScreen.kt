@@ -85,6 +85,7 @@ fun RulesAndLogsScreen(
     isUpdatingGeo: Boolean,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
+    onSetBlockAds: (Boolean) -> Unit,
     onUpdateGeoDatabases: () -> Unit,
     onOpenPerAppSelector: () -> Unit,
     onCopyLogs: () -> Unit,
@@ -176,6 +177,7 @@ fun RulesAndLogsScreen(
                 isUpdatingGeo = isUpdatingGeo,
                 onUpdateSettings = onUpdateSettings,
                 onSetRoutingMode = onSetRoutingMode,
+                onSetBlockAds = onSetBlockAds,
                 onUpdateGeoDatabases = onUpdateGeoDatabases,
                 onOpenPerAppSelector = onOpenPerAppSelector,
                 modifier = Modifier.weight(1f)
@@ -197,6 +199,7 @@ private fun RulesConfigTab(
     isUpdatingGeo: Boolean,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
+    onSetBlockAds: (Boolean) -> Unit,
     onUpdateGeoDatabases: () -> Unit,
     onOpenPerAppSelector: () -> Unit,
     modifier: Modifier = Modifier
@@ -262,7 +265,7 @@ private fun RulesConfigTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onUpdateSettings { it.copy(blockAds = !settings.blockAds) } },
+                        .clickable { onSetBlockAds(!settings.blockAds) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Rounded.Block, null, tint = Color(0xFF4BE8FF))
@@ -278,9 +281,7 @@ private fun RulesConfigTab(
                     Spacer(modifier = Modifier.width(8.dp))
                     PrototypeSwitch(
                         checked = settings.blockAds,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings { it.copy(blockAds = enabled) }
-                        }
+                        onCheckedChange = { enabled -> onSetBlockAds(enabled) }
                     )
                 }
 
@@ -297,6 +298,12 @@ private fun RulesConfigTab(
                         color = ProtoTextPrimary
                     )
                 }
+
+                Text(
+                    text = "规则库版本：${settings.geoDbVersion.ifBlank { "未知" }} / 上次更新：${formatGeoDbUpdatedAt(settings.geoDbUpdatedAtMs)}",
+                    fontSize = 11.sp,
+                    color = ProtoTextMuted
+                )
             }
         }
 
@@ -663,4 +670,9 @@ fun PerAppSelectorScreen(
             }
         }
     }
+}
+
+private fun formatGeoDbUpdatedAt(updatedAtMs: Long): String {
+    if (updatedAtMs <= 0L) return "未更新"
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(updatedAtMs))
 }
