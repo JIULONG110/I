@@ -191,7 +191,7 @@ class AppRepositoryLeakCheckTest {
             createContext("/") { ex ->
                 val body = (
                     """{"status":"success","country":"United States","regionName":"California",""" +
-                        """"city":"Los Angeles","isp":"Test ISP","org":"Test ISP","as":"AS12345 Test","query":"$ip"}"""
+                        """"city":"Los Angeles","isp":"Test ISP","org":"Test ISP","as":"AS12345 Test","query":"$ip","hosting":false,"proxy":false}"""
                     ).toByteArray()
                 ex.responseHeaders.set("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, body.size.toLong())

@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
 import com.iproxy.app.core.util.DnsVerdict
+import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
@@ -83,6 +84,7 @@ fun SettingsScreen(
     onSetMuxEnabled: (Boolean) -> Unit,
     onSetMuxConcurrency: (Int) -> Unit,
     onSetTcpFastOpen: (Boolean) -> Unit,
+    onSetAutoSpeedTest: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onExportBackup: suspend () -> String,
     onImportBackup: (String) -> Unit,
@@ -198,6 +200,13 @@ fun SettingsScreen(
                 )
                 GlassDivider()
                 SettingToggleRow(
+                    title = "节点自动测速",
+                    subtitle = "每小时自动测一次全部节点延迟并按快慢排序；导入新订阅后立刻测一次",
+                    checked = settings.autoSpeedTest,
+                    onCheckedChange = { v -> onSetAutoSpeedTest(v) }
+                )
+                GlassDivider()
+                SettingToggleRow(
                     title = "TLS Fragment 分片防阻断",
                     subtitle = "将 TLS 握手分片发送以降低特定网络干扰",
                     checked = settings.enableFragment,
@@ -303,6 +312,30 @@ fun SettingsScreen(
                     )
                     GlassDivider()
                     LeakCheckRow(label = "运营商", value = leakCheckResult.isp)
+                    GlassDivider()
+                    val (purityText, purityColor) = when (leakCheckResult.ipPurity) {
+                        IpPurity.RESIDENTIAL -> "住宅 IP" to Color(0xFF4ADE80)
+                        IpPurity.DATACENTER -> "机房 IP" to Color(0xFFFBBF24)
+                        IpPurity.UNKNOWN -> "未测出" to Color(0xFFFBBF24)
+                    }
+                    Text(
+                        purityText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = purityColor
+                    )
+                    if (leakCheckResult.ipPurityReason.isNotBlank()) {
+                        Text(
+                            leakCheckResult.ipPurityReason,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = ProtoTextSubtle
+                        )
+                    }
+                    if (leakCheckResult.ipAsn.isNotBlank()) {
+                        GlassDivider()
+                        LeakCheckRow(label = "ASN", value = leakCheckResult.ipAsn)
+                    }
                     if (leakCheckResult.directIp.isNotBlank()) {
                         GlassDivider()
                         LeakCheckRow(label = "直连 IP", value = leakCheckResult.directIp)

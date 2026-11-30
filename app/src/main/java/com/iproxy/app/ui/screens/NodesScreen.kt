@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.ui.QrCodeHelper
+import com.iproxy.app.worker.NodeAutoSpeedTestWorker
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassCheckbox
@@ -113,6 +115,7 @@ fun NodesScreen(
     isTestingLatency: Boolean,
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
+    autoSpeedTestEnabled: Boolean,
     onDismissAddSubInitial: () -> Unit,
     onSelectNode: (String) -> Unit,
     onSaveNode: (ServerNode) -> Unit,
@@ -133,6 +136,15 @@ fun NodesScreen(
     onCopyText: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    // 打开节点页时补测：自动测速开着、且上次测速超过 30 分钟（或从没测过），
+    // 后台测一次，防系统省电把每小时定时推迟导致排序过时。
+    LaunchedEffect(Unit) {
+        if (!autoSpeedTestEnabled || nodes.isEmpty()) return@LaunchedEffect
+        val latestTestedAt = nodes.maxOf { it.lastTestedAt }
+        if (System.currentTimeMillis() - latestTestedAt > 30L * 60L * 1000L) {
+            NodeAutoSpeedTestWorker.enqueueOneTime(context)
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var activeGroupFilter by remember { mutableStateOf<String?>("ALL") }
     var showAddMenu by remember { mutableStateOf(false) }

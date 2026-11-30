@@ -23,6 +23,7 @@ import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
+import com.iproxy.app.worker.NodeAutoSpeedTestWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -508,6 +509,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (runtimeState.value.status == VpnStatus.CONNECTED) {
                 IVpnService.reapply(getApplication())
                 emitToast(if (enabled) "已开启 TCP Fast Open，正在重新应用..." else "已关闭 TCP Fast Open，正在重新应用...")
+            }
+        }
+    }
+
+    /**
+     * 节点自动测速开关：不影响隧道。打开时恢复每小时一次的后台任务并
+     * 立刻测一次；关闭时取消后台任务。
+     */
+    fun setAutoSpeedTest(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(autoSpeedTest = enabled) }
+            val app = getApplication<Application>()
+            if (enabled) {
+                NodeAutoSpeedTestWorker.schedule(app)
+                NodeAutoSpeedTestWorker.enqueueOneTime(app)
+                emitToast("已开启节点自动测速，每小时测一次")
+            } else {
+                NodeAutoSpeedTestWorker.cancel(app)
+                emitToast("已关闭节点自动测速")
             }
         }
     }
