@@ -63,7 +63,7 @@ object DnsLeakCheck {
             runCatching {
                 queryTxtViaSocks(
                     socksHost, socksPort, ns3Ip, resolverPort, WHOAMI_NAME, DClass.IN, timeoutMs
-                ).firstOrNull { it.isIpv4() }
+                ).firstNotNullOfOrNull { extractWhoamiIp(it) }
             }.getOrNull()
         }
         val serverId = runCatching {
@@ -157,5 +157,21 @@ object DnsLeakCheck {
         val parts = split(".")
         if (parts.size != 4) return false
         return parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
+    }
+
+    /**
+     * 从 whoami TXT 里取 IP：Cloudflare 实际回的是多条 key-value 记录
+     *（asn / country_code / remote_ip），IP 藏在 "remote_ip: x.x.x.x" 里，
+     * 不是裸 IP。之前只认裸 IP，所以三条记录全被 isIpv4() 拒掉，
+     * whoami 永远拿不到，这就是 v1.0.20–22 DNS 一直“未测出”的根因。
+     * 兼容裸 IP 格式，以防 Cloudflare 改回单条。
+     */
+    private fun extractWhoamiIp(txt: String): String? {
+        val s = txt.trim().removeSurrounding("\"")
+        if (s.startsWith("remote_ip:")) {
+            val ip = s.removePrefix("remote_ip:").trim()
+            return if (ip.isIpv4()) ip else null
+        }
+        return if (s.isIpv4()) s else null
     }
 }

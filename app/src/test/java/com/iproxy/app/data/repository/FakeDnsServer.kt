@@ -93,8 +93,13 @@ class FakeDnsServer(
             }
             question.type == Type.TXT && question.getDClass() == DClass.IN &&
                 name == "whoami.cloudflare.com." -> {
+                // 按 Cloudflare 真实格式回三条 key-value 记录，IP 藏在 remote_ip 里，
+                // 而不是裸 IP——之前假服务器只回裸 IP，掩盖了探测的解析 bug。
                 response.addRecord(
-                    TXTRecord(question.name, DClass.IN, 60, listOf(whoamiIp)),
+                    TXTRecord(
+                        question.name, DClass.IN, 60,
+                        listOf("asn: 13335", "country_code: US", "remote_ip: $whoamiIp")
+                    ),
                     Section.ANSWER
                 )
             }
