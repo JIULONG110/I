@@ -140,6 +140,11 @@ class AppRepositoryLeakCheckTest {
         val storage = mockk<AppStorage>()
         every { storage.readSettingsSnapshotSync() } returns
             settings(socks.port, RoutingMode.DIRECT)
+        // 和 setUp 里一样：AppRepository 构造时就读这四个 Flow，不桩会抛 MockKException。
+        every { storage.nodesFlow } returns MutableStateFlow(emptyList())
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow(null)
+        every { storage.settingsFlow } returns MutableStateFlow(settings(socks.port, RoutingMode.DIRECT))
         val directRepo = AppRepository(mockk<Context>(), storage)
         val result = directRepo.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),

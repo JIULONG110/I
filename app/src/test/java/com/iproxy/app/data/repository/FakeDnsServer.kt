@@ -138,7 +138,8 @@ class FakeDnsServer(
  * 只放测试代码里，不进生产包。
  */
 class Socks5Stub {
-    private val server = ServerSocket(0)
+    // 显式绑 127.0.0.1，避免通配符绑定在某些环境下落到 IPv6-only 而接不到 IPv4 连接。
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
 
     init {
@@ -183,17 +184,30 @@ class Socks5Stub {
                         if (addr.size < 4) return
                         InetAddress.getByAddress(addr).hostAddress to readPort(input)
                     }
+                    3 -> {
+                        // 域名：JDK 的 SOCKS 客户端在目标地址未解析时会按域名发
+                        // （如 OkHttp 传过来的主机名），读出域名再按它连。
+                        val len = input.read()
+                        if (len < 0) return
+                        val domainBytes = input.readNBytes(len)
+                        if (domainBytes.size < len) return
+                        String(domainBytes, Charsets.US_ASCII) to readPort(input)
+                    }
                     else -> {
                         output.write(byteArrayOf(5, 8, 0, 1, 0, 0, 0, 0, 0, 0))
                         return
                     }
                 }
-                if (target.first != "127.0.0.1") {
-                    output.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
-                    return
+                // 只允许本机目标；域名形式也只认 127.0.0.1 / localhost。
+                val targetHost = when (target.first) {
+                    "127.0.0.1", "localhost" -> "127.0.0.1"
+                    else -> {
+                        output.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
+                        return
+                    }
                 }
                 val targetSocket = try {
-                    Socket(target.first, target.second)
+                    Socket(targetHost, target.second)
                 } catch (_: IOException) {
                     output.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
                     return
