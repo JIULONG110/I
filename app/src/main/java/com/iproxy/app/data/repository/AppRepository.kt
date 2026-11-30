@@ -18,6 +18,7 @@ import com.iproxy.app.core.xray.XrayConfigGenerator
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.worker.NodeAutoSpeedTestWorker
@@ -349,6 +350,59 @@ class AppRepository(
             }
         }
         storage.saveNodesSync(updated)
+    }
+
+    /**
+     * 刷新各节点出口 IP 纯净度（机房/住宅），结果存到节点上，节点列表
+     * 里直接标出来，不用一个个连过去自检。
+     *
+     * 做法：取节点的出口服务器 IP（链式代理取最后一跳），直连查
+     * ip-api 的 hosting 标记。直连查，不走代理、不耗机场流量。
+     * 注意这是服务器 IP 的属性；极少数入口与出口 IP 不同的中转服务
+     * （入口机房、出口住宅）会按入口算，不准确，但自建节点基本不会。
+     * 查不到（域名解析失败、限流、超时）就保持原来的值，不报错。
+     */
+    suspend fun refreshNodesPurity(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
+        val allNodes = storage.readNodesSync()
+        val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
+        if (targets.isEmpty()) return@withContext
+        val semaphore = Semaphore(6)
+
+        val results = coroutineScope {
+            targets.map { node ->
+                async {
+                    semaphore.withPermit {
+                        val purity = lookupExitPurity(node, allNodes)
+                        node.id to purity
+                    }
+                }
+            }.awaitAll().toMap()
+        }
+
+        val updated = storage.readNodesSync().map { node ->
+            val purity = results[node.id]
+            if (purity != null) node.copy(ipPurity = purity) else node
+        }
+        storage.saveNodesSync(updated)
+    }
+
+    /** 查一个节点出口服务器 IP 的纯净度；查不到返回 null（调用方保持原值）。 */
+    private fun lookupExitPurity(node: ServerNode, allNodes: List<ServerNode>): IpPurity? {
+        // 链式代理的出口是最后一跳；其他节点就是自己。
+        val exitNode = if (node.protocol == ProtocolType.PROXY_CHAIN && node.childNodeIds.isNotEmpty()) {
+            allNodes.firstOrNull { it.id == node.childNodeIds.last() } ?: node
+        } else {
+            node
+        }
+        val host = exitNode.server.trim()
+        if (host.isBlank()) return null
+        val ip = runCatching { java.net.InetAddress.getByName(host).hostAddress }.getOrNull()
+            ?: return null
+        if (ip.contains(":")) return null // IPv6 暂不查
+        return runCatching {
+            val obj = fetchIpObject(httpClient, "http://ip-api.com/json/$ip?fields=status,hosting,proxy,query")
+            IpPurity.decide(obj.optBoolean("hosting"), obj.optBoolean("proxy")).purity
+        }.getOrNull()
     }
 
     /**
