@@ -38,11 +38,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ButtonColors
@@ -1154,11 +1152,13 @@ fun GlassDropdownMenu(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        // 不写死高度上限：菜单按内容自适应，默认展开到放下全部选项。
-                        // 内容真超过屏幕时，DropdownMenu 按屏幕可用高度封顶，
-                        // 超出部分走这里的 verticalScroll 兜底（正常 17 项约 724dp，
-                        // 常规手机屏放得下，不需要滚动）。
-                        .verticalScroll(rememberScrollState())
+                        // 注意：这里不能加 verticalScroll。DropdownMenu 自身的内容列
+                        // 已经是可滚动的，它会用无限高度约束来量这里的列；
+                        // 可滚动的列被无限高度量到会直接抛异常闪退
+                        // （之前 420.dp 的上限正是把它顶住的那个有限值）。
+                        // 去掉内层滚动后，列按内容自适应高度（17 项约 724dp，
+                        // 常规手机屏放得下）；内容真超屏幕时由 DropdownMenu
+                        // 按屏幕可用高度封顶并滚动兜底。
                         .padding(vertical = 6.dp, horizontal = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     content = content
