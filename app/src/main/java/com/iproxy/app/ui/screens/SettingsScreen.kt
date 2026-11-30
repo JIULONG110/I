@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
@@ -256,6 +257,24 @@ fun SettingsScreen(
                 }
                 if (leakCheckResult != null) {
                     GlassDivider()
+                    val (verdictText, verdictColor) = when (leakCheckResult.verdict) {
+                        LeakVerdict.NOT_LEAKED -> "未泄漏" to Color(0xFF4ADE80)
+                        LeakVerdict.LEAK_DETECTED -> "检测到DNS泄漏" to Color(0xFFF87171)
+                        LeakVerdict.UNKNOWN -> "无法判断" to Color(0xFFFBBF24)
+                    }
+                    Text(
+                        verdictText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = verdictColor
+                    )
+                    Text(
+                        leakCheckResult.verdictReason,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = ProtoTextSubtle
+                    )
+                    GlassDivider()
                     LeakCheckRow(label = "出口 IP", value = leakCheckResult.publicIp)
                     GlassDivider()
                     LeakCheckRow(
@@ -265,6 +284,10 @@ fun SettingsScreen(
                     )
                     GlassDivider()
                     LeakCheckRow(label = "运营商", value = leakCheckResult.isp)
+                    if (leakCheckResult.directIp.isNotBlank()) {
+                        GlassDivider()
+                        LeakCheckRow(label = "直连 IP", value = leakCheckResult.directIp)
+                    }
                     GlassDivider()
                     LeakCheckRow(
                         label = "DNS 解析服务器",

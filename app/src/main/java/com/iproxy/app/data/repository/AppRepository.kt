@@ -9,9 +9,12 @@ import com.google.gson.JsonParser
 import com.iproxy.app.core.parser.ShareLinkParser
 import com.iproxy.app.core.parser.SubscriptionParser
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.LeakVerdict
+import com.iproxy.app.core.util.LeakVerdictResult
 import com.iproxy.app.core.xray.XrayConfigGenerator
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
+import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.service.IVpnService
@@ -48,6 +51,9 @@ data class InstalledAppInfo(
  * 泄漏自检结果
  *
  * @param dnsMeasured DNS 是否为实测结果；false 表示显示的是隧道已配置的 DNS，未实测
+ * @param directIp 直连基线 IP（不走代理查到的设备真实 IP，用于和出口 IP 对照；拿不到时为空串）
+ * @param verdict 结论：只有出口 IP 与直连基线 IP 都已知且不同时才是 NOT_LEAKED
+ * @param verdictReason 结论的一句话原因
  */
 data class LeakCheckResult(
     val publicIp: String,
@@ -57,6 +63,9 @@ data class LeakCheckResult(
     val isp: String,
     val dnsServers: List<String>,
     val dnsMeasured: Boolean,
+    val directIp: String,
+    val verdict: LeakVerdict,
+    val verdictReason: String,
     val checkedAtMs: Long
 )
 
@@ -312,41 +321,77 @@ class AppRepository(
     }
 
     /**
-     * 一键泄漏自检：经本地 SOCKS5 入站（与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）
-     * 查询出口 IP / 地理 / ISP，并尽力探测实际使用的 DNS 解析服务器。
+     * 一键泄漏自检：查两次，对照出结论。
+     * (a) 直连查一次，拿到设备真实 IP 做基线；(b) 经本地 SOCKS5 入站
+     * （与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）查一次，
+     * 拿到出口 IP / 地理 / ISP，并尽力探测实际使用的 DNS 解析服务器。
      *
      * 关键点：App 自身进程的流量默认被 addDisallowedApplication 排除在 TUN 之外，
-     * 直接发请求会走明文直连、永远显示真实 IP，所以必须显式走 SOCKS 代理。
+     * 直接发请求会走明文直连、永远显示真实 IP，所以直连请求正好做基线，
+     * 出口请求必须显式走 SOCKS 代理。
      * ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），应用已放行明文流量。
+     *
+     * 结论规则（见 LeakVerdict.decide）：SOCKS 连不上 = 泄漏，作为成功结果返回；
+     * 出口 IP 与直连 IP 一致 = 泄漏；两者都已知且不同 = 未泄漏；直连基线拿不到 =
+     * 无法判断。只有真正的非隧道失败（ip-api 返回错误状态、响应解析不了）
+     * 才走失败分支。
+     *
+     * @param ipApiUrl 出口查询地址（默认生产地址）；测试时指向本地假服务器
+     * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
+     * @param socksHost SOCKS 主机（默认 127.0.0.1）；测试时指向本地 SOCKS 桩
+     * @param socksPort SOCKS 端口（默认取设置里的 socksPort）；测试时指向本地 SOCKS 桩的端口
      */
-    suspend fun runLeakCheck(): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
+    suspend fun runLeakCheck(
+        ipApiUrl: String = IP_API_URL,
+        directIpApiUrl: String = ipApiUrl,
+        socksHost: String = "127.0.0.1",
+        socksPort: Int? = null
+    ): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val settings = storage.readSettingsSnapshotSync()
+            val port = socksPort ?: settings.socksPort
+
+            val directClient = OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+            val directIp = queryIpOnly(directClient, directIpApiUrl)
+
             val proxiedClient = OkHttpClient.Builder()
-                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.socksPort)))
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, port)))
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .build()
 
-            val ipJson = proxiedClient.newCall(
-                Request.Builder()
-                    .url("http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query")
-                    .build()
-            ).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    if (resp.code == 429) error("IP 查询被限流，请稍后再试")
-                    error("IP 查询失败（HTTP ${resp.code}）")
-                }
-                resp.body.string()
-            }
-            val ipObj = JsonParser.parseString(ipJson).asJsonObject
-            if (ipObj.optString("status") != "success") {
-                error("IP 查询失败：${ipObj.optString("message", "未知错误")}")
+            val ipObj = try {
+                fetchIpObject(proxiedClient, ipApiUrl)
+            } catch (err: java.io.IOException) {
+                // SOCKS 连不上 = 隧道已死 = 泄漏：作为成功结果返回，带结论，不走失败分支
+                return@runCatching LeakCheckResult(
+                    publicIp = "",
+                    country = "",
+                    region = "",
+                    city = "",
+                    isp = "",
+                    dnsServers = listOf(settings.remoteDns),
+                    dnsMeasured = false,
+                    directIp = directIp ?: "",
+                    verdict = LeakVerdict.LEAK_DETECTED,
+                    verdictReason = "SOCKS 隧道不可达",
+                    checkedAtMs = System.currentTimeMillis()
+                )
             }
             val publicIp = ipObj.optString("query")
             if (publicIp.isBlank()) error("IP 查询未返回出口地址")
 
             val (dnsServers, dnsMeasured) = probeDnsServers(proxiedClient, settings.remoteDns)
+
+            val verdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
+                // 直连模式本来就不走代理，出口 IP 就是真实 IP，不适用泄漏判断
+                LeakVerdictResult(LeakVerdict.UNKNOWN, "当前为直连模式，不适用泄漏判断")
+            } else {
+                LeakVerdict.decide(true, publicIp, directIp)
+            }
 
             LeakCheckResult(
                 publicIp = publicIp,
@@ -356,15 +401,46 @@ class AppRepository(
                 isp = ipObj.optString("isp"),
                 dnsServers = dnsServers,
                 dnsMeasured = dnsMeasured,
+                directIp = directIp ?: "",
+                verdict = verdictResult.verdict,
+                verdictReason = verdictResult.reason,
                 checkedAtMs = System.currentTimeMillis()
             )
-        }.recoverCatching { err ->
-            if (err is java.io.IOException) {
-                throw IllegalStateException("无法连接检测服务，请检查网络或节点是否可用")
-            }
-            throw err
         }.onFailure { err ->
             CoreLogBuffer.e("LeakCheck", "泄漏自检失败: ${err.message}")
+        }
+    }
+
+    /** 经指定客户端查 ip-api，返回解析后的 JSON；HTTP 错误 / 业务失败时抛错，连接失败时抛 IOException。 */
+    private fun fetchIpObject(client: OkHttpClient, url: String): JsonObject {
+        client.newCall(
+            Request.Builder().url(url).build()
+        ).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                if (resp.code == 429) error("IP 查询被限流，请稍后再试")
+                error("IP 查询失败（HTTP ${resp.code}）")
+            }
+            val obj = JsonParser.parseString(resp.body.string()).asJsonObject
+            if (obj.optString("status") != "success") {
+                error("IP 查询失败：${obj.optString("message", "未知错误")}")
+            }
+            return obj
+        }
+    }
+
+    /** 只取 IP 字符串：任何失败（连不上、HTTP 错误、业务失败、解析失败）都返回 null，调用方按“基线未获得”处理。 */
+    private fun queryIpOnly(client: OkHttpClient, url: String): String? {
+        return try {
+            client.newCall(
+                Request.Builder().url(url).build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val obj = JsonParser.parseString(resp.body.string()).asJsonObject
+                if (obj.optString("status") != "success") return null
+                obj.optString("query").ifBlank { return null }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -571,6 +647,10 @@ class AppRepository(
     fun exportNodeShareLink(node: ServerNode): String = ShareLinkParser.toShareLink(node)
 
     companion object {
+        // ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），限流 45 次/分钟；
+        // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
+        private const val IP_API_URL =
+            "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query"
         private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
         private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
         // 校验下限依据：上游最新 release（202611292204）geoip.dat 16,676,025 字节、
