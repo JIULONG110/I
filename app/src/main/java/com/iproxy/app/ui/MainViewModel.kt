@@ -414,10 +414,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isCheckingLeak.value = true
             _leakCheckError.value = null
-            repository.runLeakCheck()
-                .onSuccess { _leakCheckResult.value = it }
-                .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
-            _isCheckingLeak.value = false
+            try {
+                repository.runLeakCheck()
+                    .onSuccess { _leakCheckResult.value = it }
+                    .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
+            } finally {
+                _isCheckingLeak.value = false
+            }
         }
     }
 

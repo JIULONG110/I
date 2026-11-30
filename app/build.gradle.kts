@@ -265,6 +265,7 @@ dependencies {
     implementation(libs.mmkv.static)
     implementation(libs.gson)
     implementation(libs.okhttp)
+    implementation(libs.dnsjava)
     implementation(libs.androidx.work.runtime.ktx)
 
     // 二维码扫码与生成

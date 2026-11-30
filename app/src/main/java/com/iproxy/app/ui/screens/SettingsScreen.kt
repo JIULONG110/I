@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
@@ -258,9 +259,9 @@ fun SettingsScreen(
                 if (leakCheckResult != null) {
                     GlassDivider()
                     val (verdictText, verdictColor) = when (leakCheckResult.verdict) {
-                        LeakVerdict.NOT_LEAKED -> "未泄漏" to Color(0xFF4ADE80)
-                        LeakVerdict.LEAK_DETECTED -> "检测到DNS泄漏" to Color(0xFFF87171)
-                        LeakVerdict.UNKNOWN -> "无法判断" to Color(0xFFFBBF24)
+                        LeakVerdict.NOT_LEAKED -> "隧道 · 未泄漏" to Color(0xFF4ADE80)
+                        LeakVerdict.LEAK_DETECTED -> "隧道 · 检测到泄漏" to Color(0xFFF87171)
+                        LeakVerdict.UNKNOWN -> "隧道 · 无法判断" to Color(0xFFFBBF24)
                     }
                     Text(
                         verdictText,
@@ -270,6 +271,24 @@ fun SettingsScreen(
                     )
                     Text(
                         leakCheckResult.verdictReason,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = ProtoTextSubtle
+                    )
+                    GlassDivider()
+                    val (dnsVerdictText, dnsVerdictColor) = when (leakCheckResult.dnsVerdict) {
+                        DnsVerdict.NOT_LEAKED -> "DNS · 未泄漏" to Color(0xFF4ADE80)
+                        DnsVerdict.LEAK_DETECTED -> "DNS · 检测到DNS泄漏" to Color(0xFFF87171)
+                        DnsVerdict.NOT_MEASURED -> "DNS · 未测出" to Color(0xFFFBBF24)
+                    }
+                    Text(
+                        dnsVerdictText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = dnsVerdictColor
+                    )
+                    Text(
+                        leakCheckResult.dnsVerdictReason,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = ProtoTextSubtle
@@ -290,10 +309,21 @@ fun SettingsScreen(
                     }
                     GlassDivider()
                     LeakCheckRow(
-                        label = "DNS 解析服务器",
-                        value = leakCheckResult.dnsServers.joinToString("、") +
-                            if (leakCheckResult.dnsMeasured) "" else "（隧道已配置，未实测）"
+                        label = "DNS 查到的 IP",
+                        value = if (leakCheckResult.dnsMeasured) {
+                            leakCheckResult.dnsResolverIp + "（实测）"
+                        } else {
+                            "未测出"
+                        }
                     )
+                    if (leakCheckResult.dnsServerId.isNotBlank()) {
+                        Text(
+                            text = "解析服务器：${leakCheckResult.dnsServerId}（Cloudflare）",
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp,
+                            color = ProtoTextSubtle
+                        )
+                    }
                 }
                 Text(
                     text = "请对照：你当前选的节点是「${selectedNodeName ?: "未选择"}」，如果上面显示的地区 / ISP 与节点所在地明显不符，说明流量可能没有走代理。",

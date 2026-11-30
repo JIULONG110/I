@@ -3,12 +3,14 @@ package com.iproxy.app.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.iproxy.app.core.parser.ShareLinkParser
 import com.iproxy.app.core.parser.SubscriptionParser
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.DnsLeakCheck
+import com.iproxy.app.core.util.DnsVerdict
+import com.iproxy.app.core.util.DnsVerdictResult
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
 import com.iproxy.app.core.xray.XrayConfigGenerator
@@ -50,10 +52,14 @@ data class InstalledAppInfo(
 /**
  * 泄漏自检结果
  *
- * @param dnsMeasured DNS 是否为实测结果；false 表示显示的是隧道已配置的 DNS，未实测
+ * @param dnsMeasured DNS 是否为实测结果；true 表示 whoami TXT 真查到了 IP，不再是只显示配置值
  * @param directIp 直连基线 IP（不走代理查到的设备真实 IP，用于和出口 IP 对照；拿不到时为空串）
  * @param verdict 结论：只有出口 IP 与直连基线 IP 都已知且不同时才是 NOT_LEAKED
  * @param verdictReason 结论的一句话原因
+ * @param dnsVerdict DNS 结论：whoami TXT 查到的 IP 与出口 IP 对照的结果
+ * @param dnsVerdictReason DNS 结论的一句话原因
+ * @param dnsResolverIp whoami TXT 查到的 IP（未测出时为空串）
+ * @param dnsServerId CHAOS TXT id.server 的返回值（未知时为空串，仅作“确实在和 Cloudflare 对话”的提示）
  */
 data class LeakCheckResult(
     val publicIp: String,
@@ -66,6 +72,10 @@ data class LeakCheckResult(
     val directIp: String,
     val verdict: LeakVerdict,
     val verdictReason: String,
+    val dnsVerdict: DnsVerdict,
+    val dnsVerdictReason: String,
+    val dnsResolverIp: String,
+    val dnsServerId: String,
     val checkedAtMs: Long
 )
 
@@ -324,7 +334,10 @@ class AppRepository(
      * 一键泄漏自检：查两次，对照出结论。
      * (a) 直连查一次，拿到设备真实 IP 做基线；(b) 经本地 SOCKS5 入站
      * （与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）查一次，
-     * 拿到出口 IP / 地理 / ISP，并尽力探测实际使用的 DNS 解析服务器。
+     * 拿到出口 IP / 地理 / ISP；(c) 同样经 SOCKS 向 ns3.cloudflare.com
+     * 查 whoami.cloudflare.com 的 TXT（即权威服务器看到的“是谁在问”），
+     * 对照出口 IP 给出 DNS 结论，并顺带查 1.1.1.1 的 CHAOS TXT id.server
+     * 确认确实在和 Cloudflare 对话。
      *
      * 关键点：App 自身进程的流量默认被 addDisallowedApplication 排除在 TUN 之外，
      * 直接发请求会走明文直连、永远显示真实 IP，所以直连请求正好做基线，
@@ -340,12 +353,16 @@ class AppRepository(
      * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
      * @param socksHost SOCKS 主机（默认 127.0.0.1）；测试时指向本地 SOCKS 桩
      * @param socksPort SOCKS 端口（默认取设置里的 socksPort）；测试时指向本地 SOCKS 桩的端口
+     * @param dnsResolverHost DNS 探测用的解析服务器（默认 1.1.1.1）；测试时指向本地假 DNS 服务器
+     * @param dnsResolverPort DNS 探测用的端口（默认 53）；测试时指向本地假 DNS 服务器的端口
      */
     suspend fun runLeakCheck(
         ipApiUrl: String = IP_API_URL,
         directIpApiUrl: String = ipApiUrl,
         socksHost: String = "127.0.0.1",
-        socksPort: Int? = null
+        socksPort: Int? = null,
+        dnsResolverHost: String = DnsLeakCheck.CLOUDFLARE_DNS,
+        dnsResolverPort: Int = DnsLeakCheck.DNS_PORT
     ): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val settings = storage.readSettingsSnapshotSync()
@@ -378,13 +395,26 @@ class AppRepository(
                     directIp = directIp ?: "",
                     verdict = LeakVerdict.LEAK_DETECTED,
                     verdictReason = "SOCKS 隧道不可达",
+                    dnsVerdict = DnsVerdict.NOT_MEASURED,
+                    dnsVerdictReason = "隧道已死，未测 DNS",
+                    dnsResolverIp = "",
+                    dnsServerId = "",
                     checkedAtMs = System.currentTimeMillis()
                 )
             }
             val publicIp = ipObj.optString("query")
             if (publicIp.isBlank()) error("IP 查询未返回出口地址")
 
-            val (dnsServers, dnsMeasured) = probeDnsServers(proxiedClient, settings.remoteDns)
+            // 真实 DNS 检测：向 ns3 要 whoami TXT，对照出口 IP；查不到/超时只标“未测出”，
+            // 绝不影响隧道结论、绝不走失败分支。
+            val realDns = runCatching {
+                DnsLeakCheck.probeRealDns(socksHost, port, dnsResolverHost, dnsResolverPort)
+            }.getOrNull()
+            val dnsVerdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
+                DnsVerdictResult(DnsVerdict.NOT_MEASURED, "当前为直连模式，不适用泄漏判断")
+            } else {
+                DnsVerdict.decide(publicIp, realDns?.whoamiIp, directIp, false)
+            }
 
             val verdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
                 // 直连模式本来就不走代理，出口 IP 就是真实 IP，不适用泄漏判断
@@ -399,11 +429,15 @@ class AppRepository(
                 region = ipObj.optString("regionName"),
                 city = ipObj.optString("city"),
                 isp = ipObj.optString("isp"),
-                dnsServers = dnsServers,
-                dnsMeasured = dnsMeasured,
+                dnsServers = listOf(settings.remoteDns),
+                dnsMeasured = realDns?.whoamiIp != null,
                 directIp = directIp ?: "",
                 verdict = verdictResult.verdict,
                 verdictReason = verdictResult.reason,
+                dnsVerdict = dnsVerdictResult.verdict,
+                dnsVerdictReason = dnsVerdictResult.reason,
+                dnsResolverIp = realDns?.whoamiIp ?: "",
+                dnsServerId = realDns?.serverId ?: "",
                 checkedAtMs = System.currentTimeMillis()
             )
         }.onFailure { err ->
@@ -442,67 +476,6 @@ class AppRepository(
         } catch (_: Exception) {
             null
         }
-    }
-
-    /**
-     * 探测实际使用的 DNS 解析服务器（尽力而为）：
-     * 先试 api.bash.ws/dnsleak，拿不到可用结果时回退为隧道已配置的 remoteDns，
-     * 并标记为未实测，绝不编造一个“检测到”的结果。
-     */
-    private fun probeDnsServers(proxiedClient: OkHttpClient, configuredDns: String): Pair<List<String>, Boolean> {
-        val probeClient = proxiedClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .build()
-        val measured = runCatching {
-            probeClient.newCall(
-                Request.Builder().url("https://api.bash.ws/dnsleak").build()
-            ).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList<String>()
-                parseDnsLeakResponse(resp.body.string())
-            }
-        }.getOrDefault(emptyList())
-        if (measured.isNotEmpty()) return measured to true
-        return listOf(configuredDns) to false
-    }
-
-    /** 容忍式解析 dnsleak 响应：只认 dns/servers/resolvers 下的 IPv4 地址串，拿不到就返回空列表走回退。 */
-    private fun parseDnsLeakResponse(body: String): List<String> {
-        val found = LinkedHashSet<String>()
-        runCatching { collectDnsIps(JsonParser.parseString(body), found) }
-        return found.toList()
-    }
-
-    private fun collectDnsIps(element: JsonElement, out: MutableSet<String>) {
-        when {
-            element.isJsonObject -> {
-                val obj = element.asJsonObject
-                for ((key, value) in obj.entrySet()) {
-                    if (key == "dns" || key == "servers" || key == "resolvers") {
-                        collectServerIps(value, out)
-                    }
-                }
-            }
-            element.isJsonArray -> element.asJsonArray.forEach { collectServerIps(it, out) }
-        }
-    }
-
-    private fun collectServerIps(element: JsonElement, out: MutableSet<String>) {
-        when {
-            element.isJsonObject -> {
-                element.asJsonObject.get("ip")
-                    ?.takeIf { it.isJsonPrimitive }?.asString
-                    ?.takeIf { it.isIpv4() }?.let { out += it }
-            }
-            element.isJsonArray -> element.asJsonArray.forEach { collectServerIps(it, out) }
-            element.isJsonPrimitive -> element.asString.takeIf { it.isIpv4() }?.let { out += it }
-        }
-    }
-
-    private fun String.isIpv4(): Boolean {
-        val parts = split(".")
-        if (parts.size != 4) return false
-        return parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
     }
 
     private fun JsonObject.optString(key: String, default: String = ""): String {

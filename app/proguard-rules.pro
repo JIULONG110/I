@@ -1,3 +1,7 @@
+# 保留 dnsjava 的 DNS 记录注册表（Record.newRecord 经类型映射反射实例化记录子类）
+-keep class org.xbill.DNS.** { *; }
+-dontwarn org.xbill.DNS.**
+
 # 保留 Xray Go-Mobile 绑定与 hev-socks5-tunnel JNI 符号
 -keep class libv2ray.** { *; }
 -keep interface libv2ray.** { *; }

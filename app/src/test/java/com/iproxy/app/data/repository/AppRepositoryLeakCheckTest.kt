@@ -1,6 +1,7 @@
 package com.iproxy.app.data.repository
 
 import android.content.Context
+import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
@@ -14,15 +15,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.Executors
-import kotlin.concurrent.thread
 
 /**
  * 泄漏自检的仓库级测试：不依赖外网。
@@ -43,6 +38,7 @@ class AppRepositoryLeakCheckTest {
     private lateinit var directServer: HttpServer
     private lateinit var proxiedServer: HttpServer
     private lateinit var socks: Socks5Stub
+    private lateinit var dns: FakeDnsServer
     private lateinit var repository: AppRepository
 
     private fun directUrl(server: HttpServer) =
@@ -56,6 +52,7 @@ class AppRepositoryLeakCheckTest {
         directServer = fakeIpApi(DIRECT_IP)
         proxiedServer = fakeIpApi(EXIT_IP)
         socks = Socks5Stub()
+        dns = FakeDnsServer(whoamiIp = EXIT_IP)
         val storage = mockk<AppStorage>()
         every { storage.readSettingsSnapshotSync() } returns settings(socks.port)
         repository = AppRepository(mockk<Context>(), storage)
@@ -66,6 +63,7 @@ class AppRepositoryLeakCheckTest {
         directServer.stop(0)
         proxiedServer.stop(0)
         socks.stop()
+        dns.stop()
     }
 
     @Test
@@ -73,15 +71,19 @@ class AppRepositoryLeakCheckTest {
         val result = repository.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
-            socksPort = socks.port
+            socksPort = socks.port,
+            dnsResolverHost = "127.0.0.1",
+            dnsResolverPort = dns.port
         )
         assertTrue(result.isSuccess, "自检本身应成功，失败原因：${result.exceptionOrNull()}")
         val check = result.getOrThrow()
         assertEquals(LeakVerdict.NOT_LEAKED, check.verdict)
         assertEquals(EXIT_IP, check.publicIp)
         assertEquals(DIRECT_IP, check.directIp)
-        assertEquals(listOf("1.1.1.1"), check.dnsServers)
-        assertEquals(false, check.dnsMeasured)
+        assertEquals(DnsVerdict.NOT_LEAKED, check.dnsVerdict)
+        assertEquals(EXIT_IP, check.dnsResolverIp)
+        assertEquals(true, check.dnsMeasured)
+        assertEquals("test-pop", check.dnsServerId)
     }
 
     @Test
@@ -186,107 +188,5 @@ class AppRepositoryLeakCheckTest {
     /** 拿一个当前关闭的端口（先占后放，测试内使用）。 */
     private fun closedPort(): Int {
         ServerSocket(0).use { return it.localPort }
-    }
-}
-
-/**
- * 最小 SOCKS5 桩：只处理 CONNECT。
- * 目标是 127.0.0.1 时转发过去；域名、非本地目标一律快速拒绝
- * （测试不需要它们，拒绝即代表“走不出去”，DNS 探测也会因此快速回退）。
- * 只放测试代码里，不进生产包。
- */
-private class Socks5Stub {
-    private val server = ServerSocket(0)
-    val port: Int get() = server.localPort
-
-    init {
-        thread(isDaemon = true, name = "socks5-stub-accept") {
-            while (!server.isClosed) {
-                try {
-                    val socket = server.accept()
-                    thread(isDaemon = true) { handle(socket) }
-                } catch (_: IOException) {
-                    return@thread
-                }
-            }
-        }
-    }
-
-    fun stop() {
-        runCatching { server.close() }
-    }
-
-    private fun handle(socket: Socket) {
-        try {
-            socket.use { s ->
-                s.soTimeout = 15_000
-                val input = s.getInputStream()
-                val output = s.getOutputStream()
-                if (input.read() != 5) return
-                val nMethods = input.read()
-                if (nMethods < 0) return
-                input.readNBytes(nMethods)
-                output.write(byteArrayOf(5, 0))
-                output.flush()
-
-                val header = ByteArray(4)
-                if (input.readNBytes(header, 0, 4) < 4) return
-                if (header[0].toInt() != 5 || header[1].toInt() != 1) {
-                    output.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0))
-                    return
-                }
-                val target = when (header[3].toInt()) {
-                    1 -> {
-                        val addr = input.readNBytes(4)
-                        if (addr.size < 4) return
-                        InetAddress.getByAddress(addr).hostAddress to readPort(input)
-                    }
-                    else -> {
-                        output.write(byteArrayOf(5, 8, 0, 1, 0, 0, 0, 0, 0, 0))
-                        return
-                    }
-                }
-                if (target.first != "127.0.0.1") {
-                    output.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
-                    return
-                }
-                val targetSocket = try {
-                    Socket(target.first, target.second)
-                } catch (_: IOException) {
-                    output.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
-                    return
-                }
-                targetSocket.use { t ->
-                    output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
-                    output.flush()
-                    val relayBack = thread(isDaemon = true) {
-                        pump(t.getInputStream(), s.getOutputStream())
-                    }
-                    pump(s.getInputStream(), t.getOutputStream())
-                    relayBack.join(2000)
-                }
-            }
-        } catch (_: IOException) {
-        }
-    }
-
-    private fun readPort(input: InputStream): Int {
-        val hi = input.read()
-        val lo = input.read()
-        if (hi < 0 || lo < 0) return -1
-        return (hi shl 8) or lo
-    }
-
-    private fun pump(input: InputStream, output: OutputStream) {
-        try {
-            val buf = ByteArray(8192)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                output.write(buf, 0, n)
-                output.flush()
-            }
-        } catch (_: IOException) {
-        }
     }
 }
