@@ -46,6 +46,8 @@ data class AppSettings(
     val enableFakeDns: Boolean = false,
     val enableIpv6: Boolean = false,
     val enableMux: Boolean = false,
+    val muxConcurrency: Int = 8,
+    val tcpFastOpen: Boolean = false,
     val enableFragment: Boolean = false,
     val allowLanShare: Boolean = false,
     val proxyOnlyMode: Boolean = false,
@@ -85,6 +87,8 @@ data class AppSettings(
         customDirectRules = (customDirectRules as String?) ?: "",
         customProxyRules = (customProxyRules as String?) ?: "",
         customBlockRules = (customBlockRules as String?) ?: "",
-        geoDbVersion = (geoDbVersion as String?) ?: ""
+        geoDbVersion = (geoDbVersion as String?) ?: "",
+        muxConcurrency = if (muxConcurrency in 1..128) muxConcurrency else 8,
+        tcpFastOpen = (tcpFastOpen as Boolean?) ?: false
     )
 }

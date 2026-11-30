@@ -15,6 +15,7 @@ import android.os.StrictMode
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.google.gson.JsonParser
 import com.iproxy.app.R
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.FormatUtils
@@ -103,6 +104,30 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         return START_NOT_STICKY
     }
 
+    /**
+     * 把本次生效的 Mux / TFO 写进运行日志（分流页“运行日志”可见），方便在手机上
+     * 核对配置是否真写进去了；只读已生成的配置字符串，解析失败不影响建隧道。
+     */
+    private fun logProxyTuning(configJson: String) {
+        runCatching {
+            val root = JsonParser.parseString(configJson).asJsonObject
+            val outbounds = root.getAsJsonArray("outbounds") ?: return
+            val proxy = outbounds.firstOrNull {
+                it.isJsonObject && it.asJsonObject.get("tag")?.asString == "proxy"
+            }?.asJsonObject ?: return
+            val mux = proxy.getAsJsonObject("mux")
+            val muxText = if (mux != null && mux.get("enabled")?.asBoolean == true) {
+                "开启，并发 ${mux.get("concurrency")?.asInt ?: "?"}"
+            } else {
+                "关闭"
+            }
+            val tfo = proxy.getAsJsonObject("streamSettings")
+                ?.getAsJsonObject("sockopt")
+                ?.get("tcpFastOpen")?.asBoolean == true
+            CoreLogBuffer.i(TAG, "Mux 多路复用：$muxText；TCP Fast Open：${if (tfo) "开启" else "关闭"}")
+        }
+    }
+
     private fun launchTunnelStart() {
         if (transitionLock.compareAndSet(false, true)) {
             serviceScope.launch {
@@ -184,6 +209,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             val resolvedHosts = resolveProxyServerHosts(node, settings, allNodes)
             val xrayConfig = XrayConfigGenerator.generateConfig(node, settings, resolvedHosts, allNodes)
             CoreLogBuffer.i(TAG, "启动节点 [${node.name}] (${node.badgeText()})，模式: ${settings.routingMode.title}")
+            logProxyTuning(xrayConfig)
 
             // 建立 Android VPN TUN（纯本地代理模式则跳过）。
             // 网络锁重连复用已保存的 TUN fd，只有 fd 无效时才重建。

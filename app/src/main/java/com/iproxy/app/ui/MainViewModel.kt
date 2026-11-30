@@ -23,6 +23,8 @@ import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -456,6 +458,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (runtimeState.value.status == VpnStatus.CONNECTED) {
                 IVpnService.reapply(getApplication())
                 emitToast(if (enabled) "已开启广告拦截，正在重新应用..." else "已关闭广告拦截，正在重新应用...")
+            }
+        }
+    }
+
+    /** Mux 开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setMuxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(enableMux = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启 Mux 多路复用，正在重新应用..." else "已关闭 Mux 多路复用，正在重新应用...")
+            }
+        }
+    }
+
+    /** TCP Fast Open 开关：写设置后若正在连接，热重建一次隧道让新配置立即生效。 */
+    fun setTcpFastOpen(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(tcpFastOpen = enabled) }
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast(if (enabled) "已开启 TCP Fast Open，正在重新应用..." else "已关闭 TCP Fast Open，正在重新应用...")
+            }
+        }
+    }
+
+    private var muxConcurrencyReapplyJob: Job? = null
+
+    /**
+     * Mux 并发流数：设置立即写（界面数字马上变），重建防抖 800ms——
+     * 连点 + / − 时只在停手后重建一次隧道，避免反复闪断。
+     */
+    fun setMuxConcurrency(value: Int) {
+        val clamped = value.coerceIn(1, 128)
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(muxConcurrency = clamped) }
+        }
+        muxConcurrencyReapplyJob?.cancel()
+        muxConcurrencyReapplyJob = viewModelScope.launch {
+            delay(800)
+            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                IVpnService.reapply(getApplication())
+                emitToast("Mux 并发流数已设为 $clamped，正在重新应用...")
             }
         }
     }

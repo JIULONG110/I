@@ -25,6 +25,15 @@ object XrayConfigGenerator {
     private val gson = GsonBuilder().setPrettyPrinting().create()
     private const val PROXY_BALANCER_TAG = "proxy-balancer"
 
+    /** TCP 系代理协议：TCP Fast Open 只对这类出站的 TCP 拨号生效。 */
+    private val TCP_STREAM_PROTOCOLS = setOf(
+        ProtocolType.VLESS,
+        ProtocolType.VMESS,
+        ProtocolType.TROJAN,
+        ProtocolType.SHADOWSOCKS,
+        ProtocolType.HTTP
+    )
+
     private data class BuiltProxyPlan(
         val outbounds: List<JsonObject>,
         val balancerTag: String? = null,
@@ -689,6 +698,12 @@ object XrayConfigGenerator {
             val sockopt = ensureSockopt(outbound)
             sockopt.addProperty("domainStrategy", if (settings.enableIpv6) "UseIP" else "UseIPv4")
         }
+
+        // TCP Fast Open：只写给 TCP 系代理出站的 streamSettings.sockopt；
+        // Hysteria2 / WireGuard / MASQUE 走 UDP，不适用；direct / freedom 出站不加。
+        if (settings.tcpFastOpen && node.protocol in TCP_STREAM_PROTOCOLS) {
+            ensureSockopt(outbound).addProperty("tcpFastOpen", true)
+        }
         return outbound
     }
 
@@ -948,7 +963,7 @@ object XrayConfigGenerator {
             node.flow.isBlank()
         outbound.add("mux", JsonObject().apply {
             addProperty("enabled", eligible)
-            addProperty("concurrency", if (eligible) 8 else -1)
+            addProperty("concurrency", if (eligible) settings.muxConcurrency else -1)
         })
     }
 
