@@ -1154,7 +1154,10 @@ fun GlassDropdownMenu(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        // 不写死高度上限：菜单按内容自适应，默认展开到放下全部选项。
+                        // 内容真超过屏幕时，DropdownMenu 按屏幕可用高度封顶，
+                        // 超出部分走这里的 verticalScroll 兜底（正常 17 项约 724dp，
+                        // 常规手机屏放得下，不需要滚动）。
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 6.dp, horizontal = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
