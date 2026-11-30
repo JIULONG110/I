@@ -12,6 +12,7 @@ import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.TransportNetwork
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -294,6 +295,52 @@ class XrayConfigGeneratorTest {
         val speedCfg = XrayConfigGenerator.generateSpeedTestConfig(chain, AppSettings(), allNodes)
         val speedRoot = JsonParser.parseString(speedCfg).asJsonObject
         assertEquals(3, speedRoot.getAsJsonArray("outbounds").size())
+    }
+
+    @Test
+    fun `chain proxy routes socks-dns probe through proxy outbound to exit node`() {
+        // 链式代理下 DNS 探测（socks-dns 入站）必须明确走 proxy 出站，
+        // 跟上网流量一样走完整链路到出口节点；否则 DNS 只走到第一跳，
+        // whoami 查到的就是第一跳的 IP，报 DNS 泄露。
+        val entry = ServerNode(
+            id = "hk",
+            name = "HK Relay",
+            protocol = ProtocolType.SOCKS,
+            server = "hk.example.com",
+            port = 1080
+        )
+        val exit = ServerNode(
+            id = "us",
+            name = "US Exit",
+            protocol = ProtocolType.SOCKS,
+            server = "us.example.com",
+            port = 1080
+        )
+        val chain = ServerNode(
+            id = "chain1",
+            name = "HK -> US",
+            protocol = ProtocolType.PROXY_CHAIN,
+            server = "chain",
+            port = 443,
+            childNodeIds = listOf("hk", "us")
+        )
+        val cfg = XrayConfigGenerator.generateConfig(
+            node = chain,
+            settings = AppSettings(),
+            resolvedHosts = emptyMap(),
+            allNodes = listOf(entry, exit, chain)
+        )
+        val root = JsonParser.parseString(cfg).asJsonObject
+        val rules = root.getAsJsonObject("routing").getAsJsonArray("rules")
+        val dnsProbeRule = rules.firstOrNull { rule ->
+            val inboundTags = rule.asJsonObject.getAsJsonArray("inboundTag")
+            inboundTags != null && inboundTags.any { it.asString == "socks-dns" }
+        }
+        assertNotNull(dnsProbeRule, "路由里必须有 socks-dns 入站的明确规则")
+        assertEquals(
+            "proxy",
+            dnsProbeRule!!.asJsonObject.get("outboundTag").asString
+        )
     }
 
     @Test

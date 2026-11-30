@@ -1088,6 +1088,15 @@ object XrayConfigGenerator {
                 addProperty("port", "53")
                 addProperty("outboundTag", "dns-out")
             })
+            // DNS 探测专用入站（socks-dns）必须明确走代理出站：链式代理时，
+            // 探测的 DNS-over-TCP 要跟上网流量一样走完整链路到出口节点。
+            // 不能只靠兜底默认路由——实测链式下 DNS 会只走到第一跳，
+            // whoami 查到的就是第一跳的 IP，报 DNS 泄露。
+            rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("inboundTag", JsonArray().apply { add("socks-dns") })
+                assignProxyTarget(this, balancerTag)
+            })
             if (settings.routingMode == RoutingMode.RULE_BYPASS_CN) {
                 rules.add(JsonObject().apply {
                     addProperty("type", "field")
