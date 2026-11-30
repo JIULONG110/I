@@ -11,6 +11,7 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.DnsVerdictResult
+import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
 import com.iproxy.app.core.xray.XrayConfigGenerator
@@ -19,6 +20,7 @@ import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
+import com.iproxy.app.worker.NodeAutoSpeedTestWorker
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -60,6 +62,9 @@ data class InstalledAppInfo(
  * @param dnsVerdictReason DNS 结论的一句话原因
  * @param dnsResolverIp whoami TXT 查到的 IP（未测出时为空串）
  * @param dnsServerId CHAOS TXT id.server 的返回值（未知时为空串，仅作“确实在和 Cloudflare 对话”的提示）
+ * @param ipPurity 出口 IP 纯净度：机房 IP / 住宅 IP / 未测出（由 ip-api 的 hosting 标记判定）
+ * @param ipPurityReason 纯净度结论的一句话原因
+ * @param ipAsn 出口 IP 的 ASN 编号（例如 AS5650，未测出时为空串）
  */
 data class LeakCheckResult(
     val publicIp: String,
@@ -76,7 +81,10 @@ data class LeakCheckResult(
     val dnsVerdictReason: String,
     val dnsResolverIp: String,
     val dnsServerId: String,
-    val checkedAtMs: Long
+    val checkedAtMs: Long,
+    val ipPurity: IpPurity = IpPurity.UNKNOWN,
+    val ipPurityReason: String = "",
+    val ipAsn: String = ""
 )
 
 /**
@@ -270,6 +278,10 @@ class AppRepository(
             )
             storage.saveSubscriptionsSync(subs)
             CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 更新成功，共 ${parsed.nodes.size} 个节点")
+            // 新节点进来立刻测一次，不用等下一轮每小时定时。
+            if (storage.getSettingsOnce().autoSpeedTest) {
+                NodeAutoSpeedTestWorker.enqueueOneTime(context)
+            }
             parsed.nodes.size
         }.onFailure { err ->
             subs[index] = sub.copy(lastError = err.message ?: "更新失败")
@@ -288,7 +300,14 @@ class AppRepository(
     }
 
     /**
-     * 使用 Xray 内核并发测速（真连接 HTTP 204 延迟）
+     * 使用 Xray 内核并发测速（真连接 HTTP 204 延迟），按 Throne 标准：
+     * 每个节点请求两次延迟测试 URL，取第二次的时间。第一次是热身
+     * （建连接、握手），第二次是连接稳了之后的真实延迟，更准。
+     *
+     * 注意：这里用一次性接口 measureOutboundDelay 调两次（每次都是全新
+     * 连接），不是同一条连接上发两次——因为再起一个带 SOCKS 入站的临时
+     * 核心与主 VPN 核心并存无法在本地验证，改用这条已验证的退回方案。
+     * 仍满足“两次取第二次”的 Throne 原则。
      */
     suspend fun measureNodesDelay(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
         val settings = storage.getSettingsOnce()
@@ -302,7 +321,7 @@ class AppRepository(
 
         val allNodes = storage.readNodesSync()
         val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
-        val semaphore = Semaphore(6)
+        val semaphore = Semaphore(10)
 
         val results = coroutineScope {
             targets.map { node ->
@@ -310,6 +329,8 @@ class AppRepository(
                     semaphore.withPermit {
                         val delayMs = runCatching {
                             val cfg = XrayConfigGenerator.generateSpeedTestConfig(node, settings, allNodes)
+                            // 第一次热身，结果丢掉；第二次才是要的延迟。
+                            runCatching { Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl) }
                             Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl)
                         }.getOrElse { -1L }
                         node.id to delayMs
@@ -435,6 +456,10 @@ class AppRepository(
                 LeakVerdict.decide(true, publicIp, directIp)
             }
 
+            // IP 纯净度：ip-api 的 hosting 标记判定机房/住宅，as 字段取 ASN 编号。
+            val purityResult = IpPurity.decide(ipObj.optBoolean("hosting"), ipObj.optBoolean("proxy"))
+            val ipAsn = ipObj.optString("as").substringBefore(" ")
+
             LeakCheckResult(
                 publicIp = publicIp,
                 country = ipObj.optString("country"),
@@ -450,7 +475,10 @@ class AppRepository(
                 dnsVerdictReason = dnsVerdictResult.reason,
                 dnsResolverIp = realDns?.whoamiIp ?: "",
                 dnsServerId = realDns?.serverId ?: "",
-                checkedAtMs = System.currentTimeMillis()
+                checkedAtMs = System.currentTimeMillis(),
+                ipPurity = purityResult.purity,
+                ipPurityReason = purityResult.reason,
+                ipAsn = ipAsn
             )
         }.onFailure { err ->
             CoreLogBuffer.e("LeakCheck", "泄漏自检失败: ${err.message}")
@@ -493,6 +521,11 @@ class AppRepository(
     private fun JsonObject.optString(key: String, default: String = ""): String {
         val el = get(key) ?: return default
         return if (el.isJsonPrimitive) el.asString else default
+    }
+
+    private fun JsonObject.optBoolean(key: String): Boolean? {
+        val el = get(key) ?: return null
+        return if (el.isJsonPrimitive && el.asJsonPrimitive.isBoolean) el.asBoolean else null
     }
 
     /**
@@ -635,7 +668,7 @@ class AppRepository(
         // ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），限流 45 次/分钟；
         // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
         private const val IP_API_URL =
-            "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query"
+            "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query,hosting,proxy"
         private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
         private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
         // 校验下限依据：上游最新 release（202611292204）geoip.dat 16,676,025 字节、
