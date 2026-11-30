@@ -113,7 +113,7 @@ fun HomeScreen(
     onToggleConnect: () -> Unit,
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
-    onTestCurrentNode: (String) -> Unit,
+    onTestAllNodes: () -> Unit,
     onChangeRoutingMode: (RoutingMode) -> Unit,
     onImportClipboard: () -> Unit,
     onOpenQrScan: () -> Unit,
@@ -204,7 +204,7 @@ fun HomeScreen(
                     onCardClick = { showNodeModal = true },
                     onSpeedTestClick = {
                         if (selectedNode != null) {
-                            onTestCurrentNode(selectedNode.id)
+                            onTestAllNodes()
                         } else {
                             showNodeModal = true
                         }

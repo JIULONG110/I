@@ -275,7 +275,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onToggleConnect = { viewModel.toggleConnection() },
                                     onSelectNode = { viewModel.selectNode(it) },
                                     onOpenNodesTab = { currentTab = 1 },
-                                    onTestCurrentNode = { viewModel.measureSingleNode(it) },
+                                    onTestAllNodes = { viewModel.measureAllNodes() },
                                     onChangeRoutingMode = { viewModel.setRoutingMode(it) },
                                     onImportClipboard = { importFromClipboard() },
                                     onOpenQrScan = { showQrScanner = true },

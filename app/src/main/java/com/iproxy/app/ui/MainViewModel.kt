@@ -132,10 +132,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshBatteryOptimizationState()
         checkForAppUpdate(silentIfLatest = true)
-        // 启动时补查纯净度：还有没测过的节点就刷一次，直连查不走代理。
+        // 启动时补查纯净度与信任分：还有没测过的、或有纯净度没分数的节点就刷一次，直连查不走代理。
         viewModelScope.launch {
             val unknownIds = repository.nodesFlow.value
-                .filter { it.ipPurity == IpPurity.UNKNOWN }
+                .filter { it.ipPurity == IpPurity.UNKNOWN || it.ipTrustScore == null }
                 .map { it.id }
             if (unknownIds.isNotEmpty()) {
                 runCatching { repository.refreshNodesPurity(unknownIds) }
@@ -416,6 +416,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitToast("已移除订阅及其下属节点")
     }
 
+    /** 点测速：全部节点真连接测速，测完按延迟从快到慢排序，显示最新速度。 */
     fun measureAllNodes() {
         viewModelScope.launch {
             if (nodes.value.isEmpty()) {
@@ -424,8 +425,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isTestingLatency.value = true
             repository.measureNodesDelay()
+            repository.sortNodesByLatency()
             _isTestingLatency.value = false
-            emitToast("全部节点真连接测速完成")
+            emitToast("全部节点测速完成，已按延迟从快到慢排序")
         }
     }
 
