@@ -13,6 +13,7 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.data.model.ThemeMode
@@ -131,6 +132,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshBatteryOptimizationState()
         checkForAppUpdate(silentIfLatest = true)
+        // 启动时补查纯净度：还有没测过的节点就刷一次，直连查不走代理。
+        viewModelScope.launch {
+            val unknownIds = repository.nodesFlow.value
+                .filter { it.ipPurity == IpPurity.UNKNOWN }
+                .map { it.id }
+            if (unknownIds.isNotEmpty()) {
+                runCatching { repository.refreshNodesPurity(unknownIds) }
+            }
+        }
         viewModelScope.launch {
             runtimeState.collect { state ->
                 if (state.status == VpnStatus.CONNECTED && initialCheckFailed && !hasCompletedUpdateCheck) {

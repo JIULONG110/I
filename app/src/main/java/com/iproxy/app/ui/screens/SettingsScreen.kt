@@ -310,8 +310,9 @@ fun SettingsScreen(
                         IpPurity.DATACENTER -> "机房 IP" to Color(0xFFFBBF24)
                         IpPurity.UNKNOWN -> "未测出" to Color(0xFFFBBF24)
                     }
+                    val trustScore = leakCheckResult.ipTrustScore
                     Text(
-                        purityText,
+                        if (trustScore != null) "$purityText $trustScore" else purityText,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = purityColor
