@@ -152,17 +152,31 @@ class AppRepository(
         }
     }
 
+    /**
+     * 节点排序：优质在前、劣质在后。
+     * 先按纯净度分档——住宅在前、机房在后、未测出最后；
+     * 同一档里按延迟从快到慢；都没测到的沉底。
+     */
     fun sortNodesByLatency() {
         val sorted = storage.readNodesSync().sortedWith(
-            compareBy<ServerNode> {
-                when {
-                    it.latencyMs == null -> Long.MAX_VALUE - 1
-                    it.latencyMs < 0 -> Long.MAX_VALUE
-                    else -> it.latencyMs
+            compareBy<ServerNode> { purityRank(it.ipPurity) }
+                .thenBy {
+                    when {
+                        it.latencyMs == null -> Long.MAX_VALUE - 1
+                        it.latencyMs < 0 -> Long.MAX_VALUE
+                        else -> it.latencyMs
+                    }
                 }
-            }.thenBy { it.name }
+                .thenBy { it.name }
         )
         storage.saveNodesSync(sorted)
+    }
+
+    /** 纯净度档位：住宅 0、机房 1、未测出 2。 */
+    private fun purityRank(purity: IpPurity): Int = when (purity) {
+        IpPurity.RESIDENTIAL -> 0
+        IpPurity.DATACENTER -> 1
+        IpPurity.UNKNOWN -> 2
     }
 
     /**

@@ -427,7 +427,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.measureNodesDelay()
             repository.sortNodesByLatency()
             _isTestingLatency.value = false
-            emitToast("全部节点测速完成，已按延迟从快到慢排序")
+            emitToast("全部节点测速完成，住宅在前、快的在前")
         }
     }
 
@@ -463,7 +463,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sortByLatency() {
         repository.sortNodesByLatency()
-        emitToast("已按延迟从低到高排序")
+        emitToast("已排序：住宅在前，快的在前")
     }
 
     fun clearUnreachableNodes() {
