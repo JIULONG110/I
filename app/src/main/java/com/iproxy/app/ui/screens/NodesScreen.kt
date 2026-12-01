@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -673,8 +674,11 @@ private fun SubscriptionInfoBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(sub.name, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
-                val trafficText = if (sub.totalBytes > 0) {
-                    "已用 ${FormatUtils.formatBytes(sub.usedBytes.coerceAtLeast(0))} / 总计 ${FormatUtils.formatBytes(sub.totalBytes)}"
+                val trafficText = if (sub.totalBytes > 0 && sub.usedBytes >= 0) {
+                    val remaining = sub.remainingBytes.coerceAtLeast(0)
+                    "剩余 ${FormatUtils.formatBytes(remaining)} · 已用 ${FormatUtils.formatBytes(sub.usedBytes)} / 总计 ${FormatUtils.formatBytes(sub.totalBytes)}"
+                } else if (sub.totalBytes > 0) {
+                    "总计 ${FormatUtils.formatBytes(sub.totalBytes)}"
                 } else {
                     "共 ${sub.nodeCount} 个节点"
                 }
@@ -687,6 +691,31 @@ private fun SubscriptionInfoBanner(
                     style = MaterialTheme.typography.labelSmall,
                     color = ProtoTextMuted
                 )
+                // 流量使用进度条：只在知道总流量和已用量时显示，越满越红。
+                if (sub.totalBytes > 0 && sub.usedBytes >= 0) {
+                    val ratio = (sub.usedBytes.toFloat() / sub.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    val barColor = when {
+                        ratio >= 0.95f -> Color(0xFFF87171)
+                        ratio >= 0.8f -> Color(0xFFFBBF24)
+                        else -> Color(0xFF4ADE80)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(ratio)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
                 if (!sub.lastError.isNullOrBlank()) {
                     Text(
                         text = "上次错误: ${sub.lastError}",

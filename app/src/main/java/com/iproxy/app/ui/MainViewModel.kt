@@ -141,6 +141,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { repository.refreshNodesPurity(unknownIds) }
             }
         }
+        // 启动时自动刷新过期的订阅（顺带更新剩余流量）：开启自动更新、
+        // 且从没刷过或超过更新间隔的订阅，打开 APP 就自动刷一次，不用手动点。
+        viewModelScope.launch {
+            val staleIds = repository.subscriptionsFlow.value
+                .filter { sub ->
+                    sub.autoUpdateEnabled && (
+                        sub.lastUpdatedAt <= 0L ||
+                        System.currentTimeMillis() - sub.lastUpdatedAt > sub.updateIntervalHours * 3600_000L
+                    )
+                }
+                .map { it.id }
+            staleIds.forEach { id ->
+                runCatching { repository.refreshSubscription(id) }
+            }
+        }
         viewModelScope.launch {
             runtimeState.collect { state ->
                 if (state.status == VpnStatus.CONNECTED && initialCheckFailed && !hasCompletedUpdateCheck) {
