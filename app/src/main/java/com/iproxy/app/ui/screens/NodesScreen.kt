@@ -809,7 +809,6 @@ private fun NodeItemCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     LatencyBadge(latencyMs = node.latencyMs)
-                    PurityBadge(purity = node.ipPurity, trustScore = node.ipTrustScore)
                 }
             }
             Spacer(modifier = Modifier.width(6.dp))
