@@ -77,6 +77,7 @@ import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
+import com.iproxy.app.data.model.UnlockService
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
@@ -585,6 +586,7 @@ private fun CurrentNodeCard(
                             maxLines = 1
                         )
                         PurityBadge(purity = selectedNode.ipPurity, trustScore = selectedNode.ipTrustScore)
+                        UnlockIcons(services = selectedNode.unlockServices)
                     }
                 }
             }
@@ -883,6 +885,7 @@ private fun NodeSelectorBottomSheet(
                                                         modifier = Modifier.weight(1f, fill = false)
                                                     )
                                                     PurityBadge(purity = node.ipPurity, trustScore = node.ipTrustScore)
+                                                    UnlockIcons(services = node.unlockServices)
                                                 }
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
@@ -968,4 +971,33 @@ fun PurityBadge(purity: IpPurity, trustScore: Int? = null) {
         fontWeight = FontWeight.SemiBold,
         color = color
     )
+}
+
+/** 解锁图标：节点能打开的服务各一个小标，没测过或全挡住就不显示。 */
+@Composable
+fun UnlockIcons(services: Set<UnlockService>) {
+    if (services.isEmpty()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        services.sortedBy { it.ordinal }.forEach { service ->
+            val color = when (service) {
+                UnlockService.GPT -> Color(0xFF10A37F)
+                UnlockService.CLAUDE -> Color(0xFFD97757)
+                UnlockService.GEMINI -> Color(0xFF4285F4)
+                UnlockService.NETFLIX -> Color(0xFFE50914)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(color.copy(alpha = 0.18f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = service.label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = color
+                )
+            }
+        }
+    }
 }

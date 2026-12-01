@@ -10,6 +10,7 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.SecurityMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.TransportNetwork
+import com.iproxy.app.data.model.UnlockService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -128,6 +129,27 @@ class XrayConfigGeneratorTest {
         val cfg = XrayConfigGenerator.generateSpeedTestConfig(node, AppSettings())
         val root = JsonParser.parseString(cfg).asJsonObject
         assertFalse(root.has("inbounds"))
+        assertEquals(2, root.getAsJsonArray("outbounds").size())
+    }
+
+    @Test
+    fun `generates unlock test config with SOCKS inbound on given port`() {
+        val node = ServerNode(
+            name = "SS Node",
+            protocol = ProtocolType.SHADOWSOCKS,
+            server = "ss.example.com",
+            port = 8388,
+            passwordOrUuid = "pw",
+            method = "aes-256-gcm"
+        )
+        val cfg = XrayConfigGenerator.generateUnlockTestConfig(node, AppSettings(), emptyList(), 18080)
+        val root = JsonParser.parseString(cfg).asJsonObject
+        val inbounds = root.getAsJsonArray("inbounds")
+        assertEquals(1, inbounds.size())
+        val socks = inbounds[0].asJsonObject
+        assertEquals("socks", socks.get("protocol").asString)
+        assertEquals(18080, socks.get("port").asInt)
+        assertEquals("127.0.0.1", socks.get("listen").asString)
         assertEquals(2, root.getAsJsonArray("outbounds").size())
     }
 
@@ -352,6 +374,7 @@ class XrayConfigGeneratorTest {
         assertEquals("", node.masquePath)
         assertEquals(emptyList<String>(), node.childNodeIds)
         assertEquals(PolicyStrategy.LEAST_PING, node.policyStrategy)
+        assertEquals(emptySet<UnlockService>(), node.unlockServices)
         assertEquals("VLESS", node.badgeText())
     }
 }

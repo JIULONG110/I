@@ -162,6 +162,77 @@ object XrayConfigGenerator {
     }
 
     /**
+     * 解锁检测用的临时核心配置：一个 SOCKS 入站（只监听本机，给 OkHttp
+     * 经 SOCKS 代理实测各服务首页用）+ 该节点的出站。
+     * 出站与路由照抄测速配置（策略组/链式照样走 balancer/出站），
+     * 只是多了入站。临时核心用完就停，不与主 VPN 核心抢端口，
+     * SOCKS 端口由调用方给一个空闲端口。
+     */
+    fun generateUnlockTestConfig(
+        node: ServerNode,
+        settings: AppSettings,
+        allNodes: List<ServerNode> = emptyList(),
+        socksPort: Int
+    ): String {
+        if (node.protocol == ProtocolType.CUSTOM_JSON && node.customRawJson.isNotBlank()) {
+            val customRoot = runCatching {
+                JsonParser.parseString(node.customRawJson).asJsonObject
+            }.getOrNull()
+            if (customRoot != null && customRoot.has("outbounds")) {
+                // 自定义 JSON 自带 outbounds，只需补一个 SOCKS 入站。
+                customRoot.add("inbounds", JsonArray().apply {
+                    add(buildUnlockSocksInbound(socksPort))
+                })
+                if (!customRoot.has("log")) {
+                    customRoot.add("log", JsonObject().apply { addProperty("loglevel", "none") })
+                }
+                return customRoot.toString()
+            }
+        }
+        val plan = buildProxyPlan(node, settings, emptyMap(), allNodes)
+        val root = JsonObject()
+        root.add("log", JsonObject().apply { addProperty("loglevel", "none") })
+        root.add("inbounds", JsonArray().apply {
+            add(buildUnlockSocksInbound(socksPort))
+        })
+        root.add("outbounds", JsonArray().apply {
+            plan.outbounds.forEach { add(it) }
+            add(buildDirectOutbound(settings))
+        })
+        plan.observatory?.let { root.add("observatory", it) }
+        plan.burstObservatory?.let { root.add("burstObservatory", it) }
+        if (plan.balancerTag != null) {
+            root.add("routing", JsonObject().apply {
+                addProperty("domainStrategy", "AsIs")
+                add("balancers", plan.balancers)
+                add("rules", JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("type", "field")
+                        addProperty("network", "tcp,udp")
+                        addProperty("balancerTag", plan.balancerTag)
+                    })
+                })
+            })
+        }
+        return root.toString()
+    }
+
+    /** 解锁检测临时核心的 SOCKS 入站：只监听 127.0.0.1，不做嗅探。 */
+    private fun buildUnlockSocksInbound(socksPort: Int): JsonObject {
+        return JsonObject().apply {
+            addProperty("tag", "unlock-socks")
+            addProperty("listen", "127.0.0.1")
+            addProperty("port", socksPort)
+            addProperty("protocol", "socks")
+            add("settings", JsonObject().apply {
+                addProperty("auth", "noauth")
+                addProperty("udp", true)
+                addProperty("userLevel", 8)
+            })
+        }
+    }
+
+    /**
      * 收集当前节点及其组合子节点所需预解析的全部非 IP 服务器域名
      */
     fun collectTargetHosts(node: ServerNode, allNodes: List<ServerNode> = emptyList()): List<String> {

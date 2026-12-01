@@ -148,6 +148,8 @@ data class ServerNode(
     val ipPurity: IpPurity = IpPurity.UNKNOWN,
     // 出口 IP 信任分（0-100，ip.net.coffee 的 trust_score；null = 没测到）。
     val ipTrustScore: Int? = null,
+    // 能打开的服务（解锁检测实测得到）：只记能打开的，没测过或全挡住就是空集。
+    val unlockServices: Set<UnlockService> = emptySet(),
     val createdAt: Long = System.currentTimeMillis()
 ) {
     /**
@@ -241,8 +243,13 @@ data class ServerNode(
         policySubscriptionId = safeStr(policySubscriptionId),
         policyFilter = safeStr(policyFilter),
         customRawJson = safeStr(customRawJson),
-        ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN)
+        ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN),
+        unlockServices = safeUnlockServices()
     )
+
+    @Suppress("USELESS_ELVIS")
+    private fun safeUnlockServices(): Set<UnlockService> =
+        (unlockServices as Set<UnlockService>?) ?: emptySet()
 
     @Suppress("USELESS_ELVIS")
     private fun safePolicyStrategy(): PolicyStrategy = (policyStrategy as PolicyStrategy?) ?: PolicyStrategy.LEAST_PING

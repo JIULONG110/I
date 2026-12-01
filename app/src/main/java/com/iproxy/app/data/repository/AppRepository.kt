@@ -21,6 +21,7 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
+import com.iproxy.app.data.model.UnlockService
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import libv2ray.CoreCallbackHandler
 import libv2ray.Libv2ray
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +42,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 
 /**
@@ -363,6 +366,108 @@ class AppRepository(
             }
         }
         storage.saveNodesSync(updated)
+    }
+
+    /**
+     * 解锁检测：测每个节点能打开 GPT / Claude / Gemini / Netflix 中的哪些，
+     * 结果存到节点上，节点列表里用图标标出来。
+     *
+     * 做法：每个节点起一个临时 Xray 核心（带 SOCKS 入站，端口随机空闲口，
+     * 用完就停，不与主 VPN 核心抢端口），再经 SOCKS 代理实测各服务首页
+     * 的 HTTP 状态：2xx/3xx = 能打开，403/451 = 被挡，超时/其它错误 = 未测出。
+     * 只记“能打开”的服务。临时核心与测速的一次性接口一样能与主核心并存。
+     * 哪个服务都测不到就记空集，不报错；节点本身连不上也一样。
+     */
+    suspend fun checkUnlockServices(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
+        val settings = storage.getSettingsOnce()
+        val assetDir = IVpnService.ensureXrayAssetsDirectory(context)
+        val coreReady = runCatching {
+            Libv2ray.initCoreEnv(assetDir.absolutePath, "")
+        }.isSuccess
+        if (!coreReady) return@withContext
+
+        val allNodes = storage.readNodesSync()
+        val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
+        if (targets.isEmpty()) return@withContext
+        // 临时核心比一次性测速接口重，并发放小一点。
+        val semaphore = Semaphore(4)
+
+        val results = coroutineScope {
+            targets.map { node ->
+                async {
+                    semaphore.withPermit {
+                        node.id to checkNodeUnlock(node, settings, allNodes)
+                    }
+                }
+            }.awaitAll().toMap()
+        }
+
+        val updated = storage.readNodesSync().map { node ->
+            val unlocked = results[node.id]
+            if (unlocked != null) node.copy(unlockServices = unlocked) else node
+        }
+        storage.saveNodesSync(updated)
+    }
+
+    /** 测一个节点能打开哪些服务；测不到（核心起不来、节点不通）返回空集。 */
+    private fun checkNodeUnlock(
+        node: ServerNode,
+        settings: AppSettings,
+        allNodes: List<ServerNode>
+    ): Set<UnlockService> {
+        val socksPort = findFreePort() ?: return emptySet()
+        val cfg = runCatching {
+            XrayConfigGenerator.generateUnlockTestConfig(node, settings, allNodes, socksPort)
+        }.getOrNull() ?: return emptySet()
+        // 临时核心只要一个空回调：启动/停止/状态都不用管，返回 0 即可。
+        val controller = runCatching {
+            Libv2ray.newCoreController(object : CoreCallbackHandler {
+                override fun startup(): Long = 0L
+                override fun shutdown(): Long = 0L
+                override fun onEmitStatus(status: Long, message: String?): Long = 0L
+            })
+        }.getOrNull() ?: return emptySet()
+        return try {
+            runCatching { controller.startLoop(cfg, 0) }.onFailure {
+                return emptySet()
+            }
+            // 等 SOCKS 入站起来再测，避免刚启动就连不上。
+            waitForSocksPort(socksPort, timeoutMs = 5000)
+            val client = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+            UnlockService.entries.filter { service ->
+                runCatching {
+                    client.newCall(Request.Builder().url(service.url).build()).execute().use { resp ->
+                        UnlockService.isAccessible(resp.code)
+                    }
+                }.getOrDefault(false)
+            }.toSet()
+        } finally {
+            runCatching { controller.stopLoop() }
+        }
+    }
+
+    /** 找一个空闲本地端口给临时核心的 SOCKS 入站用；找不到返回 null。 */
+    private fun findFreePort(): Int? {
+        return runCatching {
+            ServerSocket(0).use { it.localPort }
+        }.getOrNull()
+    }
+
+    /** 轮询等 SOCKS 端口能连上（临时核心刚启动时入站还没好），超时返回 false。 */
+    private fun waitForSocksPort(port: Int, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val ok = runCatching {
+                java.net.Socket("127.0.0.1", port).use { true }
+            }.getOrDefault(false)
+            if (ok) return true
+            Thread.sleep(200)
+        }
+        return false
     }
 
     /**

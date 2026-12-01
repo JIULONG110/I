@@ -65,6 +65,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isTestingLatency = MutableStateFlow(false)
     val isTestingLatency: StateFlow<Boolean> = _isTestingLatency.asStateFlow()
 
+    private val _isCheckingUnlock = MutableStateFlow(false)
+    val isCheckingUnlock: StateFlow<Boolean> = _isCheckingUnlock.asStateFlow()
+
     private val _isCheckingLeak = MutableStateFlow(false)
     val isCheckingLeak: StateFlow<Boolean> = _isCheckingLeak.asStateFlow()
 
@@ -451,6 +454,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isTestingLatency.value = true
             repository.measureNodesDelay(listOf(nodeId))
             _isTestingLatency.value = false
+        }
+    }
+
+    /** 解锁检测：测全部节点能打开 GPT / Claude / Gemini / Netflix 中的哪些，图标标在节点行里。 */
+    fun checkUnlockServices() {
+        if (_isCheckingUnlock.value) return
+        viewModelScope.launch {
+            if (nodes.value.isEmpty()) {
+                emitToast("暂无节点可检测")
+                return@launch
+            }
+            _isCheckingUnlock.value = true
+            repository.checkUnlockServices()
+            _isCheckingUnlock.value = false
+            emitToast("解锁检测完成")
         }
     }
 
