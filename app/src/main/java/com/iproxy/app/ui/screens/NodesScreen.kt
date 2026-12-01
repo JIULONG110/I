@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -114,6 +115,7 @@ fun NodesScreen(
     subscriptions: List<Subscription>,
     selectedNodeId: String?,
     isTestingLatency: Boolean,
+    isCheckingUnlock: Boolean,
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
     onDismissAddSubInitial: () -> Unit,
@@ -124,6 +126,7 @@ fun NodesScreen(
     onMeasureSingle: (String) -> Unit,
     onMeasureAll: () -> Unit,
     onSortByLatency: () -> Unit,
+    onCheckUnlock: () -> Unit,
     onClearUnreachable: () -> Unit,
     onImportClipboard: () -> Unit,
     onImportRawText: (String) -> Unit,
@@ -234,6 +237,13 @@ fun NodesScreen(
                     enabled = !isRefreshingSubs,
                     seedOffsetSec = 0.9f,
                     onClick = onRefreshAllSubscriptions
+                )
+                DockActionIconButton(
+                    icon = Icons.Rounded.LockOpen,
+                    contentDescription = "解锁检测",
+                    enabled = !isCheckingUnlock,
+                    seedOffsetSec = 1.2f,
+                    onClick = onCheckUnlock
                 )
                 DockActionIconButton(
                     icon = Icons.AutoMirrored.Rounded.Sort,
@@ -839,6 +849,7 @@ private fun NodeItemCard(
                     )
                     LatencyBadge(latencyMs = node.latencyMs)
                     PurityBadge(purity = node.ipPurity, trustScore = node.ipTrustScore)
+                    UnlockIcons(services = node.unlockServices)
                 }
             }
             Spacer(modifier = Modifier.width(6.dp))

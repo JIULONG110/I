@@ -90,6 +90,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val runtimeState by viewModel.runtimeState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isTestingLatency by viewModel.isTestingLatency.collectAsState()
+    val isCheckingUnlock by viewModel.isCheckingUnlock.collectAsState()
     val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsState()
     val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
@@ -292,6 +293,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     subscriptions = subscriptions,
                                     selectedNodeId = selectedNodeId,
                                     isTestingLatency = isTestingLatency,
+                                    isCheckingUnlock = isCheckingUnlock,
                                     isRefreshingSubs = isRefreshingSubs,
                                     showAddSubDialogInitial = openSubDialogOnNodes,
                                     onDismissAddSubInitial = { openSubDialogOnNodes = false },
@@ -302,6 +304,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onMeasureSingle = { viewModel.measureSingleNode(it) },
                                     onMeasureAll = { viewModel.measureAllNodes() },
                                     onSortByLatency = { viewModel.sortByLatency() },
+                                    onCheckUnlock = { viewModel.checkUnlockServices() },
                                     onClearUnreachable = { viewModel.clearUnreachableNodes() },
                                     onImportClipboard = { importFromClipboard() },
                                     onImportRawText = { viewModel.importFromText(it) },
