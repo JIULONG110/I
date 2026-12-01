@@ -224,8 +224,13 @@ jobs:
           adb wait-for-device >/dev/null 2>&1 || true
           adb devices -l || true
           timeout 15 adb logcat -c </dev/null >/dev/null 2>&1 || true
-          timeout -k 15 240 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace </dev/null >/tmp/android-test.log 2>&1
+          rm -f /tmp/live-logcat.txt /tmp/android-test-logcat.txt
+          adb logcat -v threadtime </dev/null >/tmp/live-logcat.txt 2>&1 &
+          LOGCAT_PID=$!
+          timeout -k 15 240 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8" </dev/null >/tmp/android-test.log 2>&1
           RC=${?}
+          kill "$LOGCAT_PID" >/dev/null 2>&1 || true
+          wait "$LOGCAT_PID" >/dev/null 2>&1 || true
           cat /tmp/android-test.log || true
           echo "CONNECTED_TEST_RC=$RC $(date -u +%H:%M:%S)"
           if [ "$RC" -eq 0 ]; then
@@ -269,9 +274,21 @@ jobs:
           if [ "$RC" -ne 0 ]; then
             timeout 10 adb devices -l </dev/null >/tmp/adb-devices.txt 2>&1 || true
             timeout 20 adb logcat -d -v threadtime </dev/null >/tmp/android-test-logcat.txt 2>&1 || true
+            if [ ! -s /tmp/android-test-logcat.txt ] || [ "$(wc -l < /tmp/android-test-logcat.txt 2>/dev/null || echo 0)" -le 15 ]; then
+              if [ -s /tmp/live-logcat.txt ]; then
+                cp /tmp/live-logcat.txt /tmp/android-test-logcat.txt 2>/dev/null || true
+              fi
+            fi
+            {
+              echo "=== FREE_MEM ==="
+              free -m || true
+              echo "=== DMESG_OOM_OR_TAIL ==="
+              (dmesg -T 2>/dev/null || sudo dmesg -T 2>/dev/null || true) | tail -n 20 || true
+            } > /tmp/host-diag.txt 2>&1
             mkdir -p app/build/reports/androidTests/connected/debug || true
             cp /tmp/android-test.log app/build/reports/androidTests/connected/debug/gradle-android-test.log 2>/dev/null || true
             cp /tmp/android-test-logcat.txt app/build/reports/androidTests/connected/debug/adb-logcat.txt 2>/dev/null || true
+            cp /tmp/host-diag.txt app/build/reports/androidTests/connected/debug/host-diag.txt 2>/dev/null || true
             python3 - << 'PYEOF'
           import glob, xml.etree.ElementTree as ET
           errs = []
@@ -291,6 +308,11 @@ jobs:
           except Exception:
               pass
           try:
+              with open("/tmp/host-diag.txt", "r", encoding="utf-8", errors="replace") as f:
+                  errs.append("HOST_DIAG:\n" + f.read().strip())
+          except Exception:
+              pass
+          try:
               with open("/tmp/android-test.log", "r", encoding="utf-8", errors="replace") as f:
                   g_lines = f.read().splitlines()
               idx_task = next((i for i, l in enumerate(g_lines) if "> Task :app:connectedDebugAndroidTest" in l), -1)
@@ -304,8 +326,10 @@ jobs:
               with open("/tmp/android-test-logcat.txt", "r", encoding="utf-8", errors="replace") as f:
                   lines = f.read().splitlines()
               errs.append(f"LOGCAT_LINES={len(lines)}")
-              if len(lines) <= 15:
+              if len(lines) <= 25:
                   errs.append("LOGCAT_ALL:\n" + "\n".join(lines))
+              else:
+                  errs.append("LOGCAT_TAIL:\n" + "\n".join(lines[-25:]))
               for i, l in enumerate(lines):
                   if any(k in l for k in ("FATAL EXCEPTION", "AndroidRuntime: FATAL", "Fatal signal", "TestRunner: failed", "Process crashed", "CRASH", "SIGSEGV", "SIGABRT")):
                       errs.append("CRASH_BLOCK:\n" + "\n".join(lines[max(0, i-3):i+25]))
@@ -324,8 +348,11 @@ jobs:
           SHEOF
           chmod +x /tmp/run_android_test.sh
 
-      - name: 启动 adb
-        run: adb start-server || true
+      - name: 配置模拟器参数并预启动 adb
+        run: |
+          mkdir -p "$HOME/.android"
+          printf 'Vulkan = off\nGLDirectMem = on\n' > "$HOME/.android/advancedFeatures.ini"
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
 
       - name: 运行 connectedDebugAndroidTest 回归测试
         id: emulator_test
@@ -336,7 +363,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 3072
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 
@@ -348,7 +375,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 3072
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu guest -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 
