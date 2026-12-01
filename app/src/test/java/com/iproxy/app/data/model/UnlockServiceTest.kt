@@ -26,6 +26,27 @@ class UnlockServiceTest {
     }
 
     @Test
+    fun `Claude回200但页面写着仅限部分地区也算被挡`() {
+        val body = "<html><body>Claude is only available in certain regions right now.</body></html>"
+        assertFalse(UnlockService.isAccessible(UnlockService.CLAUDE, 200, body))
+        // 同一个页面，GPT 没有这条被挡词，不受影响。
+        assertTrue(UnlockService.isAccessible(UnlockService.GPT, 200, body))
+    }
+
+    @Test
+    fun `撞上Cloudflare人机验证算未测出`() {
+        val body = "<html><head><title>Just a moment...</title></head></html>"
+        assertFalse(UnlockService.isAccessible(UnlockService.CLAUDE, 403, body))
+        assertFalse(UnlockService.isAccessible(UnlockService.GPT, 200, body))
+    }
+
+    @Test
+    fun `正常首页回200算能打开`() {
+        val body = "<html><head><title>Claude</title></head><body>Log in to Claude</body></html>"
+        assertTrue(UnlockService.isAccessible(UnlockService.CLAUDE, 200, body))
+    }
+
+    @Test
     fun `四个服务都有测的地址`() {
         assertTrue(UnlockService.entries.size == 4)
         UnlockService.entries.forEach { service ->

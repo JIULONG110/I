@@ -338,7 +338,7 @@ class AppRepository(
 
         val allNodes = storage.readNodesSync()
         val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
-        val semaphore = Semaphore(10)
+        val semaphore = Semaphore(20)
 
         val results = coroutineScope {
             targets.map { node ->
@@ -373,8 +373,11 @@ class AppRepository(
      * 结果存到节点上，节点列表里用图标标出来。
      *
      * 做法：每个节点起一个临时 Xray 核心（带 SOCKS 入站，端口随机空闲口，
-     * 用完就停，不与主 VPN 核心抢端口），再经 SOCKS 代理实测各服务首页
-     * 的 HTTP 状态：2xx/3xx = 能打开，403/451 = 被挡，超时/其它错误 = 未测出。
+     * 用完就停，不与主 VPN 核心抢端口），再经 SOCKS 代理实测各服务首页。
+     * 只看状态码不够——Claude 在不支持的地区（比如香港）也会回 200，
+     * 挡人的话写在页面内容里，所以状态码和页面内容一起看（前 200KB）：
+     * 2xx/3xx 且页面里没有被挡关键词、也不是 Cloudflare 人机验证页，
+     * 才算能打开；403/451、有被挡关键词、撞上人机验证，都不算能打开。
      * 只记“能打开”的服务。临时核心与测速的一次性接口一样能与主核心并存。
      * 哪个服务都测不到就记空集，不报错；节点本身连不上也一样。
      */
@@ -389,8 +392,8 @@ class AppRepository(
         val allNodes = storage.readNodesSync()
         val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
         if (targets.isEmpty()) return@withContext
-        // 临时核心比一次性测速接口重，并发放小一点。
-        val semaphore = Semaphore(4)
+        // 临时核心比一次性测速接口重，并发数给 8。
+        val semaphore = Semaphore(8)
 
         val results = coroutineScope {
             targets.map { node ->
@@ -410,7 +413,7 @@ class AppRepository(
     }
 
     /** 测一个节点能打开哪些服务；测不到（核心起不来、节点不通）返回空集。 */
-    private fun checkNodeUnlock(
+    private suspend fun checkNodeUnlock(
         node: ServerNode,
         settings: AppSettings,
         allNodes: List<ServerNode>
@@ -438,13 +441,20 @@ class AppRepository(
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .build()
-            UnlockService.entries.filter { service ->
-                runCatching {
-                    client.newCall(Request.Builder().url(service.url).build()).execute().use { resp ->
-                        UnlockService.isAccessible(resp.code)
+            // 4 个服务并发测，原来一个一个串行测最慢要 40 秒，现在最慢 10 秒。
+            coroutineScope {
+                UnlockService.entries.map { service ->
+                    async {
+                        runCatching {
+                            client.newCall(Request.Builder().url(service.url).build()).execute().use { resp ->
+                                // 只看前 200KB 页面内容，够找被挡关键词了，省流量。
+                                val body = runCatching { resp.peekBody(200 * 1024).string() }.getOrDefault("")
+                                if (UnlockService.isAccessible(service, resp.code, body)) service else null
+                            }
+                        }.getOrNull()
                     }
-                }.getOrDefault(false)
-            }.toSet()
+                }.awaitAll().filterNotNull().toSet()
+            }
         } finally {
             runCatching { controller.stopLoop() }
         }
