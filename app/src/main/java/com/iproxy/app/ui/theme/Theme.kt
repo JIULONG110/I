@@ -13,7 +13,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import com.iproxy.app.data.model.ThemeMode
 
 val CyanAccent = Color(0xFF4BE8FF)
 val BrandBlue = Color(0xFF2174FF)
@@ -104,13 +103,10 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 /**
- * 全应用唯一暗黑深海军蓝主题（忽略系统日夜间与动态取色，保持系统栏通透暗色）
+ * 全应用唯一暗黑深海军蓝主题（保持系统栏通透暗色）
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun IProxyTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current

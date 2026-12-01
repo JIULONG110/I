@@ -206,7 +206,8 @@ object ShareLinkParser {
             fingerprint = params["fp"].orEmpty(),
             allowInsecure = params["allowInsecure"] == "1" || params["insecure"] == "1",
             realityPublicKey = params["pbk"].orEmpty(),
-            realityShortId = params["sid"].orEmpty()
+            realityShortId = params["sid"].orEmpty(),
+            realitySpiderX = params["spx"].orEmpty()
         )
     }
 
@@ -519,6 +520,12 @@ object ShareLinkParser {
         if (node.allowInsecure) query["allowInsecure"] = "1"
         if (node.host.isNotBlank()) query["host"] = node.host
         if (node.path.isNotBlank()) query["path"] = node.path
+        if (node.grpcServiceName.isNotBlank()) query["serviceName"] = node.grpcServiceName
+        if (node.security == SecurityMode.REALITY) {
+            if (node.realityPublicKey.isNotBlank()) query["pbk"] = node.realityPublicKey
+            if (node.realityShortId.isNotBlank()) query["sid"] = node.realityShortId
+            if (node.realitySpiderX.isNotBlank()) query["spx"] = node.realitySpiderX
+        }
         val hostPort = FormatUtils.formatHostPort(node.server, node.port)
         return "trojan://${FormatUtils.urlEncode(node.passwordOrUuid)}@$hostPort?${encodeQuery(query)}#${FormatUtils.urlEncode(node.name)}"
     }

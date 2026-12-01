@@ -4,38 +4,92 @@ import android.content.Context
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.iproxy.app.R
+import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
+import com.iproxy.app.ui.components.drawGlassCapsule3D
+import com.iproxy.app.ui.components.rememberReduceMotionState
+import com.iproxy.app.ui.components.shouldBypassHardwareVideoPlayer
 
 /**
- * 首页竖直玻璃试管视频。无声循环，离开窗口即释放。
+ * 首页竖直玻璃试管：优先播放无声循环视频；当处于无头模拟器、UI 测试、
+ * 关闭动画模式或设备解码器出错时自动无缝回退为 Compose 3D 实体玻璃与高密粒子流。
  */
 @Composable
 internal fun VerticalTubeLoop(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val reduceMotion = rememberReduceMotionState()
+    val bypassVideo = remember(context) { shouldBypassHardwareVideoPlayer(context) }
+    var videoFailed by remember { mutableStateOf(false) }
+
+    if (bypassVideo || videoFailed) {
+        Box(
+            modifier = modifier
+                .clip(CircleShape)
+                .drawBehind {
+                    drawGlassCapsule3D(
+                        cornerRadiusDp = 999.dp,
+                        active = true,
+                        elevated = true,
+                        innerBevelInsetDp = 3.5.dp
+                    )
+                }
+        ) {
+            BlueConstellationParticlesCanvas(
+                reduceMotion = reduceMotion,
+                isHeroTube = true,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
     AndroidView(
         modifier = modifier,
-        factory = { context -> VerticalTubeVideoHost(context) }
+        factory = { ctx ->
+            VerticalTubeVideoHost(ctx) {
+                videoFailed = true
+            }
+        }
     )
 }
 
-private class VerticalTubeVideoHost(context: Context) : FrameLayout(context) {
+private class VerticalTubeVideoHost(
+    context: Context,
+    private val onPlaybackError: () -> Unit
+) : FrameLayout(context) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val textureView: TextureView
     private var player: MediaPlayer? = null
     private var surface: Surface? = null
     private var sourceSet = false
     private var prepared = false
     private var released = false
+    private var notifiedError = false
     private var lifecycleOwner: LifecycleOwner? = null
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
@@ -111,8 +165,19 @@ private class VerticalTubeVideoHost(context: Context) : FrameLayout(context) {
         startIfResumed()
     }
 
+    private fun triggerFallback() {
+        if (notifiedError) return
+        notifiedError = true
+        releasePlayback()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            onPlaybackError()
+        } else {
+            mainHandler.post { onPlaybackError() }
+        }
+    }
+
     private fun arm(surfaceTexture: SurfaceTexture) {
-        if (released) return
+        if (released || notifiedError) return
         ensureLifecycle()
         val playbackSurface = Surface(surfaceTexture)
         surface?.release()
@@ -127,7 +192,10 @@ private class VerticalTubeVideoHost(context: Context) : FrameLayout(context) {
                     afd.close()
                 }
             }
-            if (opened.isFailure) return
+            if (opened.isFailure) {
+                triggerFallback()
+                return
+            }
             sourceSet = true
             runCatching { mp.setSurface(playbackSurface) }
             mp.isLooping = true
@@ -145,11 +213,11 @@ private class VerticalTubeVideoHost(context: Context) : FrameLayout(context) {
             }
             mp.setOnErrorListener { _, _, _ ->
                 prepared = false
-                textureView.post { textureView.alpha = 0f }
+                triggerFallback()
                 true
             }
             textureView.alpha = 0f
-            runCatching { mp.prepareAsync() }
+            runCatching { mp.prepareAsync() }.onFailure { triggerFallback() }
         } else {
             runCatching { mp.setSurface(playbackSurface) }
             startIfResumed()

@@ -114,6 +114,18 @@ class AppStorage(private val context: Context) {
         return runCatching { gson.fromJson(raw, AppSettings::class.java)?.sanitized() }.getOrNull() ?: AppSettings()
     }
 
+    fun getGeoAssetsAppVersionSync(): Long = mmkv.decodeLong(KEY_GEO_ASSETS_APP_VERSION, 0L)
+
+    fun setGeoAssetsAppVersionSync(versionCode: Long) {
+        mmkv.encode(KEY_GEO_ASSETS_APP_VERSION, versionCode)
+    }
+
+    fun getGeoDbLastUpdatedAtSync(): Long = mmkv.decodeLong(KEY_GEO_DB_UPDATED_AT, 0L)
+
+    fun setGeoDbLastUpdatedAtSync(timestampMs: Long) {
+        mmkv.encode(KEY_GEO_DB_UPDATED_AT, timestampMs)
+    }
+
     suspend fun getSettingsOnce(): AppSettings {
         return settingsFlow.first()
     }
@@ -173,6 +185,8 @@ class AppStorage(private val context: Context) {
         private const val KEY_SUBSCRIPTIONS_JSON = "subscriptions_json"
         private const val KEY_SELECTED_NODE_ID = "selected_node_id"
         private const val KEY_SETTINGS_SNAPSHOT = "settings_snapshot_json"
+        private const val KEY_GEO_ASSETS_APP_VERSION = "geo_assets_app_version"
+        private const val KEY_GEO_DB_UPDATED_AT = "geo_db_updated_at_ms"
         private val KEY_SETTINGS_JSON = stringPreferencesKey("settings_json")
     }
 }

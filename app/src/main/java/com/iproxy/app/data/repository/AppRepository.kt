@@ -21,6 +21,8 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
+import com.iproxy.app.data.model.VpnStatus
+import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -153,35 +155,17 @@ class AppRepository(
     }
 
     /**
-     * 节点排序：优质在前、劣质在后。
-     * 先按纯净度分档——住宅在前、机房在后、未测出最后；
-     * 同一档里按延迟从快到慢；都没测到的沉底。
+     * 节点排序：纯按真实延迟从快到慢（可用且延迟最低在前，未测速居中，超时不可达沉底）。
      */
     fun sortNodesByLatency() {
-        val sorted = storage.readNodesSync().sortedWith(
-            compareBy<ServerNode> { purityRank(it.ipPurity) }
-                .thenBy {
-                    when {
-                        it.latencyMs == null -> Long.MAX_VALUE - 1
-                        it.latencyMs < 0 -> Long.MAX_VALUE
-                        else -> it.latencyMs
-                    }
-                }
-                .thenBy { it.name }
-        )
+        val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
         storage.saveNodesSync(sorted)
-    }
-
-    /** 纯净度档位：住宅 0、机房 1、未测出 2。 */
-    private fun purityRank(purity: IpPurity): Int = when (purity) {
-        IpPurity.RESIDENTIAL -> 0
-        IpPurity.DATACENTER -> 1
-        IpPurity.UNKNOWN -> 2
     }
 
     /**
      * 从任意文本（剪贴板/二维码内容）导入单条或多条节点；
-     * 若检测到 http(s):// 订阅链接（非代理节点），自动作为订阅导入并拉取
+     * 若检测到 http(s):// 订阅链接（非代理节点），自动作为订阅导入并拉取；
+     * 节点列表自动去重，避免重复导入堆砌。
      */
     suspend fun importFromText(rawText: String): Result<Int> = withContext(Dispatchers.IO) {
         val trimmed = rawText.trim()
@@ -189,7 +173,6 @@ class AppRepository(
             return@withContext Result.failure(IllegalArgumentException("导入内容为空"))
         }
 
-        // 检查是否单条 http(s) 订阅链接（没有端口凭据且不含代理关键字，或带常见订阅路径）
         val isSingleHttpSub = !trimmed.contains('\n') &&
             (trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true)) &&
@@ -208,14 +191,30 @@ class AppRepository(
             return@withContext Result.failure(IllegalArgumentException("未能识别出有效的代理节点链接"))
         }
 
-        val current = storage.readNodesSync().toMutableList()
-        current.addAll(0, parsed.nodes)
-        storage.saveNodesSync(current)
-        if (storage.getSelectedNodeIdSync() == null) {
-            storage.setSelectedNodeIdSync(parsed.nodes.first().id)
+        val dedupedIncoming = deduplicateNodes(parsed.nodes)
+        val existing = storage.readNodesSync()
+        val existingLocalKeys = existing
+            .filter { it.subscriptionId == null }
+            .associateBy { nodeConnectionSignature(it) }
+
+        val freshOnly = dedupedIncoming.filter { nodeConnectionSignature(it) !in existingLocalKeys }
+        val merged = if (freshOnly.isNotEmpty()) {
+            freshOnly + existing
+        } else {
+            existing
         }
-        CoreLogBuffer.i("Import", "成功导入 ${parsed.nodes.size} 个节点")
-        Result.success(parsed.nodes.size)
+        storage.saveNodesSync(merged)
+
+        val targetFirstId = freshOnly.firstOrNull()?.id
+            ?: dedupedIncoming.firstOrNull()?.let { existingLocalKeys[nodeConnectionSignature(it)]?.id }
+            ?: merged.firstOrNull()?.id
+        if (storage.getSelectedNodeIdSync() == null && targetFirstId != null) {
+            storage.setSelectedNodeIdSync(targetFirstId)
+        }
+
+        val importedCount = if (freshOnly.isNotEmpty()) freshOnly.size else dedupedIncoming.size
+        CoreLogBuffer.i("Import", "导入识别 ${dedupedIncoming.size} 个节点，新增去重后 $importedCount 个")
+        Result.success(importedCount)
     }
 
     suspend fun addAndRefreshSubscription(sub: Subscription): Result<Int> {
@@ -273,19 +272,24 @@ class AppRepository(
                 error("订阅响应中未包含任何可解析的节点")
             }
 
-            // 用最新节点替换该订阅下的旧节点，保留其余分组节点
+            // 无损替换该订阅下节点：保留稳定 ID（保护选中项 / 策略组 / 链式代理）与未变更节点的延迟缓存，并自动去重
+            val existingAll = storage.readNodesSync()
             val oldSelectedId = storage.getSelectedNodeIdSync()
-            val otherNodes = storage.readNodesSync().filterNot { it.subscriptionId == sub.id }
-            val merged = otherNodes + parsed.nodes
+            val mergeResult = mergeSubscriptionNodesLosslessly(
+                existingNodes = existingAll,
+                freshNodes = parsed.nodes,
+                subscriptionId = sub.id
+            )
+            val merged = mergeResult.mergedAllNodes
             storage.saveNodesSync(merged)
 
             if (merged.none { it.id == oldSelectedId }) {
-                storage.setSelectedNodeIdSync(parsed.nodes.first().id)
+                storage.setSelectedNodeIdSync(mergeResult.syncedSubNodes.firstOrNull()?.id ?: merged.firstOrNull()?.id)
             }
 
             subs[index] = sub.copy(
                 lastUpdatedAt = System.currentTimeMillis(),
-                nodeCount = parsed.nodes.size,
+                nodeCount = mergeResult.syncedSubNodes.size,
                 uploadBytes = if (parsed.uploadBytes >= 0) parsed.uploadBytes else sub.uploadBytes,
                 downloadBytes = if (parsed.downloadBytes >= 0) parsed.downloadBytes else sub.downloadBytes,
                 totalBytes = if (parsed.totalBytes > 0) parsed.totalBytes else sub.totalBytes,
@@ -293,10 +297,21 @@ class AppRepository(
                 lastError = null
             )
             storage.saveSubscriptionsSync(subs)
-            CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 更新成功，共 ${parsed.nodes.size} 个节点")
-            // 新节点进来立刻查一次出口纯净度，直连查不走代理。
-            refreshNodesPurity()
-            parsed.nodes.size
+            CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 更新成功，共 ${mergeResult.syncedSubNodes.size} 个去重节点")
+
+            val runtime = IVpnService.runtimeState.value
+            val isVpnActive = runtime.status == VpnStatus.CONNECTED ||
+                runtime.status == VpnStatus.CONNECTING ||
+                runtime.status == VpnStatus.LOCKED
+            val activeId = runtime.activeNodeId
+            if (isVpnActive && activeId != null &&
+                isActiveNodeAffectedBySub(activeId, sub.id, existingAll, merged, mergeResult.configChangedIds)
+            ) {
+                CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 变更影响当前连接节点，自动热重载隧道")
+                runCatching { IVpnService.reapply(context.applicationContext) }
+            }
+
+            mergeResult.syncedSubNodes.size
         }.onFailure { err ->
             subs[index] = sub.copy(lastError = err.message ?: "更新失败")
             storage.saveSubscriptionsSync(subs)
@@ -317,11 +332,6 @@ class AppRepository(
      * 使用 Xray 内核并发测速（真连接 HTTP 204 延迟），按 Throne 标准：
      * 每个节点请求两次延迟测试 URL，取第二次的时间。第一次是热身
      * （建连接、握手），第二次是连接稳了之后的真实延迟，更准。
-     *
-     * 注意：这里用一次性接口 measureOutboundDelay 调两次（每次都是全新
-     * 连接），不是同一条连接上发两次——因为再起一个带 SOCKS 入站的临时
-     * 核心与主 VPN 核心并存无法在本地验证，改用这条已验证的退回方案。
-     * 仍满足“两次取第二次”的 Throne 原则。
      */
     suspend fun measureNodesDelay(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
         val settings = storage.getSettingsOnce()
@@ -366,74 +376,28 @@ class AppRepository(
     }
 
     /**
-     * 刷新各节点出口 IP 纯净度（机房/住宅）与信任分，结果存到节点上，
-     * 节点列表、首页当前节点、选节点弹窗里直接标出来，不用一个个连过去自检。
-     *
-     * 做法：取节点的出口服务器 IP（链式代理取最后一跳），直连查
-     * ip-api 的 hosting 标记得纯净度，再查 ip.net.coffee 的 trust_score
-     * 得信任分。直连查，不走代理、不耗机场流量。
-     * 注意这是服务器 IP 的属性；极少数入口与出口 IP 不同的中转服务
-     * （入口机房、出口住宅）会按入口算，不准确，但自建节点基本不会。
-     * 查不到（域名解析失败、限流、超时）就保持原来的值，不报错。
+     * 导入或订阅同步后自动静默测速并按延迟优选排序；
+     * 若未连接且当前未选中或原选中节点已超时不可用，自动切到最快可达节点。
      */
-    suspend fun refreshNodesPurity(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
-        val allNodes = storage.readNodesSync()
-        val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
-        if (targets.isEmpty()) return@withContext
-        val semaphore = Semaphore(6)
-
-        val results = coroutineScope {
-            targets.map { node ->
-                async {
-                    semaphore.withPermit {
-                        val (purity, trustScore) = lookupExitPurity(node, allNodes)
-                        node.id to (purity to trustScore)
-                    }
-                }
-            }.awaitAll().toMap()
-        }
-
-        val updated = storage.readNodesSync().map { node ->
-            val result = results[node.id]
-            if (result != null) {
-                val (purity, trustScore) = result
-                node.copy(
-                    ipPurity = purity ?: node.ipPurity,
-                    ipTrustScore = trustScore ?: node.ipTrustScore
-                )
-            } else {
-                node
+    suspend fun measureAndPromoteNodes(targetNodeIds: List<String>? = null) = withContext(Dispatchers.IO) {
+        measureNodesDelay(targetNodeIds)
+        sortNodesByLatency()
+        val nodes = storage.readNodesSync()
+        if (nodes.isEmpty()) return@withContext
+        val selectedId = storage.getSelectedNodeIdSync()
+        val selectedNode = nodes.firstOrNull { it.id == selectedId }
+        val isDisconnected = IVpnService.runtimeState.value.status == VpnStatus.DISCONNECTED ||
+            IVpnService.runtimeState.value.status == VpnStatus.ERROR
+        if (isDisconnected && (selectedNode == null || (selectedNode.latencyMs != null && selectedNode.latencyMs <= 0L))) {
+            val fastestReachable = nodes.firstOrNull { it.latencyMs != null && it.latencyMs > 0L }
+            if (fastestReachable != null && fastestReachable.id != selectedId) {
+                storage.setSelectedNodeIdSync(fastestReachable.id)
+                runCatching { IQuickTileService.requestTileSync(context.applicationContext) }
             }
         }
-        storage.saveNodesSync(updated)
     }
 
-    /**
-     * 查一个节点出口服务器 IP 的纯净度与信任分。
-     * 返回 (纯净度, 信任分)，纯净度查不到为 null（调用方保持原值），
-     * 信任分查不到为 null（只显示纯净度，不猜分）。
-     */
-    private fun lookupExitPurity(node: ServerNode, allNodes: List<ServerNode>): Pair<IpPurity?, Int?> {
-        // 链式代理的出口是最后一跳；其他节点就是自己。
-        val exitNode = if (node.protocol == ProtocolType.PROXY_CHAIN && node.childNodeIds.isNotEmpty()) {
-            allNodes.firstOrNull { it.id == node.childNodeIds.last() } ?: node
-        } else {
-            node
-        }
-        val host = exitNode.server.trim()
-        if (host.isBlank()) return null to null
-        val ip = runCatching { java.net.InetAddress.getByName(host).hostAddress }.getOrNull()
-            ?: return null to null
-        if (ip.contains(":")) return null to null // IPv6 暂不查
-        val purity = runCatching {
-            val obj = fetchIpObject(httpClient, "http://ip-api.com/json/$ip?fields=status,hosting,proxy,query")
-            IpPurity.decide(obj.optBoolean("hosting"), obj.optBoolean("proxy")).purity
-        }.getOrNull() ?: return null to null
-        val trustScore = fetchTrustScore(ip)
-        return purity to trustScore
-    }
-
-    /** 直连查 ip.net.coffee 的 trust_score（0-100），查不到返回 null。 */
+    /** 直连查 ip.net.coffee 的 trust_score（0-100），用于单次泄漏自检，查不到返回 null。 */
     private fun fetchTrustScore(ip: String): Int? {
         return runCatching {
             httpClient.newCall(
@@ -650,6 +614,7 @@ class AppRepository(
                     if (!tmp.renameTo(File(dir, file.name))) error("替换 ${file.name} 失败，旧规则库未动")
                 }
                 val info = GeoDbUpdateInfo(tag = tag, updatedAtMs = System.currentTimeMillis())
+                runCatching { storage.setGeoDbLastUpdatedAtSync(info.updatedAtMs) }
                 CoreLogBuffer.i("GeoData", "GeoIP 与 GeoSite 规则库已更新至最新版 (${info.tag})")
                 info
             } catch (e: Throwable) {
@@ -774,5 +739,134 @@ class AppRepository(
         // geosite.dat 11,589,481 字节；下限取实际大小约一半，错误页/截断文件绝无可能通过。
         private const val GEOIP_MIN_SIZE_BYTES = 8_000_000L
         private const val GEOSITE_MIN_SIZE_BYTES = 5_000_000L
+
+        internal data class SubscriptionMergeOutcome(
+            val mergedAllNodes: List<ServerNode>,
+            val syncedSubNodes: List<ServerNode>,
+            val configChangedIds: Set<String>
+        )
+
+        internal val NODE_LATENCY_COMPARATOR: Comparator<ServerNode> =
+            compareBy<ServerNode> {
+                when {
+                    it.latencyMs == null -> Long.MAX_VALUE - 1
+                    it.latencyMs <= 0L -> Long.MAX_VALUE
+                    else -> it.latencyMs
+                }
+            }.thenBy { it.name }
+
+        internal fun sortByPureLatency(nodes: List<ServerNode>): List<ServerNode> =
+            nodes.sortedWith(NODE_LATENCY_COMPARATOR)
+
+        internal fun nodeConnectionSignature(node: ServerNode): String = listOf(
+            node.protocol.name,
+            node.server.trim().lowercase(),
+            node.port.toString(),
+            node.username.trim(),
+            node.passwordOrUuid.trim(),
+            node.method.trim(),
+            node.encryption.trim(),
+            node.flow.trim(),
+            node.network.name,
+            node.headerType.trim(),
+            node.host.trim(),
+            node.path.trim(),
+            node.xhttpMode.trim(),
+            node.grpcServiceName.trim(),
+            node.security.name,
+            node.sni.trim(),
+            node.alpn.trim(),
+            node.fingerprint.trim(),
+            node.allowInsecure.toString(),
+            node.pinSha256.trim(),
+            node.realityPublicKey.trim(),
+            node.realityShortId.trim(),
+            node.hy2ObfsPassword.trim(),
+            node.hy2PortHopping.trim(),
+            node.wgPrivateKey.trim(),
+            node.wgPublicKey.trim(),
+            node.masquePath.trim(),
+            node.masqueWarpPrivateKey.trim(),
+            node.customRawJson.trim()
+        ).joinToString("|")
+
+        internal fun deduplicateNodes(nodes: List<ServerNode>): List<ServerNode> {
+            val seen = LinkedHashSet<String>()
+            val result = ArrayList<ServerNode>(nodes.size)
+            for (node in nodes) {
+                if (seen.add(nodeConnectionSignature(node))) {
+                    result.add(node)
+                }
+            }
+            return result
+        }
+
+        internal fun mergeSubscriptionNodesLosslessly(
+            existingNodes: List<ServerNode>,
+            freshNodes: List<ServerNode>,
+            subscriptionId: String
+        ): SubscriptionMergeOutcome {
+            val otherNodes = existingNodes.filterNot { it.subscriptionId == subscriptionId }
+            val oldSubNodes = existingNodes.filter { it.subscriptionId == subscriptionId }
+            val availableOld = oldSubNodes.toMutableList()
+            val dedupedFresh = deduplicateNodes(freshNodes)
+            val changedIds = linkedSetOf<String>()
+
+            val syncedSubNodes = dedupedFresh.map { fresh ->
+                val freshSig = nodeConnectionSignature(fresh)
+                val matchIdx = availableOld.indexOfFirst { old ->
+                    nodeConnectionSignature(old) == freshSig && old.name == fresh.name
+                }.takeIf { it >= 0 }
+                    ?: availableOld.indexOfFirst { old ->
+                        nodeConnectionSignature(old) == freshSig
+                    }.takeIf { it >= 0 }
+                    ?: availableOld.indexOfFirst { old ->
+                        old.name == fresh.name && old.protocol == fresh.protocol
+                    }
+
+                if (matchIdx >= 0) {
+                    val old = availableOld.removeAt(matchIdx)
+                    val sameConn = nodeConnectionSignature(old) == freshSig
+                    if (!sameConn) changedIds.add(old.id)
+                    fresh.copy(
+                        id = old.id,
+                        latencyMs = if (sameConn) old.latencyMs else null,
+                        lastTestedAt = if (sameConn) old.lastTestedAt else 0L
+                    )
+                } else {
+                    fresh
+                }
+            }
+            // 原节点从订阅中消失也标记为配置受影响
+            availableOld.forEach { removed -> changedIds.add(removed.id) }
+
+            return SubscriptionMergeOutcome(
+                mergedAllNodes = otherNodes + syncedSubNodes,
+                syncedSubNodes = syncedSubNodes,
+                configChangedIds = changedIds
+            )
+        }
+
+        internal fun isActiveNodeAffectedBySub(
+            activeNodeId: String,
+            subscriptionId: String,
+            oldNodes: List<ServerNode>,
+            newNodes: List<ServerNode>,
+            changedIds: Set<String>
+        ): Boolean {
+            if (activeNodeId in changedIds) return true
+            val newMap = newNodes.associateBy { it.id }
+            val oldMap = oldNodes.associateBy { it.id }
+            val active = newMap[activeNodeId] ?: oldMap[activeNodeId] ?: return true
+            if (active.protocol == ProtocolType.POLICY_GROUP) {
+                if (active.policySubscriptionId == subscriptionId || active.policySubscriptionId == "ALL") {
+                    return true
+                }
+            }
+            if (active.protocol == ProtocolType.POLICY_GROUP || active.protocol == ProtocolType.PROXY_CHAIN) {
+                return active.childNodeIds.any { it in changedIds }
+            }
+            return false
+        }
     }
 }

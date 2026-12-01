@@ -19,23 +19,6 @@ enum class PerAppMode(val title: String) {
 }
 
 /**
- * 主题模式
- */
-enum class ThemeMode(val title: String) {
-    SYSTEM("跟随系统"),
-    LIGHT("浅色模式"),
-    DARK("深色模式")
-}
-
-/**
- * 应用语言设置
- */
-enum class AppLanguage(val tag: String, val title: String) {
-    ZH_CN("zh-CN", "简体中文"),
-    EN("en", "English")
-}
-
-/**
  * 全局应用设置
  */
 data class AppSettings(
@@ -60,8 +43,6 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
     val autoBootConnect: Boolean = false,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val language: AppLanguage = AppLanguage.ZH_CN,
     val customDirectRules: String = "",
     val customProxyRules: String = "",
     val customBlockRules: String = "",
@@ -82,8 +63,6 @@ data class AppSettings(
         speedTestUrl = (speedTestUrl as String?)?.ifBlank { null } ?: "https://www.gstatic.com/generate_204",
         perAppMode = (perAppMode as PerAppMode?) ?: PerAppMode.DISABLED,
         selectedAppPackages = (selectedAppPackages as Set<String>?) ?: emptySet(),
-        themeMode = (themeMode as ThemeMode?) ?: ThemeMode.SYSTEM,
-        language = (language as AppLanguage?) ?: AppLanguage.ZH_CN,
         customDirectRules = (customDirectRules as String?) ?: "",
         customProxyRules = (customProxyRules as String?) ?: "",
         customBlockRules = (customBlockRules as String?) ?: "",
@@ -91,4 +70,32 @@ data class AppSettings(
         muxConcurrency = if (muxConcurrency in 1..128) muxConcurrency else 8,
         tcpFastOpen = (tcpFastOpen as Boolean?) ?: false
     )
+
+    /**
+     * 判断两次配置之间是否改变了核心/TUN/分流相关参数（需要热重载隧道以生效）。
+     */
+    fun requiresTunnelReapplyComparedTo(other: AppSettings): Boolean {
+        val perAppPackagesChanged = (perAppMode != PerAppMode.DISABLED || other.perAppMode != PerAppMode.DISABLED) &&
+            selectedAppPackages != other.selectedAppPackages
+        return routingMode != other.routingMode ||
+            blockAds != other.blockAds ||
+            remoteDns != other.remoteDns ||
+            directDns != other.directDns ||
+            enableFakeDns != other.enableFakeDns ||
+            enableIpv6 != other.enableIpv6 ||
+            enableMux != other.enableMux ||
+            muxConcurrency != other.muxConcurrency ||
+            tcpFastOpen != other.tcpFastOpen ||
+            enableFragment != other.enableFragment ||
+            allowLanShare != other.allowLanShare ||
+            proxyOnlyMode != other.proxyOnlyMode ||
+            socksPort != other.socksPort ||
+            httpPort != other.httpPort ||
+            vpnMtu != other.vpnMtu ||
+            perAppMode != other.perAppMode ||
+            perAppPackagesChanged ||
+            customDirectRules != other.customDirectRules ||
+            customProxyRules != other.customProxyRules ||
+            customBlockRules != other.customBlockRules
+    }
 }

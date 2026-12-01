@@ -138,4 +138,24 @@ class AppUpdateManagerTest {
         val x86 = AppUpdateManager.buildFallbackUpdateInfo("v1.0.36", "1.0.35", arrayOf("x86"))
         assertEquals("app-x86-release.apk", x86?.apkAsset?.name)
     }
+
+    @Test
+    fun `extractTagFromRedirectUrl strips query and fragment and buildDownloadSources appends mirrors`() {
+        assertEquals(
+            "v1.0.38",
+            AppUpdateManager.extractTagFromRedirectUrl("https://github.com/JIULONG110/I/releases/tag/v1.0.38?utm=1#top")
+        )
+        assertEquals(
+            "v1.0.37",
+            AppUpdateManager.extractTagFromRedirectUrl("https://github.com/JIULONG110/I/releases/tag/v1.0.37/")
+        )
+        assertNull(AppUpdateManager.extractTagFromRedirectUrl("https://github.com/JIULONG110/I/releases"))
+
+        val sources = AppUpdateManager.buildDownloadSources(
+            "https://github.com/JIULONG110/I/releases/download/v1.0.38/app-arm64-v8a-release.apk"
+        )
+        assertEquals(3, sources.size)
+        assertTrue(sources[1].startsWith("https://ghproxy.net/"))
+        assertTrue(sources[2].startsWith("https://gh-proxy.com/"))
+    }
 }

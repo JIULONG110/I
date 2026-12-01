@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -16,6 +20,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.google.gson.JsonParser
+import com.iproxy.app.BuildConfig
 import com.iproxy.app.R
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.FormatUtils
@@ -36,12 +41,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
@@ -49,55 +58,77 @@ import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 「I」核心 VPN 前台服务
  *
  * 负责协调：
  * 1. Xray-core (libv2ray) 内核初始化、配置启动与实时流量采样
- * 2. Android VpnService TUN 虚拟网卡建立与分应用路由规则
- * 3. hev-socks5-tunnel JNI 隧道将 TUN 数据包转发到本地 SOCKS5 入站
+ * 2. Android VpnService TUN 虚拟网卡建立、防 IPv6 直连泄漏与分应用路由规则
+ * 3. hev-socks5-tunnel JNI 隧道与物理网络切换自动自愈漫游
  */
-class IVpnService : VpnService(), CoreCallbackHandler {
+class IVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleMutex = Mutex()
+    private val commandTicket = AtomicLong(0L)
+    private val coreGenerationCounter = AtomicLong(0L)
+    private val reconnectWakeChannel = Channel<Unit>(Channel.CONFLATED)
+
     private var vpnInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
-    private var hevRunning = false
+
+    @Volatile private var activeCoreGeneration: Long = 0L
+    @Volatile private var hevRunning = false
     private var statsJob: Job? = null
     private var reconnectJob: Job? = null
-    private var reconnectLoopActive: Boolean = false
-    private var reconnectPreserveTun: Boolean = false
-    private var plannedSwitch: Boolean = false
-    private var userRequestedStop: Boolean = false
-    private val transitionLock = AtomicBoolean(false)
+    private var networkRecoveryJob: Job? = null
+
+    @Volatile private var reconnectLoopActive: Boolean = false
+    @Volatile private var reconnectPreserveTun: Boolean = false
+    @Volatile private var plannedSwitch: Boolean = false
+    @Volatile private var userRequestedStop: Boolean = false
+
+    private val networkMonitorLock = Any()
+    private val physicalNetworks = LinkedHashMap<Long, Network>()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var activeUnderlyingNetwork: Network? = null
+    @Volatile private var lastObservedNetworkHandle: Long? = null
+    @Volatile private var hadNetworkOutage: Boolean = false
+    @Volatile private var lastRoamingRecoveryMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         ensureNotificationChannel()
+        registerPhysicalNetworkMonitor()
         CoreLogBuffer.i(TAG, "IVpnService 已创建，核心版本: ${runCatching { Libv2ray.checkVersionX() }.getOrDefault("unknown")}")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopVpnTunnel()
+                val ticket = commandTicket.incrementAndGet()
+                stopVpnTunnel(ticket)
                 return START_NOT_STICKY
             }
             ACTION_REAPPLY -> {
-                // 计划内重建隧道（规则库更新 / 广告开关切换）：先置位，重启期间
-                // shutdown 回调、看门狗与重连循环都不把它当成意外掉线或泄漏。
+                // 计划内重建隧道（设置变更 / 规则库更新 / 订阅同步热重载）：先置位，
+                // 重启期间 shutdown 回调、看门狗与重连循环都不把它当成意外掉线或泄漏。
+                userRequestedStop = false
                 plannedSwitch = true
+                val ticket = commandTicket.incrementAndGet()
                 startForegroundWithNotification()
-                launchTunnelStart()
+                launchTunnelStart(ticket)
                 return START_STICKY
             }
             ACTION_START, SERVICE_INTERFACE, null -> {
+                userRequestedStop = false
+                val ticket = commandTicket.incrementAndGet()
                 startForegroundWithNotification()
-                launchTunnelStart()
+                launchTunnelStart(ticket)
                 return START_STICKY
             }
         }
@@ -128,24 +159,27 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         }
     }
 
-    private fun launchTunnelStart() {
-        if (transitionLock.compareAndSet(false, true)) {
-            serviceScope.launch {
-                try {
-                    startVpnTunnelInternal()
-                } finally {
-                    transitionLock.set(false)
+    private fun launchTunnelStart(ticket: Long) {
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                if (userRequestedStop || commandTicket.get() != ticket) {
+                    return@withLock
                 }
+                startVpnTunnelInternal(retry = false)
             }
         }
     }
 
     override fun onRevoke() {
         CoreLogBuffer.w(TAG, "系统撤销了 VPN 权限，停止服务")
-        stopVpnTunnel()
+        stopVpnTunnel(commandTicket.incrementAndGet())
     }
 
     override fun onDestroy() {
+        unregisterPhysicalNetworkMonitor()
+        networkRecoveryJob?.cancel()
+        reconnectJob?.cancel()
+        reconnectWakeChannel.close()
         stopVpnTunnelSync()
         serviceScope.cancel()
         super.onDestroy()
@@ -173,7 +207,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     lastError = msg
                 )
             )
-            stopSelf()
+            terminateServiceCleanly()
             return
         }
 
@@ -202,7 +236,9 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             val assetDir = ensureXrayAssetsDirectory(applicationContext)
             Libv2ray.initCoreEnv(assetDir.absolutePath, "")
 
-            val controller = Libv2ray.newCoreController(this)
+            val generation = coreGenerationCounter.incrementAndGet()
+            activeCoreGeneration = generation
+            val controller = Libv2ray.newCoreController(createCoreCallback(generation))
             coreController = controller
 
             val allNodes = storage.readNodesSync()
@@ -232,6 +268,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     vpnInterface = pfd
                     tunFd = pfd.fd
                 }
+                syncUnderlyingNetworkToVpn()
             }
 
             // 先启动 Xray 本地入站监听（tunFd = 0 表示使用 hev-socks5-tunnel 转发 TUN 流量）
@@ -294,13 +331,27 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     private fun establishVpnInterface(settings: AppSettings): ParcelFileDescriptor {
+        val attemptCatchIpv6 = settings.enableIpv6 || settings.routingMode != RoutingMode.DIRECT
+        if (attemptCatchIpv6 && !settings.enableIpv6) {
+            // 关闭 IPv6 支持时也接管 ::/0 以防双栈流量绕过 TUN 直连泄漏；若极少数设备内核不支持 IPv6 TUN，自动回退纯 IPv4 建立
+            runCatching { return buildVpnInterface(settings, attachIpv6Route = true) }
+                .onFailure { CoreLogBuffer.w(TAG, "IPv6 泄漏防护路由回退为纯 IPv4 模式: ${it.message}") }
+            return buildVpnInterface(settings, attachIpv6Route = false)
+        }
+        return buildVpnInterface(settings, attachIpv6Route = settings.enableIpv6)
+    }
+
+    private fun buildVpnInterface(
+        settings: AppSettings,
+        attachIpv6Route: Boolean
+    ): ParcelFileDescriptor {
         val builder = Builder().apply {
             setSession("I")
             setMtu(settings.vpnMtu)
             addAddress(VPN_IPV4_CLIENT, 30)
             addRoute("0.0.0.0", 0)
 
-            if (settings.enableIpv6) {
+            if (attachIpv6Route) {
                 addAddress(VPN_IPV6_CLIENT, 126)
                 addRoute("::", 0)
             }
@@ -312,7 +363,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             }
             val dnsList = preferredDns
                 .map { it.trim() }
-                .filter { FormatUtils.isIpLiteral(it) }
+                .filter { FormatUtils.isIpLiteral(it) && (settings.enableIpv6 || !it.contains(':')) }
                 .distinct()
                 .ifEmpty {
                     if (settings.routingMode == RoutingMode.DIRECT) {
@@ -396,6 +447,9 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     private fun verifySocksInboundReady(port: Int, timeoutMs: Int = SOCKS_PROBE_TIMEOUT_MS) {
         val deadlineMs = System.currentTimeMillis() + timeoutMs
         while (true) {
+            if (userRequestedStop) {
+                error("连接已取消")
+            }
             val remainingMs = (deadlineMs - System.currentTimeMillis()).toInt()
             if (probeSocksOnce(port, remainingMs.coerceIn(50, timeoutMs))) {
                 CoreLogBuffer.i(TAG, "Xray 本地 SOCKS5 入站已就绪 (127.0.0.1:$port, noauth=OK)")
@@ -447,8 +501,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                 lastError = userMessage
             )
         )
-        IQuickTileService.requestTileSync(applicationContext)
-        stopSelf()
+        terminateServiceCleanly()
     }
 
     /**
@@ -479,7 +532,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
 
     /**
      * 统一重连循环（网络锁与无锁共用）：每次尝试前重读设置，
-     * 用户关掉网络锁/重连立即生效；成功则退出，手动停止则退出。
+     * 用户关掉网络锁/重连立即生效；支持物理网络恢复瞬间唤醒重连。
      * preserveTun=true 时保持 TUN 开启（网络锁），否则每次重建 TUN。
      */
     private fun startReconnectLoop(preserveTun: Boolean) {
@@ -493,18 +546,19 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
                     if (userRequestedStop || plannedSwitch) break
                     if (!settings.autoReconnect) {
-                        stopVpnTunnelSync()
-                        updateState(
-                            VpnRuntimeState(
-                                status = VpnStatus.ERROR,
-                                activeNodeId = _runtimeState.value.activeNodeId,
-                                activeNodeName = _runtimeState.value.activeNodeName,
-                                activeNodeProtocol = _runtimeState.value.activeNodeProtocol,
-                                lastError = _runtimeState.value.lastError
+                        lifecycleMutex.withLock {
+                            stopVpnTunnelSync()
+                            updateState(
+                                VpnRuntimeState(
+                                    status = VpnStatus.ERROR,
+                                    activeNodeId = _runtimeState.value.activeNodeId,
+                                    activeNodeName = _runtimeState.value.activeNodeName,
+                                    activeNodeProtocol = _runtimeState.value.activeNodeProtocol,
+                                    lastError = _runtimeState.value.lastError
+                                )
                             )
-                        )
-                        IQuickTileService.requestTileSync(applicationContext)
-                        stopSelf()
+                            terminateServiceCleanly()
+                        }
                         break
                     }
                     val keepTun = lockedMode && settings.killSwitch && !settings.proxyOnlyMode
@@ -519,9 +573,18 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     if (_runtimeState.value.status == VpnStatus.LOCKED) {
                         refreshTubeNotification(_runtimeState.value)
                     }
-                    delay(ReconnectPolicy.nextDelayMs(attempt))
+                    while (reconnectWakeChannel.tryReceive().isSuccess) {
+                        // 清空陈旧唤醒信号，仅响应本轮等待期间到达的网络恢复事件
+                    }
+                    withTimeoutOrNull(ReconnectPolicy.nextDelayMs(attempt)) {
+                        reconnectWakeChannel.receive()
+                    }
                     if (!isActive || userRequestedStop || plannedSwitch) break
-                    startVpnTunnelInternal(retry = true)
+                    lifecycleMutex.withLock {
+                        if (isActive && !userRequestedStop && !plannedSwitch) {
+                            startVpnTunnelInternal(retry = true)
+                        }
+                    }
                     if (_runtimeState.value.status == VpnStatus.CONNECTED ||
                         _runtimeState.value.status == VpnStatus.ERROR
                     ) break
@@ -534,8 +597,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     /**
-     * 看门狗入口：连接态下核心/隧道意外死亡时触发。
-     * 锁适用则进锁定态重连；只开了重连则无锁重启；都没开则按断开处理。
+     * 看门狗入口：连接态下核心/隧道意外死亡时触发（需在 lifecycleMutex 保护下调用）。
      */
     private fun handleUnexpectedDisconnect(reason: String) {
         if (userRequestedStop || plannedSwitch) return
@@ -549,8 +611,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     lastError = reason
                 )
             )
-            IQuickTileService.requestTileSync(applicationContext)
-            stopSelf()
+            terminateServiceCleanly()
             return
         }
         if (settings.killSwitch && !settings.proxyOnlyMode) {
@@ -591,7 +652,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     }
 
     /**
-     * 在 VPN 接口启动前通过系统底层 DNS 预解析代理节点域名，避免 Android Go 运行时缺少 /etc/resolv.conf 引发解析失败或环路
+     * 在 VPN 接口启动前通过当前底层物理网卡 DNS 预解析代理节点域名（避免已连接 TUN/锁定态下走入环路或读取陈旧缓存）
      */
     private fun resolveProxyServerHosts(
         node: ServerNode,
@@ -603,16 +664,23 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         if (candidateHosts.isEmpty()) return emptyMap()
 
         val result = linkedMapOf<String, List<String>>()
+        val physicalNet = activeUnderlyingNetwork
         candidateHosts.forEach { host ->
-            val resolved = runCatching {
-                InetAddress.getAllByName(host)
-                    .mapNotNull { it.hostAddress }
-                    .filter { settings.enableIpv6 || !it.contains(':') }
-                    .distinct()
-            }.getOrDefault(emptyList())
-            if (resolved.isNotEmpty()) {
-                result[host] = resolved
-                CoreLogBuffer.i(TAG, "已预解析节点域名 $host -> ${resolved.joinToString(", ")}")
+            val resolvedFromNet = if (physicalNet != null) {
+                runCatching { physicalNet.getAllByName(host).toList() }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            val addresses = resolvedFromNet.ifEmpty {
+                runCatching { InetAddress.getAllByName(host).toList() }.getOrDefault(emptyList())
+            }
+            val ips = addresses
+                .mapNotNull { it.hostAddress }
+                .filter { settings.enableIpv6 || !it.contains(':') }
+                .distinct()
+            if (ips.isNotEmpty()) {
+                result[host] = ips
+                CoreLogBuffer.i(TAG, "已预解析节点域名 $host -> ${ips.joinToString(", ")}")
             }
         }
         return result
@@ -666,7 +734,9 @@ class IVpnService : VpnService(), CoreCallbackHandler {
                     val socksOk = hevOk && probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
                     if (!hevOk || !socksOk) {
                         CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (hev=$hevOk, socks=$socksOk)")
-                        handleUnexpectedDisconnect("隧道存活探测失败")
+                        lifecycleMutex.withLock {
+                            handleUnexpectedDisconnect("隧道存活探测失败")
+                        }
                         break
                     }
                 }
@@ -674,18 +744,20 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         }
     }
 
-    private fun stopVpnTunnel() {
+    private fun stopVpnTunnel(ticket: Long) {
         userRequestedStop = true
         plannedSwitch = false
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = null
         reconnectJob?.cancel()
         reconnectJob = null
         reconnectLoopActive = false
         reconnectPreserveTun = false
         serviceScope.launch {
-            stopVpnTunnelSync(resetState = true)
-            IQuickTileService.requestTileSync(applicationContext)
-            stopForegroundCompat()
-            stopSelf()
+            lifecycleMutex.withLock {
+                stopVpnTunnelSync(resetState = true)
+                terminateServiceCleanly(expectedTicket = ticket)
+            }
         }
     }
 
@@ -693,6 +765,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
     private fun stopForwardingSync() {
         statsJob?.cancel()
         statsJob = null
+        activeCoreGeneration = 0L
 
         if (hevRunning) {
             runCatching { TProxyService.TProxyStopService() }
@@ -719,25 +792,162 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         }
     }
 
+    private fun terminateServiceCleanly(expectedTicket: Long? = null) {
+        if (expectedTicket != null && commandTicket.get() != expectedTicket) return
+        IQuickTileService.requestTileSync(applicationContext)
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    // region 物理网络漫游监听与自动自愈
+    private fun registerPhysicalNetworkMonitor() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updatePhysicalNetworkState(cm, network, removed = false)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                ) {
+                    updatePhysicalNetworkState(cm, network, removed = false)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                updatePhysicalNetworkState(cm, network, removed = true)
+            }
+        }
+        networkCallback = callback
+        runCatching { cm.registerNetworkCallback(request, callback) }
+            .onFailure { CoreLogBuffer.w(TAG, "注册底层网络变化监听失败: ${it.message}") }
+    }
+
+    private fun unregisterPhysicalNetworkMonitor() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+
+    private fun updatePhysicalNetworkState(cm: ConnectivityManager, network: Network, removed: Boolean) {
+        var preferred: Network? = null
+        var prevHandle: Long? = null
+        var shouldRecover = false
+        var handleChanged = false
+
+        synchronized(networkMonitorLock) {
+            if (removed) {
+                physicalNetworks.remove(network.networkHandle)
+            } else {
+                physicalNetworks[network.networkHandle] = network
+            }
+
+            preferred = physicalNetworks.values.lastOrNull { candidate ->
+                runCatching {
+                    cm.getNetworkCapabilities(candidate)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                }.getOrDefault(false)
+            } ?: physicalNetworks.values.lastOrNull()
+
+            activeUnderlyingNetwork = preferred
+            val preferredHandle = preferred?.networkHandle
+            prevHandle = lastObservedNetworkHandle
+
+            if (preferred != null) {
+                if (prevHandle == null && !hadNetworkOutage) {
+                    lastObservedNetworkHandle = preferredHandle
+                } else if (prevHandle != preferredHandle || hadNetworkOutage) {
+                    handleChanged = prevHandle != null && prevHandle != preferredHandle
+                    hadNetworkOutage = false
+                    lastObservedNetworkHandle = preferredHandle
+                    shouldRecover = true
+                }
+            } else {
+                hadNetworkOutage = true
+                lastObservedNetworkHandle = null
+            }
+        }
+
+        syncUnderlyingNetworkToVpn()
+        if (shouldRecover && !userRequestedStop) {
+            scheduleRoamingRecovery(handleChanged = handleChanged)
+        }
+    }
+
+    private fun syncUnderlyingNetworkToVpn() {
+        if (proxyOnlyMode || vpnInterface == null) return
+        val net = activeUnderlyingNetwork
+        runCatching {
+            setUnderlyingNetworks(if (net != null) arrayOf(net) else emptyArray<Network>())
+        }
+    }
+
+    private fun scheduleRoamingRecovery(handleChanged: Boolean) {
+        val status = _runtimeState.value.status
+        if (status == VpnStatus.LOCKED || status == VpnStatus.CONNECTING) {
+            reconnectWakeChannel.trySend(Unit)
+            return
+        }
+        if (status != VpnStatus.CONNECTED) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastRoamingRecoveryMs < ROAMING_COOLDOWN_MS) return
+
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = serviceScope.launch {
+            delay(ROAMING_SETTLE_DELAY_MS)
+            if (userRequestedStop || _runtimeState.value.status != VpnStatus.CONNECTED) return@launch
+            if (handleChanged) {
+                lastRoamingRecoveryMs = System.currentTimeMillis()
+                CoreLogBuffer.i(TAG, "物理网络切换（如 Wi-Fi/蜂窝漫游），自动无缝切换底层链路")
+                val ticket = commandTicket.incrementAndGet()
+                plannedSwitch = true
+                lifecycleMutex.withLock {
+                    if (!userRequestedStop && commandTicket.get() == ticket) {
+                        startVpnTunnelInternal(retry = false)
+                    }
+                }
+            }
+        }
+    }
+    // endregion
+
     // region CoreCallbackHandler 回调
-    override fun startup(): Long {
-        CoreLogBuffer.i(TAG, "Xray 核心回调: Startup 成功")
-        return 0L
-    }
-
-    override fun shutdown(): Long {
-        CoreLogBuffer.i(TAG, "Xray 核心回调: Shutdown 完成")
-        if (_runtimeState.value.status == VpnStatus.CONNECTED && !plannedSwitch && !userRequestedStop) {
-            serviceScope.launch { handleUnexpectedDisconnect("Xray 核心意外停止") }
+    private fun createCoreCallback(generation: Long): CoreCallbackHandler = object : CoreCallbackHandler {
+        override fun startup(): Long {
+            CoreLogBuffer.i(TAG, "Xray 核心回调: Startup 成功 (gen=$generation)")
+            return 0L
         }
-        return 0L
-    }
 
-    override fun onEmitStatus(status: Long, message: String?): Long {
-        if (!message.isNullOrBlank()) {
-            CoreLogBuffer.i(TAG, "Xray 状态 [$status]: $message")
+        override fun shutdown(): Long {
+            CoreLogBuffer.i(TAG, "Xray 核心回调: Shutdown 完成 (gen=$generation)")
+            if (generation == activeCoreGeneration &&
+                _runtimeState.value.status == VpnStatus.CONNECTED &&
+                !plannedSwitch &&
+                !userRequestedStop
+            ) {
+                serviceScope.launch {
+                    lifecycleMutex.withLock {
+                        if (generation == activeCoreGeneration) {
+                            handleUnexpectedDisconnect("Xray 核心意外停止")
+                        }
+                    }
+                }
+            }
+            return 0L
         }
-        return 0L
+
+        override fun onEmitStatus(status: Long, message: String?): Long {
+            if (!message.isNullOrBlank()) {
+                CoreLogBuffer.i(TAG, "Xray 状态 [$status]: $message")
+            }
+            return 0L
+        }
     }
     // endregion
 
@@ -801,10 +1011,11 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val tubeViews = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
+        val compactBgRes = COMPACT_TUBE_FRAMES[(frameIndex / 10).coerceIn(0, COMPACT_TUBE_FRAMES.lastIndex)]
+        val tubeViewsCompact = RemoteViews(packageName, R.layout.notification_vpn_tube_compact).apply {
             if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
             if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
-            setInt(R.id.vf_tube, "setDisplayedChild", frameIndex)
+            setImageViewResource(R.id.iv_tube_bg, compactBgRes)
         }
         val tubeViewsBig = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
             if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
@@ -825,7 +1036,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             .setColor(android.graphics.Color.TRANSPARENT)
             .setColorized(false)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setCustomContentView(tubeViews)
+            .setCustomContentView(tubeViewsCompact)
             .setCustomBigContentView(tubeViewsBig)
             .build()
     }
@@ -884,6 +1095,7 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         private const val TAG = "IVpnService"
         private const val CHANNEL_ID = "i_vpn_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val BOOT_FALLBACK_NOTIFICATION_ID = 1002
         private const val VPN_IPV4_CLIENT = "10.0.0.2"
         private const val VPN_IPV6_CLIENT = "fd00::2"
         private const val SOCKS_PROBE_TIMEOUT_MS = 500
@@ -891,7 +1103,19 @@ class IVpnService : VpnService(), CoreCallbackHandler {
         private const val HEV_TASK_STACK_SIZE = 86016
         private const val STATS_POLL_INTERVAL_MS = 1000L
         private const val TUBE_TEXT_MIN_INTERVAL_MS = 2000L
+        private const val ROAMING_SETTLE_DELAY_MS = 600L
+        private const val ROAMING_COOLDOWN_MS = 3000L
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"
+        private val COMPACT_TUBE_FRAMES = intArrayOf(
+            R.drawable.notif_tube_00,
+            R.drawable.notif_tube_10,
+            R.drawable.notif_tube_20,
+            R.drawable.notif_tube_30,
+            R.drawable.notif_tube_40,
+            R.drawable.notif_tube_50,
+            R.drawable.notif_tube_60,
+            R.drawable.notif_tube_70
+        )
 
         internal fun buildHevTunnelConfigYaml(settings: AppSettings): String {
             return buildString {
@@ -943,25 +1167,86 @@ class IVpnService : VpnService(), CoreCallbackHandler {
             val intent = Intent(context, IVpnService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         /**
-         * 确保应用私有目录内存在 geoip.dat / geosite.dat，首次从 APK assets 复制
+         * Android 14/15 开机广播受后台 FGS 限制拦截时，降级发送一条高优点击即连通知（点击通知启动 FGS 合法豁免）
+         */
+        fun postBootConnectFallbackNotification(context: Context) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "I 代理运行状态",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "持续显示当前 VPN 连接状态与实时网速"
+                setShowBadge(false)
+            }
+            runCatching { manager.createNotificationChannel(channel) }
+            val startIntent = Intent(appContext, IVpnService::class.java).apply {
+                action = ACTION_START
+            }
+            val actionPending = PendingIntent.getForegroundService(
+                appContext,
+                BOOT_FALLBACK_NOTIFICATION_ID,
+                startIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_i)
+                .setContentTitle("轻触恢复 I 代理连接")
+                .setContentText("系统限制开机后台直接拉起 VPN，点击即可自动重连")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setAutoCancel(true)
+                .setContentIntent(actionPending)
+                .build()
+            runCatching { manager.notify(BOOT_FALLBACK_NOTIFICATION_ID, notification) }
+        }
+
+        /**
+         * 确保应用私有目录内存在 geoip.dat / geosite.dat：
+         * 首次安装直接释放；App 覆盖升级时若本地文件未在线更新到更新版，自动同步 APK 内置新版规则库。
          */
         fun ensureXrayAssetsDirectory(context: Context): File {
-            val dir = File(context.filesDir, "xray_assets").apply { mkdirs() }
+            val appContext = context.applicationContext
+            val dir = File(appContext.filesDir, "xray_assets").apply { mkdirs() }
+            val storage = AppStorage(appContext)
+            val currentAppVersion = BuildConfig.VERSION_CODE.toLong()
+            val savedAssetVersion = storage.getGeoAssetsAppVersionSync()
+            val lastOnlineUpdateMs = storage.getGeoDbLastUpdatedAtSync()
+            val apkInstalledAtMs = runCatching {
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime
+            }.getOrDefault(0L)
+            val shouldRefreshFromUpgrade = savedAssetVersion in 1L until currentAppVersion &&
+                (lastOnlineUpdateMs == 0L || apkInstalledAtMs >= lastOnlineUpdateMs)
+
+            var syncedAll = true
             listOf("geoip.dat", "geosite.dat").forEach { fileName ->
                 val target = File(dir, fileName)
-                if (!target.exists() || target.length() == 0L) {
+                if (!target.exists() || target.length() == 0L || shouldRefreshFromUpgrade) {
                     runCatching {
-                        context.assets.open(fileName).use { input ->
-                            target.outputStream().use { output -> input.copyTo(output) }
+                        val tmp = File(dir, "$fileName.asset.tmp")
+                        appContext.assets.open(fileName).use { input ->
+                            tmp.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (target.exists()) target.delete()
+                        if (!tmp.renameTo(target)) {
+                            tmp.copyTo(target, overwrite = true)
+                            tmp.delete()
                         }
                     }.onFailure {
+                        syncedAll = false
                         CoreLogBuffer.w(TAG, "从 assets 复制 $fileName 失败: ${it.message}")
                     }
                 }
+            }
+            if (syncedAll && savedAssetVersion != currentAppVersion &&
+                (savedAssetVersion == 0L || shouldRefreshFromUpgrade)
+            ) {
+                storage.setGeoAssetsAppVersionSync(currentAppVersion)
             }
             return dir
         }

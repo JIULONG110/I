@@ -150,4 +150,26 @@ class ShareLinkParserTest {
         assertNotNull(fullNode)
         assertEquals(ProtocolType.CUSTOM_JSON, fullNode!!.protocol)
     }
+
+    @Test
+    fun `Trojan REALITY link preserves pbk sid and spx on round trip`() {
+        val raw = "trojan://passSecret@tr.example.com:443?type=tcp&security=reality&sni=www.apple.com" +
+            "&fp=chrome&pbk=trojanPbkKey&sid=99aa&spx=%2Fhome#TR-Reality"
+        val parsed = ShareLinkParser.parse(raw)
+        assertNotNull(parsed)
+        assertEquals(ProtocolType.TROJAN, parsed!!.protocol)
+        assertEquals(SecurityMode.REALITY, parsed.security)
+        assertEquals("trojanPbkKey", parsed.realityPublicKey)
+        assertEquals("99aa", parsed.realityShortId)
+        assertEquals("/home", parsed.realitySpiderX)
+
+        val exported = ShareLinkParser.toShareLink(parsed)
+        val roundTrip = ShareLinkParser.parse(exported)
+        assertNotNull(roundTrip)
+        assertEquals(SecurityMode.REALITY, roundTrip!!.security)
+        assertEquals("trojanPbkKey", roundTrip.realityPublicKey)
+        assertEquals("99aa", roundTrip.realityShortId)
+        assertEquals("/home", roundTrip.realitySpiderX)
+        assertEquals("TR-Reality", roundTrip.name)
+    }
 }

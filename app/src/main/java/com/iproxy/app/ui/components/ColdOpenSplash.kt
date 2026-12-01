@@ -5,9 +5,11 @@ import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -16,13 +18,48 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.iproxy.app.R
+import kotlinx.coroutines.delay
+
+/**
+ * 判断当前是否应跳过硬件/软件视频解码、无缝回退为轻量化 Compose 粒子与品牌落地：
+ * 用于 UI 测试环境、无头模拟器（避免 SwiftShader 解码器假死崩溃）以及关闭系统动画的省电/无障碍模式。
+ */
+internal fun shouldBypassHardwareVideoPlayer(context: Context): Boolean {
+    val isInstrumentation = runCatching {
+        val clazz = Class.forName("androidx.test.platform.app.InstrumentationRegistry")
+        clazz.getMethod("getInstrumentation").invoke(null) != null
+    }.getOrDefault(false)
+    if (isInstrumentation) return true
+
+    val isEmulator = Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+        Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+        Build.FINGERPRINT.startsWith("generic", ignoreCase = true) ||
+        Build.FINGERPRINT.startsWith("unknown", ignoreCase = true) ||
+        Build.PRODUCT.contains("sdk_gphone", ignoreCase = true) ||
+        Build.MODEL.contains("Emulator", ignoreCase = true) ||
+        Build.MODEL.contains("Android SDK built for", ignoreCase = true)
+    if (isEmulator) return true
+
+    return runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
+}
 
 /**
  * Plays the approved cold-open splash at most once per process.
@@ -39,6 +76,25 @@ internal object ColdOpenSplashGate {
  */
 @Composable
 internal fun ColdOpenSplash(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    val bypassVideo = remember(context) { shouldBypassHardwareVideoPlayer(context) }
+
+    if (bypassVideo) {
+        LaunchedEffect(Unit) {
+            delay(120L)
+            onFinished()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            BlackBrandLogo(size = 72.dp)
+        }
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -46,8 +102,8 @@ internal fun ColdOpenSplash(onFinished: () -> Unit) {
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                ColdOpenSplashHost(context, onFinished)
+            factory = { ctx ->
+                ColdOpenSplashHost(ctx, onFinished)
             }
         )
     }

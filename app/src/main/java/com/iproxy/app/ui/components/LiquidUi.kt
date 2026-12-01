@@ -89,7 +89,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iproxy.app.R
 import com.iproxy.app.data.model.RoutingMode
-import com.iproxy.app.data.model.ThemeMode
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.ui.theme.IProxyTheme
 import com.iproxy.app.ui.theme.LocalLiquidPalette
@@ -1516,7 +1515,7 @@ fun BlackBrandLogo(
 @Preview(showBackground = true, backgroundColor = 0xFF050A14, widthDp = 412)
 @Composable
 private fun LiquidBottomNavBarDarkPreview() {
-    IProxyTheme(themeMode = ThemeMode.DARK) {
+    IProxyTheme {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

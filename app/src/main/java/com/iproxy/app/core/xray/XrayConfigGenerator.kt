@@ -36,9 +36,15 @@ object XrayConfigGenerator {
      * 53 端口流量按普通规则走代理出站，能真正问到 ns3。
      */
     fun dnsProbeSocksPort(settings: AppSettings): Int {
-        var port = settings.socksPort + 2
-        while (port == settings.httpPort) port++
-        return port
+        val candidate = settings.socksPort + 2
+        var port = if (candidate in 1024..65535) candidate else 1024
+        repeat(65535 - 1024 + 1) {
+            if (port != settings.socksPort && port != settings.httpPort) {
+                return port
+            }
+            port = if (port >= 65535) 1024 else port + 1
+        }
+        return 10810
     }
 
     /** TCP 系代理协议：TCP Fast Open 只对这类出站的 TCP 拨号生效。 */
@@ -72,7 +78,7 @@ object XrayConfigGenerator {
                 JsonParser.parseString(node.customRawJson).asJsonObject
             }.getOrNull()
             if (customRoot != null) {
-                return patchCustomConfig(customRoot, settings)
+                return patchCustomConfig(customRoot, settings, resolvedHosts)
             }
         }
 
@@ -190,10 +196,43 @@ object XrayConfigGenerator {
                     collectTargetHostsRecursive(hop, nodeMap, allNodes, visitedIds, outHosts)
                 }
             }
-            ProtocolType.CUSTOM_JSON, ProtocolType.CUSTOM_OUTBOUND -> Unit
+            ProtocolType.CUSTOM_JSON, ProtocolType.CUSTOM_OUTBOUND -> {
+                collectHostsFromCustomJson(node.customRawJson, outHosts)
+            }
             else -> {
                 val host = node.server.trim()
                 if (host.isNotEmpty()) outHosts.add(host)
+            }
+        }
+    }
+
+    private fun collectHostsFromCustomJson(rawJson: String, outHosts: MutableSet<String>) {
+        if (rawJson.isBlank()) return
+        val sanitized = rawJson.replace("{{tag}}", "proxy").replace("{{detour}}", "direct")
+        val elem = runCatching { JsonParser.parseString(sanitized) }.getOrNull() ?: return
+        val outboundObjs = mutableListOf<JsonObject>()
+        when {
+            elem.isJsonArray -> elem.asJsonArray.forEach { if (it.isJsonObject) outboundObjs.add(it.asJsonObject) }
+            elem.isJsonObject -> {
+                val obj = elem.asJsonObject
+                if (obj.has("outbounds") && obj.get("outbounds").isJsonArray) {
+                    obj.getAsJsonArray("outbounds").forEach { if (it.isJsonObject) outboundObjs.add(it.asJsonObject) }
+                } else {
+                    outboundObjs.add(obj)
+                }
+            }
+        }
+        outboundObjs.forEach { outObj ->
+            val settingsObj = outObj.getAsJsonObject("settings") ?: return@forEach
+            listOfNotNull(settingsObj.get("address")?.takeIf { it.isJsonPrimitive }?.asString)
+                .forEach { addr -> if (addr.isNotBlank() && addr != "localhost") outHosts.add(addr.trim()) }
+            settingsObj.getAsJsonArray("vnext")?.forEach { item ->
+                val addr = item.takeIf { it.isJsonObject }?.asJsonObject?.get("address")?.takeIf { it.isJsonPrimitive }?.asString
+                if (!addr.isNullOrBlank() && addr != "localhost") outHosts.add(addr.trim())
+            }
+            settingsObj.getAsJsonArray("servers")?.forEach { item ->
+                val addr = item.takeIf { it.isJsonObject }?.asJsonObject?.get("address")?.takeIf { it.isJsonPrimitive }?.asString
+                if (!addr.isNullOrBlank() && addr != "localhost") outHosts.add(addr.trim())
             }
         }
     }
@@ -213,7 +252,11 @@ object XrayConfigGenerator {
         })
     }
 
-    private fun patchCustomConfig(customRoot: JsonObject, settings: AppSettings): String {
+    private fun patchCustomConfig(
+        customRoot: JsonObject,
+        settings: AppSettings,
+        resolvedHosts: Map<String, List<String>> = emptyMap()
+    ): String {
         val clonedRoot = customRoot.deepCopy()
         // 若是单个 outbound 对象而非完整配置，自动包裹进完整模板
         if (!clonedRoot.has("outbounds") && clonedRoot.has("protocol")) {
@@ -229,14 +272,80 @@ object XrayConfigGenerator {
                 add(buildBlockOutbound())
                 add(buildDnsOutbound())
             })
-            root.add("dns", buildDns(settings))
+            root.add("dns", buildDns(settings, resolvedHosts))
             root.add("routing", buildRouting(settings, BuiltProxyPlan(listOf(cloned))))
             return gson.toJson(root)
         }
 
-        if (!clonedRoot.has("inbounds")) {
-            clonedRoot.add("inbounds", buildInbounds(settings))
+        val inbounds = if (clonedRoot.has("inbounds") && clonedRoot.get("inbounds").isJsonArray) {
+            clonedRoot.getAsJsonArray("inbounds")
+        } else {
+            buildInbounds(settings).also { clonedRoot.add("inbounds", it) }
         }
+        val hasDnsProbeInbound = inbounds.any {
+            it.isJsonObject && it.asJsonObject.get("tag")?.asString == "socks-dns"
+        }
+        if (!hasDnsProbeInbound) {
+            inbounds.add(buildDnsProbeInbound(settings))
+        }
+
+        if (resolvedHosts.isNotEmpty()) {
+            val dnsObj = if (clonedRoot.has("dns") && clonedRoot.get("dns").isJsonObject) {
+                clonedRoot.getAsJsonObject("dns")
+            } else {
+                JsonObject().also { clonedRoot.add("dns", it) }
+            }
+            val hostsObj = if (dnsObj.has("hosts") && dnsObj.get("hosts").isJsonObject) {
+                dnsObj.getAsJsonObject("hosts")
+            } else {
+                JsonObject().also { dnsObj.add("hosts", it) }
+            }
+            resolvedHosts.forEach { (domain, ips) ->
+                if (!hostsObj.has(domain)) {
+                    if (ips.size == 1) {
+                        hostsObj.addProperty(domain, ips.first())
+                    } else if (ips.size > 1) {
+                        hostsObj.add(domain, JsonArray().apply { ips.forEach { add(it) } })
+                    }
+                }
+            }
+        }
+
+        val primaryProxyTag = clonedRoot.getAsJsonArray("outbounds")
+            ?.mapNotNull { it.takeIf { elem -> elem.isJsonObject }?.asJsonObject?.get("tag")?.asString }
+            ?.firstOrNull { it == "proxy" }
+            ?: clonedRoot.getAsJsonArray("outbounds")
+                ?.mapNotNull { it.takeIf { elem -> elem.isJsonObject }?.asJsonObject?.get("tag")?.asString }
+                ?.firstOrNull { it.isNotBlank() && it != "direct" && it != "block" && it != "dns-out" }
+            ?: "proxy"
+
+        val routingObj = if (clonedRoot.has("routing") && clonedRoot.get("routing").isJsonObject) {
+            clonedRoot.getAsJsonObject("routing")
+        } else {
+            JsonObject().apply { addProperty("domainStrategy", "IPIfNonMatch") }
+                .also { clonedRoot.add("routing", it) }
+        }
+        val existingRules = if (routingObj.has("rules") && routingObj.get("rules").isJsonArray) {
+            routingObj.getAsJsonArray("rules")
+        } else {
+            JsonArray().also { routingObj.add("rules", it) }
+        }
+        val hasDnsProbeRule = existingRules.any { rule ->
+            rule.isJsonObject && rule.asJsonObject.getAsJsonArray("inboundTag")
+                ?.any { tag -> tag.asString == "socks-dns" } == true
+        }
+        if (!hasDnsProbeRule && settings.routingMode != RoutingMode.DIRECT) {
+            val prepended = JsonArray().apply {
+                add(JsonObject().apply {
+                    addProperty("type", "field")
+                    add("inboundTag", JsonArray().apply { add("socks-dns") })
+                    addProperty("outboundTag", primaryProxyTag)
+                })
+                existingRules.forEach { add(it) }
+            }
+            routingObj.add("rules", prepended)
+        }
+
         if (!clonedRoot.has("stats")) {
             clonedRoot.add("stats", JsonObject())
         }
@@ -549,20 +658,8 @@ object XrayConfigGenerator {
                 })
                 add("sniffing", sniffing)
             })
-            // DNS 探测专用 SOCKS 入站：只给泄漏自检的 DNS 探测用，不接管
-            // TUN/hev 流量。故意不加 sniffing、不进 53 端口拦截规则，
-            // 让探测的 DNS-over-TCP 直通代理出站、真正问到 ns3。
-            add(JsonObject().apply {
-                addProperty("tag", "socks-dns")
-                addProperty("listen", listenHost)
-                addProperty("port", dnsProbeSocksPort(settings))
-                addProperty("protocol", "socks")
-                add("settings", JsonObject().apply {
-                    addProperty("auth", "noauth")
-                    addProperty("udp", true)
-                    addProperty("userLevel", 8)
-                })
-            })
+            // DNS 探测专用 SOCKS 入站：强制绑定回环地址 127.0.0.1（即使开启局域网共享也不对外暴露）。
+            add(buildDnsProbeInbound(settings))
             add(JsonObject().apply {
                 addProperty("tag", "http")
                 addProperty("listen", listenHost)
@@ -574,6 +671,18 @@ object XrayConfigGenerator {
                 add("sniffing", sniffing.deepCopy())
             })
         }
+    }
+
+    private fun buildDnsProbeInbound(settings: AppSettings): JsonObject = JsonObject().apply {
+        addProperty("tag", "socks-dns")
+        addProperty("listen", "127.0.0.1")
+        addProperty("port", dnsProbeSocksPort(settings))
+        addProperty("protocol", "socks")
+        add("settings", JsonObject().apply {
+            addProperty("auth", "noauth")
+            addProperty("udp", true)
+            addProperty("userLevel", 8)
+        })
     }
 
     fun buildProxyOutbound(
@@ -1132,10 +1241,19 @@ object XrayConfigGenerator {
             RoutingMode.RULE_BYPASS_CN -> {
                 rules.add(JsonObject().apply {
                     addProperty("type", "field")
-                    add("ip", JsonArray().apply {
-                        add("geoip:private")
-                        add("geoip:cn")
+                    add("ip", JsonArray().apply { add("geoip:private") })
+                    addProperty("outboundTag", "direct")
+                })
+                if (!settings.enableIpv6) {
+                    rules.add(JsonObject().apply {
+                        addProperty("type", "field")
+                        add("ip", JsonArray().apply { add("::/0") })
+                        addProperty("outboundTag", "block")
                     })
+                }
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    add("ip", JsonArray().apply { add("geoip:cn") })
                     addProperty("outboundTag", "direct")
                 })
                 rules.add(JsonObject().apply {
@@ -1153,6 +1271,13 @@ object XrayConfigGenerator {
                     add("ip", JsonArray().apply { add("geoip:private") })
                     addProperty("outboundTag", "direct")
                 })
+                if (!settings.enableIpv6) {
+                    rules.add(JsonObject().apply {
+                        addProperty("type", "field")
+                        add("ip", JsonArray().apply { add("::/0") })
+                        addProperty("outboundTag", "block")
+                    })
+                }
             }
             RoutingMode.DIRECT -> {
                 rules.add(JsonObject().apply {

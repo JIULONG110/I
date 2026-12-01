@@ -384,8 +384,14 @@ fun SettingsScreen(
                 GlassTextField(
                     value = remoteDns,
                     onValueChange = { remoteDns = it },
-                    label = "境外代理 DNS (例如 1.1.1.1 或 8.8.8.8)",
+                    label = "境外代理 DNS (支持 IP 如 1.1.1.1 或 DoH/DoT URL)",
                     modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "提示：填写纯 IP（如 1.1.1.1）同时接管系统 TUN DNS；填写 https:// 或 tls:// 加密地址则交由 Xray 核心解析。",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = ProtoTextSubtle
                 )
                 GlassTextField(
                     value = directDns,
@@ -421,17 +427,33 @@ fun SettingsScreen(
                 )
                 GlassActionButton(
                     onClick = {
-                        onUpdateSettings {
-                            it.copy(
-                                remoteDns = remoteDns.trim().ifBlank { "1.1.1.1" },
-                                directDns = directDns.trim().ifBlank { "223.5.5.5" },
-                                socksPort = socksPortStr.toIntOrNull()?.takeIn(1024, 65535) ?: 10808,
-                                httpPort = httpPortStr.toIntOrNull()?.takeIn(1024, 65535) ?: 10809,
-                                vpnMtu = mtuStr.toIntOrNull()?.takeIn(1200, 9000) ?: 1500,
-                                speedTestUrl = speedUrl.trim().ifBlank { "https://www.gstatic.com/generate_204" }
-                            )
+                        val parsedSocks = socksPortStr.toIntOrNull()?.takeIn(1024, 65535)
+                        val parsedHttp = httpPortStr.toIntOrNull()?.takeIn(1024, 65535)
+                        val parsedMtu = mtuStr.toIntOrNull()?.takeIn(1200, 9000)
+                        when {
+                            parsedSocks == null || parsedHttp == null -> {
+                                onShowMessage("端口号需在 1024 - 65535 之间")
+                            }
+                            parsedSocks == parsedHttp -> {
+                                onShowMessage("SOCKS5 与 HTTP 端口不能相同")
+                            }
+                            parsedMtu == null -> {
+                                onShowMessage("MTU 需在 1200 - 9000 之间")
+                            }
+                            else -> {
+                                onUpdateSettings {
+                                    it.copy(
+                                        remoteDns = remoteDns.trim().ifBlank { "1.1.1.1" },
+                                        directDns = directDns.trim().ifBlank { "223.5.5.5" },
+                                        socksPort = parsedSocks,
+                                        httpPort = parsedHttp,
+                                        vpnMtu = parsedMtu,
+                                        speedTestUrl = speedUrl.trim().ifBlank { "https://www.gstatic.com/generate_204" }
+                                    )
+                                }
+                                onShowMessage("已保存网络参数")
+                            }
                         }
-                        onShowMessage("已保存网络参数")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

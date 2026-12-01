@@ -300,7 +300,7 @@ private fun RulesConfigTab(
                 }
 
                 Text(
-                    text = "规则库版本：${settings.geoDbVersion.ifBlank { "未知" }} / 上次更新：${formatGeoDbUpdatedAt(settings.geoDbUpdatedAtMs)}",
+                    text = "规则库版本：${settings.geoDbVersion.ifBlank { "内置规则库" }} / 上次更新：${formatGeoDbUpdatedAt(settings.geoDbUpdatedAtMs)}",
                     fontSize = 11.sp,
                     color = ProtoTextMuted
                 )

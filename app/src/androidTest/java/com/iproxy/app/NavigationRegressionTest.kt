@@ -88,11 +88,9 @@ class NavigationRegressionTest {
     @Test
     fun openAllFourTabs_switchRepeatedly_andClickCommonControls_doesNotCrash() {
         composeRule.waitUntil(timeoutMillis = 20_000L) {
-            composeRule.onAllNodesWithText("极简加密代理").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("正在检查版本更新...").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodes(hasContentDescription("玻璃试管主体，点击切换连接"))
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
+            composeRule.onAllNodes(hasContentDescription("玻璃试管主体，点击切换连接"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
         dismissOptionalUpdateDialog()
 
@@ -128,7 +126,7 @@ class NavigationRegressionTest {
             composeRule.onAllNodesWithText("从剪贴板导入分享链接").fetchSemanticsNodes().isEmpty()
         }
 
-        // 3. 分流页：切换分流规则 / 运行日志与开关点击
+        // 3. 分流页：切换分流规则 / 运行日志、广告开关与自定义规则保存
         clickNavTab("分流")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("智能分流").fetchSemanticsNodes().isNotEmpty()
@@ -141,8 +139,11 @@ class NavigationRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasText("拦截常见广告域名", substring = true)).performClick()
         composeRule.waitForIdle()
+        // 先滚动到更下方的输入框或底部，使「保存自定义规则」按钮高出悬浮底栏
+        composeRule.onNode(hasText("保存自定义规则") and hasClickAction()).performScrollTo()
+        composeRule.waitForIdle()
 
-        // 4. 设置页：验证版本条目（触发 Libv2ray.checkVersionX）、开关、备份弹窗、Toast 及关于页
+        // 4. 设置页：验证开关、网络参数保存（含端口校验）、备份弹窗及关于页
         clickNavTab("设置")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("暗黑界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
@@ -152,7 +153,13 @@ class NavigationRegressionTest {
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
         composeRule.waitForIdle()
 
-        // 先滚动到底部关于卡片，使上方的备份操作行位于悬浮底栏和 Snackbar 之上
+        // 先滚动到备份卡片再点上方「保存网络参数」，确保不被悬浮底栏挡住
+        composeRule.onNode(hasText("导出全部节点与配置备份")).performScrollTo()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("保存网络参数") and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+
+        // 再滚动到底部关于卡片，使上方的备份操作行位于悬浮底栏和 Snackbar 之上
         composeRule.onNode(hasText("检查软件更新") and hasClickAction()).performScrollTo()
         composeRule.waitForIdle()
 

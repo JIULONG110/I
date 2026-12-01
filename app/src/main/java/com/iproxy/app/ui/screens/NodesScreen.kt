@@ -69,7 +69,6 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.core.util.FormatUtils
-import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
@@ -116,7 +115,6 @@ fun NodesScreen(
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
     onDismissAddSubInitial: () -> Unit,
-    onRefreshPurity: () -> Unit,
     onSelectNode: (String) -> Unit,
     onSaveNode: (ServerNode) -> Unit,
     onDeleteNode: (String) -> Unit,
@@ -136,12 +134,6 @@ fun NodesScreen(
     onCopyText: (String, String) -> Unit
 ) {
     val context = LocalContext.current
-    // 打开节点页时补查纯净度：还有没测过的节点就刷一次，直连查不走代理。
-    LaunchedEffect(Unit) {
-        if (nodes.any { it.ipPurity == IpPurity.UNKNOWN }) {
-            onRefreshPurity()
-        }
-    }
     var searchQuery by remember { mutableStateOf("") }
     var activeGroupFilter by remember { mutableStateOf<String?>("ALL") }
     var showAddMenu by remember { mutableStateOf(false) }

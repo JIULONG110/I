@@ -116,9 +116,7 @@ class AppUpdateManager(private val context: Context) {
         return runCatching {
             checkClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                // 跟随跳转后的最终地址就是 tag 页，如 …/releases/tag/v1.0.36。
-                val tag = resp.request.url.toString().substringAfterLast("/releases/tag/", "").trim()
-                tag.ifBlank { null }
+                extractTagFromRedirectUrl(resp.request.url.toString())
             }
         }.onFailure { err ->
             CoreLogBuffer.w(TAG, "网页跳转查最新版本失败: ${err.message}")
@@ -146,48 +144,64 @@ class AppUpdateManager(private val context: Context) {
             val partFile = File(updatesDir, "$safeName.part")
             val targetFile = File(updatesDir, safeName)
 
-            val request = Request.Builder()
-                .url(asset.downloadUrl)
-                .header("User-Agent", "I-Android/${BuildConfig.VERSION_NAME}")
-                .build()
+            val sources = buildDownloadSources(asset.downloadUrl)
+            var lastFailure: String? = null
+            var downloadedOk = false
 
-            downloadClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("下载失败: HTTP ${resp.code}")
-                }
-                val body = resp.body
-                val total = body.contentLength().takeIf { it > 0 } ?: asset.sizeBytes
-                var downloaded = 0L
-                val buffer = ByteArray(16 * 1024)
+            for (sourceUrl in sources) {
+                partFile.delete()
+                try {
+                    val request = Request.Builder()
+                        .url(sourceUrl)
+                        .header("User-Agent", "I-Android/${BuildConfig.VERSION_NAME}")
+                        .build()
 
-                body.byteStream().use { input ->
-                    partFile.outputStream().use { output ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            onProgress(downloaded, total)
+                    downloadClient.newCall(request).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            error("下载失败: HTTP ${resp.code}")
+                        }
+                        val body = resp.body
+                        val total = body.contentLength().takeIf { it > 0 } ?: asset.sizeBytes
+                        var downloaded = 0L
+                        val buffer = ByteArray(16 * 1024)
+
+                        body.byteStream().use { input ->
+                            partFile.outputStream().use { output ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+                                    onProgress(downloaded, total)
+                                }
+                            }
                         }
                     }
+
+                    if (partFile.length() < 100_000L) {
+                        error("下载的 APK 文件体积异常 (${partFile.length()} bytes)")
+                    }
+                    // 预解析 APK 包结构，拦截镜像站返回错误页面或截断文件；后续仍会由 verifyApkForInstall 强校验签名
+                    val archiveInfo = readPackageArchiveInfo(partFile)
+                        ?: error("下载的 APK 文件解析失败或未下载完整")
+
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!partFile.renameTo(targetFile)) {
+                        partFile.copyTo(targetFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    CoreLogBuffer.i(TAG, "更新安装包下载并预校验通过: ${archiveInfo.packageName} (${targetFile.length()} bytes)")
+                    downloadedOk = true
+                    break
+                } catch (err: Throwable) {
+                    lastFailure = err.message ?: err.javaClass.simpleName
+                    partFile.delete()
+                    CoreLogBuffer.w(TAG, "下载更新源失败 ($sourceUrl): $lastFailure")
                 }
             }
 
-            if (partFile.length() < 100_000L) {
-                partFile.delete()
-                error("下载的 APK 文件体积异常 (${partFile.length()} bytes)")
-            }
-            if (targetFile.exists()) targetFile.delete()
-            if (!partFile.renameTo(targetFile)) {
-                partFile.copyTo(targetFile, overwrite = true)
-                partFile.delete()
-            }
-
-            // 预解析 APK 包结构，确认下载未损坏截断
-            val archiveInfo = readPackageArchiveInfo(targetFile)
-            if (archiveInfo == null) {
-                targetFile.delete()
-                error("下载的 APK 文件解析失败或未下载完整，请重试")
+            if (!downloadedOk) {
+                error(lastFailure ?: "全部下载源均不可用")
             }
 
             targetFile
@@ -467,6 +481,25 @@ class AppUpdateManager(private val context: Context) {
         private const val RELEASES_LATEST_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val RELEASES_LIST_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=5"
+
+        internal fun extractTagFromRedirectUrl(finalUrl: String): String? {
+            val raw = finalUrl.substringAfterLast("/releases/tag/", "")
+            if (raw.isBlank()) return null
+            val clean = raw.substringBefore('?').substringBefore('#').substringBefore('/').trim()
+            return clean.ifBlank { null }
+        }
+
+        internal fun buildDownloadSources(primaryUrl: String): List<String> {
+            val trimmed = primaryUrl.trim()
+            if (trimmed.startsWith("https://github.com/")) {
+                return listOf(
+                    trimmed,
+                    "https://ghproxy.net/$trimmed",
+                    "https://gh-proxy.com/$trimmed"
+                )
+            }
+            return listOf(trimmed)
+        }
 
         internal fun sha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

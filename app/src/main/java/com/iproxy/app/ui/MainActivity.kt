@@ -226,7 +226,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    IProxyTheme(themeMode = settings.themeMode) {
+    IProxyTheme {
         if (showColdOpenSplash) {
             ColdOpenSplash(
                 onFinished = {
@@ -295,7 +295,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     isRefreshingSubs = isRefreshingSubs,
                                     showAddSubDialogInitial = openSubDialogOnNodes,
                                     onDismissAddSubInitial = { openSubDialogOnNodes = false },
-                                    onRefreshPurity = { viewModel.refreshNodesPurity() },
                                     onSelectNode = { viewModel.selectNode(it) },
                                     onSaveNode = { viewModel.saveNode(it) },
                                     onDeleteNode = { viewModel.deleteNode(it) },

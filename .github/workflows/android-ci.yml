@@ -221,6 +221,8 @@ jobs:
           set +e
           echo "EMULATOR_READY $(date -u +%H:%M:%S)"
           echo "::notice::EMULATOR_SCRIPT_STARTED $(date -u +%H:%M:%S)"
+          adb wait-for-device >/dev/null 2>&1 || true
+          adb devices -l || true
           timeout 15 adb logcat -c </dev/null >/dev/null 2>&1 || true
           timeout -k 15 240 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace </dev/null >/tmp/android-test.log 2>&1
           RC=${?}
@@ -334,7 +336,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 3072
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 
@@ -346,7 +348,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics -camera-back none -memory 3072
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 

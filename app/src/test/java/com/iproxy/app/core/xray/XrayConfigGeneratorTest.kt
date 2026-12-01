@@ -354,4 +354,83 @@ class XrayConfigGeneratorTest {
         assertEquals(PolicyStrategy.LEAST_PING, node.policyStrategy)
         assertEquals("VLESS", node.badgeText())
     }
+
+    @Test
+    fun `socks-dns always binds 127_0_0_1 even with LAN share and clamps near-65535 ports`() {
+        val node = ServerNode(
+            name = "LAN Node",
+            protocol = ProtocolType.SOCKS,
+            server = "203.0.113.2",
+            port = 1080
+        )
+        val settings = AppSettings(
+            allowLanShare = true,
+            socksPort = 65534,
+            httpPort = 65535,
+            enableIpv6 = false
+        )
+        val probePort = XrayConfigGenerator.dnsProbeSocksPort(settings)
+        assertTrue(probePort in 1024..65535)
+        assertTrue(probePort != settings.socksPort && probePort != settings.httpPort)
+
+        val root = JsonParser.parseString(XrayConfigGenerator.generateConfig(node, settings)).asJsonObject
+        val inbounds = root.getAsJsonArray("inbounds").associateBy { it.asJsonObject.get("tag").asString }
+        assertEquals("0.0.0.0", inbounds["socks"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("0.0.0.0", inbounds["http"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("127.0.0.1", inbounds["socks-dns"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals(probePort, inbounds["socks-dns"]?.asJsonObject?.get("port")?.asInt)
+
+        val rulesStr = root.getAsJsonObject("routing").getAsJsonArray("rules").toString()
+        assertTrue(rulesStr.contains("\"::/0\""), "禁用 IPv6 时路由应包含 ::/0 黑洞规则防止双栈泄漏")
+
+        val ipv6EnabledRoot = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(node, settings.copy(enableIpv6 = true))
+        ).asJsonObject
+        val ipv6RulesStr = ipv6EnabledRoot.getAsJsonObject("routing").getAsJsonArray("rules").toString()
+        assertFalse(ipv6RulesStr.contains("\"::/0\""), "开启 IPv6 后不应拦截 ::/0")
+    }
+
+    @Test
+    fun `custom full JSON config injects socks-dns inbound routing rule and pre-resolved hosts`() {
+        val customFullJson = """
+            {
+              "log": { "loglevel": "warning" },
+              "inbounds": [
+                { "tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks" }
+              ],
+              "outbounds": [
+                { "tag": "my-proxy", "protocol": "vless", "settings": { "vnext": [{ "address": "custom.example.com", "port": 443 }] } },
+                { "tag": "direct", "protocol": "freedom" }
+              ]
+            }
+        """.trimIndent()
+        val customNode = ServerNode(
+            name = "Full Custom",
+            protocol = ProtocolType.CUSTOM_JSON,
+            server = "custom",
+            port = 443,
+            customRawJson = customFullJson
+        )
+        val hosts = XrayConfigGenerator.collectTargetHosts(customNode)
+        assertTrue(hosts.contains("custom.example.com"))
+
+        val generated = XrayConfigGenerator.generateConfig(
+            node = customNode,
+            settings = AppSettings(),
+            resolvedHosts = mapOf("custom.example.com" to listOf("198.51.100.77"))
+        )
+        val root = JsonParser.parseString(generated).asJsonObject
+        val inboundTags = root.getAsJsonArray("inbounds").map { it.asJsonObject.get("tag").asString }
+        assertTrue(inboundTags.contains("socks-dns"))
+
+        val dnsProbeRule = root.getAsJsonObject("routing").getAsJsonArray("rules").firstOrNull { rule ->
+            rule.asJsonObject.getAsJsonArray("inboundTag")?.any { it.asString == "socks-dns" } == true
+        }
+        assertNotNull(dnsProbeRule)
+        assertEquals("my-proxy", dnsProbeRule!!.asJsonObject.get("outboundTag").asString)
+        assertEquals(
+            "198.51.100.77",
+            root.getAsJsonObject("dns").getAsJsonObject("hosts").get("custom.example.com").asString
+        )
+    }
 }

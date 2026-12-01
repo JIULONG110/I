@@ -13,10 +13,8 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.RoutingMode
-import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
-import com.iproxy.app.data.model.ThemeMode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.data.repository.AppRepository
@@ -132,15 +130,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshBatteryOptimizationState()
         checkForAppUpdate(silentIfLatest = true)
-        // 启动时补查纯净度与信任分：还有没测过的、或有纯净度没分数的节点就刷一次，直连查不走代理。
-        viewModelScope.launch {
-            val unknownIds = repository.nodesFlow.value
-                .filter { it.ipPurity == IpPurity.UNKNOWN || it.ipTrustScore == null }
-                .map { it.id }
-            if (unknownIds.isNotEmpty()) {
-                runCatching { repository.refreshNodesPurity(unknownIds) }
-            }
-        }
         viewModelScope.launch {
             runtimeState.collect { state ->
                 if (state.status == VpnStatus.CONNECTED && initialCheckFailed && !hasCompletedUpdateCheck) {
@@ -275,31 +264,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cycleThemeMode() {
-        updateSettings { current ->
-            val next = when (current.themeMode) {
-                ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                ThemeMode.LIGHT -> ThemeMode.DARK
-                ThemeMode.DARK -> ThemeMode.SYSTEM
-            }
-            current.copy(themeMode = next)
-        }
-    }
-
     fun selectNode(nodeId: String) {
         repository.selectNode(nodeId)
         IQuickTileService.requestTileSync(getApplication())
         // 若当前已处于连接状态，切换节点后自动热重连以立即生效；
         // 锁定态同样热重连（服务侧会先取消锁的重连循环）
-        val status = runtimeState.value.status
-        if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.LOCKED) {
-            startConnectionFlow()
+        if (isTunnelActive()) {
+            settingsReapplyJob?.cancel()
+            IVpnService.reapply(getApplication())
         }
     }
 
     fun toggleConnection() {
         val current = runtimeState.value.status
         if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING || current == VpnStatus.LOCKED) {
+            settingsReapplyJob?.cancel()
             IVpnService.stop(getApplication())
         } else {
             startConnectionFlow()
@@ -335,17 +314,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _requestBatteryOptimizationEvent.tryEmit(Unit)
     }
 
+    private fun isTunnelActive(): Boolean {
+        val s = runtimeState.value.status
+        return s == VpnStatus.CONNECTED || s == VpnStatus.CONNECTING || s == VpnStatus.LOCKED
+    }
+
+    private var settingsReapplyJob: Job? = null
+    private var autoOptimizeJob: Job? = null
+
+    private fun scheduleAutoOptimizeNodes() {
+        autoOptimizeJob?.cancel()
+        autoOptimizeJob = viewModelScope.launch {
+            runCatching { repository.measureAndPromoteNodes() }
+        }
+    }
+
     fun setRoutingMode(mode: RoutingMode) {
-        updateSettings { it.copy(routingMode = mode) }
-        if (runtimeState.value.status == VpnStatus.CONNECTED) {
-            emitToast("已切换分流模式为「${mode.title}」，正在应用...")
-            startConnectionFlow()
+        viewModelScope.launch {
+            repository.storage.updateSettings { it.copy(routingMode = mode) }
+            if (isTunnelActive()) {
+                settingsReapplyJob?.cancel()
+                IVpnService.reapply(getApplication())
+                emitToast("已切换分流模式为「${mode.title}」，正在热重载...")
+            }
         }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
-            repository.storage.updateSettings(transform)
+            var changedRequiresReapply = false
+            repository.storage.updateSettings { cur ->
+                val next = transform(cur).sanitized()
+                if (next.requiresTunnelReapplyComparedTo(cur)) {
+                    changedRequiresReapply = true
+                }
+                next
+            }
+            if (changedRequiresReapply && isTunnelActive()) {
+                settingsReapplyJob?.cancel()
+                settingsReapplyJob = viewModelScope.launch {
+                    delay(450)
+                    if (isTunnelActive()) {
+                        IVpnService.reapply(getApplication())
+                        emitToast("新配置已热重载生效")
+                    }
+                }
+            }
         }
     }
 
@@ -354,7 +368,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isRefreshingSubs.value = true
             repository.importFromText(raw)
                 .onSuccess { count ->
-                    emitToast("成功导入 $count 个节点")
+                    if (count == 0) {
+                        emitToast("节点已存在，已自动去重")
+                    } else {
+                        emitToast("已导入 $count 个节点，后台自动测速优选")
+                        scheduleAutoOptimizeNodes()
+                    }
                 }
                 .onFailure { err ->
                     emitToast(err.message ?: "导入失败")
@@ -365,6 +384,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveNode(node: ServerNode) {
         repository.upsertNode(node)
+        if (isTunnelActive() && node.id == selectedNode.value?.id) {
+            IVpnService.reapply(getApplication())
+        }
         emitToast("节点「${node.name}」已保存")
     }
 
@@ -382,7 +404,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoUpdateEnabled = autoUpdate
             )
             repository.addAndRefreshSubscription(sub)
-                .onSuccess { count -> emitToast("订阅添加成功，共拉取 $count 个节点") }
+                .onSuccess { count ->
+                    emitToast("订阅添加成功，$count 个节点已自动测速优选")
+                    scheduleAutoOptimizeNodes()
+                }
                 .onFailure { err -> emitToast("订阅拉取失败: ${err.message}") }
             _isRefreshingSubs.value = false
         }
@@ -392,7 +417,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isRefreshingSubs.value = true
             repository.refreshSubscription(subId)
-                .onSuccess { count -> emitToast("订阅已更新，$count 个节点") }
+                .onSuccess { count ->
+                    emitToast("订阅已更新（$count 个节点），正在后台测速")
+                    scheduleAutoOptimizeNodes()
+                }
                 .onFailure { err -> emitToast("更新失败: ${err.message}") }
             _isRefreshingSubs.value = false
         }
@@ -406,7 +434,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isRefreshingSubs.value = true
             val count = repository.refreshAllSubscriptions()
-            emitToast("全部订阅刷新完成，共更新 $count 个节点")
+            emitToast("全部订阅刷新完成，共 $count 个节点")
+            scheduleAutoOptimizeNodes()
             _isRefreshingSubs.value = false
         }
     }
@@ -416,7 +445,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitToast("已移除订阅及其下属节点")
     }
 
-    /** 点测速：全部节点真连接测速，测完按延迟从快到慢排序，显示最新速度。 */
+    /** 点测速：全部节点真连接测速，测完按纯延迟从快到慢排序。 */
     fun measureAllNodes() {
         viewModelScope.launch {
             if (nodes.value.isEmpty()) {
@@ -427,7 +456,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.measureNodesDelay()
             repository.sortNodesByLatency()
             _isTestingLatency.value = false
-            emitToast("全部节点测速完成，住宅在前、快的在前")
+            emitToast("全部节点测速完成，已按延迟从快到慢排序")
         }
     }
 
@@ -463,7 +492,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sortByLatency() {
         repository.sortNodesByLatency()
-        emitToast("已排序：住宅在前，快的在前")
+        emitToast("已按延迟从快到慢排序")
     }
 
     fun clearUnreachableNodes() {
@@ -479,7 +508,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.storage.updateSettings {
                         it.copy(geoDbVersion = info.tag, geoDbUpdatedAtMs = info.updatedAtMs)
                     }
-                    if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                    if (isTunnelActive()) {
+                        settingsReapplyJob?.cancel()
                         IVpnService.reapply(getApplication())
                         emitToast("规则库已更新，正在重新连接以生效")
                     } else {
@@ -495,7 +525,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setBlockAds(enabled: Boolean) {
         viewModelScope.launch {
             repository.storage.updateSettings { it.copy(blockAds = enabled) }
-            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+            if (isTunnelActive()) {
+                settingsReapplyJob?.cancel()
                 IVpnService.reapply(getApplication())
                 emitToast(if (enabled) "已开启广告拦截，正在重新应用..." else "已关闭广告拦截，正在重新应用...")
             }
@@ -506,7 +537,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setMuxEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.storage.updateSettings { it.copy(enableMux = enabled) }
-            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+            if (isTunnelActive()) {
+                settingsReapplyJob?.cancel()
                 IVpnService.reapply(getApplication())
                 emitToast(if (enabled) "已开启 Mux 多路复用，正在重新应用..." else "已关闭 Mux 多路复用，正在重新应用...")
             }
@@ -517,20 +549,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setTcpFastOpen(enabled: Boolean) {
         viewModelScope.launch {
             repository.storage.updateSettings { it.copy(tcpFastOpen = enabled) }
-            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+            if (isTunnelActive()) {
+                settingsReapplyJob?.cancel()
                 IVpnService.reapply(getApplication())
                 emitToast(if (enabled) "已开启 TCP Fast Open，正在重新应用..." else "已关闭 TCP Fast Open，正在重新应用...")
             }
-        }
-    }
-
-    /**
-     * 刷新各节点出口 IP 纯净度（机房/住宅）：直连查，不走代理。
-     * 节点页打开时补查还没测过的，订阅更新后由仓库直接刷。
-     */
-    fun refreshNodesPurity() {
-        viewModelScope.launch {
-            runCatching { repository.refreshNodesPurity() }
         }
     }
 
@@ -548,7 +571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         muxConcurrencyReapplyJob?.cancel()
         muxConcurrencyReapplyJob = viewModelScope.launch {
             delay(800)
-            if (runtimeState.value.status == VpnStatus.CONNECTED) {
+            if (isTunnelActive()) {
                 IVpnService.reapply(getApplication())
                 emitToast("Mux 并发流数已设为 $clamped，正在重新应用...")
             }
