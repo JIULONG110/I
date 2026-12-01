@@ -153,8 +153,8 @@ class NavigationRegressionTest {
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
         composeRule.waitForIdle()
 
-        // 先滚动到备份卡片再点上方「保存网络参数」，确保不被悬浮底栏挡住
-        composeRule.onNode(hasText("导出全部节点与配置备份")).performScrollTo()
+        // 先滚动到「核心引擎」行，使上方的「保存网络参数」按钮位于 ~200dp 高度以上，彻底避开底部悬浮导航栏
+        composeRule.onNode(hasText("核心引擎:", substring = true)).performScrollTo()
         composeRule.waitForIdle()
         composeRule.onNode(hasText("保存网络参数") and hasClickAction()).performClick()
         composeRule.waitForIdle()
