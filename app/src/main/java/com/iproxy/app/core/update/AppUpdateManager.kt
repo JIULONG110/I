@@ -93,11 +93,36 @@ class AppUpdateManager(private val context: Context) {
         supportedAbis: Array<String> = Build.SUPPORTED_ABIS
     ): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val releaseObj = fetchLatestReleaseJson() ?: return@runCatching null
-            parseUpdateIfNewer(releaseObj, currentVersion, supportedAbis)
+            // 先走 GitHub API；API 被限流（403，未登录每小时只给 60 次，手机
+            // 运营商共享 IP 很容易撞满）或网络失败时，改走网页跳转拿最新 tag，
+            // 再按固定包名规则拼下载地址，不用 API 也能查到更新。
+            val releaseObj = runCatching { fetchLatestReleaseJson() }.getOrNull()
+            if (releaseObj != null) {
+                return@runCatching parseUpdateIfNewer(releaseObj, currentVersion, supportedAbis)
+            }
+            val tag = fetchLatestTagViaHtmlRedirect() ?: return@runCatching null
+            buildFallbackUpdateInfo(tag, currentVersion, supportedAbis)
         }.onFailure { err ->
             CoreLogBuffer.w(TAG, "检查软件更新失败: ${err.message}")
         }
+    }
+
+    /** API 被限流时走网页跳转拿最新 tag：/releases/latest 会重定向到 /releases/tag/<最新版>。 */
+    private fun fetchLatestTagViaHtmlRedirect(): String? {
+        val req = Request.Builder()
+            .url(RELEASES_LATEST_PAGE_URL)
+            .header("User-Agent", "I-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        return runCatching {
+            checkClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                // 跟随跳转后的最终地址就是 tag 页，如 …/releases/tag/v1.0.36。
+                val tag = resp.request.url.toString().substringAfterLast("/releases/tag/", "").trim()
+                tag.ifBlank { null }
+            }
+        }.onFailure { err ->
+            CoreLogBuffer.w(TAG, "网页跳转查最新版本失败: ${err.message}")
+        }.getOrNull()
     }
 
     suspend fun downloadApk(
@@ -439,12 +464,40 @@ class AppUpdateManager(private val context: Context) {
         private const val GITHUB_OWNER = "JIULONG110"
         private const val GITHUB_REPO = "I"
         const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+        private const val RELEASES_LATEST_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val RELEASES_LIST_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=5"
 
         internal fun sha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02X".format(it) }
+        }
+
+        /** API 拿不到时，用 tag + 固定包名规则拼出更新信息；更新日志为空，详情见发布页。 */
+        internal fun buildFallbackUpdateInfo(
+            tagName: String,
+            currentVersion: String,
+            supportedAbis: Array<String>
+        ): AppUpdateInfo? {
+            if (!isRemoteVersionNewer(tagName, currentVersion)) return null
+            val cleanVersion = tagName.removePrefix("v").removePrefix("V")
+            val candidates = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal").map { abi ->
+                val name = "app-$abi-release.apk"
+                ReleaseAsset(
+                    name = name,
+                    downloadUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tagName/$name",
+                    sizeBytes = 0L
+                )
+            }
+            val bestAsset = selectBestApkAsset(candidates, supportedAbis)
+            return AppUpdateInfo(
+                tagName = tagName,
+                versionName = cleanVersion,
+                title = "发现新版本 $tagName",
+                releaseNotes = "",
+                releasePageUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$tagName",
+                apkAsset = bestAsset
+            )
         }
 
         internal fun evaluateInstallCompatibility(

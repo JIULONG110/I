@@ -118,4 +118,24 @@ class AppUpdateManagerTest {
         )
         assertTrue(unsigned is ApkCompatibilityResult.Invalid)
     }
+
+    @Test
+    fun `buildFallbackUpdateInfo 用 tag 拼出可下载的更新信息`() {
+        val info = AppUpdateManager.buildFallbackUpdateInfo("v1.0.36", "1.0.35", arrayOf("arm64-v8a"))
+        assertEquals("v1.0.36", info?.tagName)
+        assertEquals("1.0.36", info?.versionName)
+        assertEquals("app-arm64-v8a-release.apk", info?.apkAsset?.name)
+        assertEquals(
+            "https://github.com/JIULONG110/I/releases/download/v1.0.36/app-arm64-v8a-release.apk",
+            info?.apkAsset?.downloadUrl
+        )
+
+        // 不是新版就不返回更新
+        assertNull(AppUpdateManager.buildFallbackUpdateInfo("v1.0.36", "1.0.36", arrayOf("arm64-v8a")))
+        assertNull(AppUpdateManager.buildFallbackUpdateInfo("v1.0.35", "1.0.36", arrayOf("arm64-v8a")))
+
+        // x86 设备拿到真的 x86 包，而不是 x86_64 的包
+        val x86 = AppUpdateManager.buildFallbackUpdateInfo("v1.0.36", "1.0.35", arrayOf("x86"))
+        assertEquals("app-x86-release.apk", x86?.apkAsset?.name)
+    }
 }
