@@ -363,7 +363,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_4
-          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu guest -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash /tmp/run_android_test.sh
 

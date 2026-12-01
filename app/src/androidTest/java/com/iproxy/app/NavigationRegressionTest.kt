@@ -160,7 +160,8 @@ class NavigationRegressionTest {
         composeRule.waitForIdle()
 
         // 再滚动到底部关于卡片，使上方的备份操作行位于悬浮底栏和 Snackbar 之上
-        composeRule.onNode(hasText("检查软件更新") and hasClickAction()).performScrollTo()
+        // 不依赖「检查软件更新」文案，避免后台检查更新处于「正在检查版本更新...」状态时匹配失败
+        composeRule.onNode(hasText("快捷开关栏编辑按钮", substring = true)).performScrollTo()
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("导出全部节点与配置备份")).performScrollTo().performClick()
