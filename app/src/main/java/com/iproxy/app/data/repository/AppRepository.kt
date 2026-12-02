@@ -10,15 +10,15 @@ import com.iproxy.app.core.parser.SubscriptionParser
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.DnsVerdict
-import com.iproxy.app.core.util.DnsVerdictResult
+import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
 import com.iproxy.app.core.xray.XrayConfigGenerator
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
-import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ProtocolType
+import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.data.model.VpnStatus
@@ -40,8 +40,10 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
@@ -88,7 +90,11 @@ data class LeakCheckResult(
     val ipPurityReason: String = "",
     val ipAsn: String = "",
     // 出口 IP 信任分（0-100，ip.net.coffee 的 trust_score；null = 没测到）。
-    val ipTrustScore: Int? = null
+    val ipTrustScore: Int? = null,
+    val testedNodeId: String = "",
+    val testedNodeName: String = "",
+    val routingMode: RoutingMode = RoutingMode.RULE_BYPASS_CN,
+    val dnsModuleSummary: String = ""
 )
 
 /**
@@ -115,6 +121,11 @@ class AppRepository(
         .followRedirects(true)
         .build()
 
+    // 串行化对节点/订阅的“读取-修改-写回”临界区，避免后台测速或并发订阅刷新互相覆盖；
+    // 锁内只做微秒级内存与 MMKV 操作，绝不包含网络请求。
+    private val nodeWriteLock = Any()
+    private val subWriteLock = Any()
+
     val nodesFlow: StateFlow<List<ServerNode>> = storage.nodesFlow
     val subscriptionsFlow: StateFlow<List<Subscription>> = storage.subscriptionsFlow
     val selectedNodeIdFlow: StateFlow<String?> = storage.selectedNodeIdFlow
@@ -125,32 +136,38 @@ class AppRepository(
     }
 
     fun upsertNode(node: ServerNode) {
-        val current = storage.readNodesSync().toMutableList()
-        val idx = current.indexOfFirst { it.id == node.id }
-        if (idx >= 0) {
-            current[idx] = node
-        } else {
-            current.add(0, node)
-        }
-        storage.saveNodesSync(current)
-        if (storage.getSelectedNodeIdSync() == null) {
-            storage.setSelectedNodeIdSync(node.id)
+        synchronized(nodeWriteLock) {
+            val current = storage.readNodesSync().toMutableList()
+            val idx = current.indexOfFirst { it.id == node.id }
+            if (idx >= 0) {
+                current[idx] = node
+            } else {
+                current.add(0, node)
+            }
+            storage.saveNodesSync(current)
+            if (storage.getSelectedNodeIdSync() == null) {
+                storage.setSelectedNodeIdSync(node.id)
+            }
         }
     }
 
     fun deleteNode(nodeId: String) {
-        val remaining = storage.readNodesSync().filterNot { it.id == nodeId }
-        storage.saveNodesSync(remaining)
-        if (storage.getSelectedNodeIdSync() == nodeId) {
-            storage.setSelectedNodeIdSync(remaining.firstOrNull()?.id)
+        synchronized(nodeWriteLock) {
+            val remaining = storage.readNodesSync().filterNot { it.id == nodeId }
+            storage.saveNodesSync(remaining)
+            if (storage.getSelectedNodeIdSync() == nodeId) {
+                storage.setSelectedNodeIdSync(remaining.firstOrNull()?.id)
+            }
         }
     }
 
     fun clearUnreachableNodes() {
-        val remaining = storage.readNodesSync().filter { it.latencyMs == null || it.latencyMs > 0 }
-        storage.saveNodesSync(remaining)
-        if (remaining.none { it.id == storage.getSelectedNodeIdSync() }) {
-            storage.setSelectedNodeIdSync(remaining.firstOrNull()?.id)
+        synchronized(nodeWriteLock) {
+            val remaining = storage.readNodesSync().filter { it.latencyMs == null || it.latencyMs > 0 }
+            storage.saveNodesSync(remaining)
+            if (remaining.none { it.id == storage.getSelectedNodeIdSync() }) {
+                storage.setSelectedNodeIdSync(remaining.firstOrNull()?.id)
+            }
         }
     }
 
@@ -158,8 +175,10 @@ class AppRepository(
      * 节点排序：纯按真实延迟从快到慢（可用且延迟最低在前，未测速居中，超时不可达沉底）。
      */
     fun sortNodesByLatency() {
-        val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
-        storage.saveNodesSync(sorted)
+        synchronized(nodeWriteLock) {
+            val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
+            storage.saveNodesSync(sorted)
+        }
     }
 
     /**
@@ -192,65 +211,72 @@ class AppRepository(
         }
 
         val dedupedIncoming = deduplicateNodes(parsed.nodes)
-        val existing = storage.readNodesSync()
-        val existingLocalKeys = existing
-            .filter { it.subscriptionId == null }
-            .associateBy { nodeConnectionSignature(it) }
+        val (merged, importedCount) = synchronized(nodeWriteLock) {
+            val existing = storage.readNodesSync()
+            val existingLocalKeys = existing
+                .filter { it.subscriptionId == null }
+                .associateBy { nodeConnectionSignature(it) }
 
-        val freshOnly = dedupedIncoming.filter { nodeConnectionSignature(it) !in existingLocalKeys }
-        val merged = if (freshOnly.isNotEmpty()) {
-            freshOnly + existing
-        } else {
-            existing
+            val freshOnly = dedupedIncoming.filter { nodeConnectionSignature(it) !in existingLocalKeys }
+            val nextMerged = if (freshOnly.isNotEmpty()) {
+                freshOnly + existing
+            } else {
+                existing
+            }
+            storage.saveNodesSync(nextMerged)
+
+            val targetFirstId = freshOnly.firstOrNull()?.id
+                ?: dedupedIncoming.firstOrNull()?.let { existingLocalKeys[nodeConnectionSignature(it)]?.id }
+                ?: nextMerged.firstOrNull()?.id
+            if (storage.getSelectedNodeIdSync() == null && targetFirstId != null) {
+                storage.setSelectedNodeIdSync(targetFirstId)
+            }
+            nextMerged to (if (freshOnly.isNotEmpty()) freshOnly.size else dedupedIncoming.size)
         }
-        storage.saveNodesSync(merged)
 
-        val targetFirstId = freshOnly.firstOrNull()?.id
-            ?: dedupedIncoming.firstOrNull()?.let { existingLocalKeys[nodeConnectionSignature(it)]?.id }
-            ?: merged.firstOrNull()?.id
-        if (storage.getSelectedNodeIdSync() == null && targetFirstId != null) {
-            storage.setSelectedNodeIdSync(targetFirstId)
-        }
-
-        val importedCount = if (freshOnly.isNotEmpty()) freshOnly.size else dedupedIncoming.size
-        CoreLogBuffer.i("Import", "导入识别 ${dedupedIncoming.size} 个节点，新增去重后 $importedCount 个")
+        CoreLogBuffer.i("Import", "导入识别 ${dedupedIncoming.size} 个节点，新增去重后 $importedCount 个（总计 ${merged.size}）")
         Result.success(importedCount)
     }
 
     suspend fun addAndRefreshSubscription(sub: Subscription): Result<Int> {
-        val list = storage.readSubscriptionsSync().toMutableList()
-        val existingIdx = list.indexOfFirst { it.id == sub.id || it.url == sub.url }
-        val targetSub = if (existingIdx >= 0) {
-            sub.copy(id = list[existingIdx].id).also { list[existingIdx] = it }
-        } else {
-            sub.also { list.add(it) }
+        val targetSub = synchronized(subWriteLock) {
+            val list = storage.readSubscriptionsSync().toMutableList()
+            val existingIdx = list.indexOfFirst { it.id == sub.id || it.url == sub.url }
+            val next = if (existingIdx >= 0) {
+                sub.copy(id = list[existingIdx].id).also { list[existingIdx] = it }
+            } else {
+                sub.also { list.add(it) }
+            }
+            storage.saveSubscriptionsSync(list)
+            next
         }
-        storage.saveSubscriptionsSync(list)
         return refreshSubscription(targetSub.id)
     }
 
     fun deleteSubscription(subId: String, removeNodes: Boolean = true) {
-        val remainingSubs = storage.readSubscriptionsSync().filterNot { it.id == subId }
-        storage.saveSubscriptionsSync(remainingSubs)
+        synchronized(subWriteLock) {
+            val remainingSubs = storage.readSubscriptionsSync().filterNot { it.id == subId }
+            storage.saveSubscriptionsSync(remainingSubs)
+        }
         if (removeNodes) {
-            val remainingNodes = storage.readNodesSync().filterNot { it.subscriptionId == subId }
-            storage.saveNodesSync(remainingNodes)
-            if (remainingNodes.none { it.id == storage.getSelectedNodeIdSync() }) {
-                storage.setSelectedNodeIdSync(remainingNodes.firstOrNull()?.id)
+            synchronized(nodeWriteLock) {
+                val remainingNodes = storage.readNodesSync().filterNot { it.subscriptionId == subId }
+                storage.saveNodesSync(remainingNodes)
+                if (remainingNodes.none { it.id == storage.getSelectedNodeIdSync() }) {
+                    storage.setSelectedNodeIdSync(remainingNodes.firstOrNull()?.id)
+                }
             }
         }
     }
 
     suspend fun refreshSubscription(subId: String): Result<Int> = withContext(Dispatchers.IO) {
-        val subs = storage.readSubscriptionsSync().toMutableList()
-        val index = subs.indexOfFirst { it.id == subId }
-        if (index < 0) {
-            return@withContext Result.failure(IllegalArgumentException("订阅不存在"))
-        }
-        val sub = subs[index]
+        val initialSub = synchronized(subWriteLock) {
+            storage.readSubscriptionsSync().firstOrNull { it.id == subId }
+        } ?: return@withContext Result.failure(IllegalArgumentException("订阅不存在"))
+
         runCatching {
             val req = Request.Builder()
-                .url(sub.url)
+                .url(initialSub.url)
                 .header("User-Agent", "I-Android/1.0 v2rayNG")
                 .build()
             val (bodyText, userInfoHeader) = httpClient.newCall(req).execute().use { resp ->
@@ -265,7 +291,7 @@ class AppRepository(
 
             val parsed = SubscriptionParser.parseContent(
                 rawBody = bodyText,
-                subscriptionId = sub.id,
+                subscriptionId = initialSub.id,
                 userInfoHeader = userInfoHeader
             )
             if (parsed.nodes.isEmpty()) {
@@ -273,31 +299,40 @@ class AppRepository(
             }
 
             // 无损替换该订阅下节点：保留稳定 ID（保护选中项 / 策略组 / 链式代理）与未变更节点的延迟缓存，并自动去重
-            val existingAll = storage.readNodesSync()
-            val oldSelectedId = storage.getSelectedNodeIdSync()
-            val mergeResult = mergeSubscriptionNodesLosslessly(
-                existingNodes = existingAll,
-                freshNodes = parsed.nodes,
-                subscriptionId = sub.id
-            )
-            val merged = mergeResult.mergedAllNodes
-            storage.saveNodesSync(merged)
-
-            if (merged.none { it.id == oldSelectedId }) {
-                storage.setSelectedNodeIdSync(mergeResult.syncedSubNodes.firstOrNull()?.id ?: merged.firstOrNull()?.id)
+            val (existingAll, merged, mergeResult) = synchronized(nodeWriteLock) {
+                val curAll = storage.readNodesSync()
+                val oldSelectedId = storage.getSelectedNodeIdSync()
+                val outcome = mergeSubscriptionNodesLosslessly(
+                    existingNodes = curAll,
+                    freshNodes = parsed.nodes,
+                    subscriptionId = initialSub.id
+                )
+                val nextMerged = outcome.mergedAllNodes
+                storage.saveNodesSync(nextMerged)
+                if (nextMerged.none { it.id == oldSelectedId }) {
+                    storage.setSelectedNodeIdSync(outcome.syncedSubNodes.firstOrNull()?.id ?: nextMerged.firstOrNull()?.id)
+                }
+                Triple(curAll, nextMerged, outcome)
             }
 
-            subs[index] = sub.copy(
-                lastUpdatedAt = System.currentTimeMillis(),
-                nodeCount = mergeResult.syncedSubNodes.size,
-                uploadBytes = if (parsed.uploadBytes >= 0) parsed.uploadBytes else sub.uploadBytes,
-                downloadBytes = if (parsed.downloadBytes >= 0) parsed.downloadBytes else sub.downloadBytes,
-                totalBytes = if (parsed.totalBytes > 0) parsed.totalBytes else sub.totalBytes,
-                expireTimestampSec = if (parsed.expireTimestampSec > 0) parsed.expireTimestampSec else sub.expireTimestampSec,
-                lastError = null
-            )
-            storage.saveSubscriptionsSync(subs)
-            CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 更新成功，共 ${mergeResult.syncedSubNodes.size} 个去重节点")
+            synchronized(subWriteLock) {
+                val subs = storage.readSubscriptionsSync().toMutableList()
+                val idx = subs.indexOfFirst { it.id == initialSub.id }
+                if (idx >= 0) {
+                    val cur = subs[idx]
+                    subs[idx] = cur.copy(
+                        lastUpdatedAt = System.currentTimeMillis(),
+                        nodeCount = mergeResult.syncedSubNodes.size,
+                        uploadBytes = if (parsed.uploadBytes >= 0) parsed.uploadBytes else cur.uploadBytes,
+                        downloadBytes = if (parsed.downloadBytes >= 0) parsed.downloadBytes else cur.downloadBytes,
+                        totalBytes = if (parsed.totalBytes > 0) parsed.totalBytes else cur.totalBytes,
+                        expireTimestampSec = if (parsed.expireTimestampSec > 0) parsed.expireTimestampSec else cur.expireTimestampSec,
+                        lastError = null
+                    )
+                    storage.saveSubscriptionsSync(subs)
+                }
+            }
+            CoreLogBuffer.i("Subscription", "订阅 [${initialSub.name}] 更新成功，共 ${mergeResult.syncedSubNodes.size} 个去重节点")
 
             val runtime = IVpnService.runtimeState.value
             val isVpnActive = runtime.status == VpnStatus.CONNECTED ||
@@ -305,27 +340,37 @@ class AppRepository(
                 runtime.status == VpnStatus.LOCKED
             val activeId = runtime.activeNodeId
             if (isVpnActive && activeId != null &&
-                isActiveNodeAffectedBySub(activeId, sub.id, existingAll, merged, mergeResult.configChangedIds)
+                isActiveNodeAffectedBySub(activeId, initialSub.id, existingAll, merged, mergeResult.configChangedIds)
             ) {
-                CoreLogBuffer.i("Subscription", "订阅 [${sub.name}] 变更影响当前连接节点，自动热重载隧道")
+                CoreLogBuffer.i("Subscription", "订阅 [${initialSub.name}] 变更影响当前连接节点，自动热重载隧道")
                 runCatching { IVpnService.reapply(context.applicationContext) }
             }
 
             mergeResult.syncedSubNodes.size
         }.onFailure { err ->
-            subs[index] = sub.copy(lastError = err.message ?: "更新失败")
-            storage.saveSubscriptionsSync(subs)
-            CoreLogBuffer.e("Subscription", "订阅 [${sub.name}] 更新失败", err)
+            synchronized(subWriteLock) {
+                val subs = storage.readSubscriptionsSync().toMutableList()
+                val idx = subs.indexOfFirst { it.id == initialSub.id }
+                if (idx >= 0) {
+                    subs[idx] = subs[idx].copy(lastError = err.message ?: "更新失败")
+                    storage.saveSubscriptionsSync(subs)
+                }
+            }
+            CoreLogBuffer.e("Subscription", "订阅 [${initialSub.name}] 更新失败", err)
         }
     }
 
-    suspend fun refreshAllSubscriptions(): Int {
-        val subs = storage.readSubscriptionsSync()
-        var totalUpdated = 0
-        for (sub in subs) {
-            refreshSubscription(sub.id).onSuccess { totalUpdated += it }
-        }
-        return totalUpdated
+    suspend fun refreshAllSubscriptions(): Int = coroutineScope {
+        val subs = synchronized(subWriteLock) { storage.readSubscriptionsSync() }
+        if (subs.isEmpty()) return@coroutineScope 0
+        val semaphore = Semaphore(4)
+        subs.map { sub ->
+            async {
+                semaphore.withPermit {
+                    refreshSubscription(sub.id).getOrDefault(0)
+                }
+            }
+        }.awaitAll().sum()
     }
 
     /**
@@ -353,9 +398,14 @@ class AppRepository(
                     semaphore.withPermit {
                         val delayMs = runCatching {
                             val cfg = XrayConfigGenerator.generateSpeedTestConfig(node, settings, allNodes)
-                            // 第一次热身，结果丢掉；第二次才是要的延迟。
-                            runCatching { Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl) }
-                            Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl)
+                            // 第一次热身（建连与握手），若已超时/不可达则直接跳过二次测试，将失效节点测速耗时减半。
+                            val warmup = runCatching { Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl) }
+                                .getOrElse { -1L }
+                            if (warmup > 0L) {
+                                Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl)
+                            } else {
+                                -1L
+                            }
                         }.getOrElse { -1L }
                         node.id to delayMs
                     }
@@ -364,15 +414,17 @@ class AppRepository(
         }
 
         val now = System.currentTimeMillis()
-        val updated = storage.readNodesSync().map { node ->
-            val measured = results[node.id]
-            if (measured != null) {
-                node.copy(latencyMs = measured, lastTestedAt = now)
-            } else {
-                node
+        synchronized(nodeWriteLock) {
+            val updated = storage.readNodesSync().map { node ->
+                val measured = results[node.id]
+                if (measured != null) {
+                    node.copy(latencyMs = measured, lastTestedAt = now)
+                } else {
+                    node
+                }
             }
+            storage.saveNodesSync(updated)
         }
-        storage.saveNodesSync(updated)
     }
 
     /**
@@ -381,54 +433,43 @@ class AppRepository(
      */
     suspend fun measureAndPromoteNodes(targetNodeIds: List<String>? = null) = withContext(Dispatchers.IO) {
         measureNodesDelay(targetNodeIds)
-        sortNodesByLatency()
-        val nodes = storage.readNodesSync()
-        if (nodes.isEmpty()) return@withContext
-        val selectedId = storage.getSelectedNodeIdSync()
-        val selectedNode = nodes.firstOrNull { it.id == selectedId }
-        val isDisconnected = IVpnService.runtimeState.value.status == VpnStatus.DISCONNECTED ||
-            IVpnService.runtimeState.value.status == VpnStatus.ERROR
-        if (isDisconnected && (selectedNode == null || (selectedNode.latencyMs != null && selectedNode.latencyMs <= 0L))) {
-            val fastestReachable = nodes.firstOrNull { it.latencyMs != null && it.latencyMs > 0L }
-            if (fastestReachable != null && fastestReachable.id != selectedId) {
-                storage.setSelectedNodeIdSync(fastestReachable.id)
-                runCatching { IQuickTileService.requestTileSync(context.applicationContext) }
+        synchronized(nodeWriteLock) {
+            val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
+            storage.saveNodesSync(sorted)
+            if (sorted.isEmpty()) return@synchronized
+            val selectedId = storage.getSelectedNodeIdSync()
+            val selectedNode = sorted.firstOrNull { it.id == selectedId }
+            val isDisconnected = IVpnService.runtimeState.value.status == VpnStatus.DISCONNECTED ||
+                IVpnService.runtimeState.value.status == VpnStatus.ERROR
+            if (isDisconnected && (selectedNode == null || (selectedNode.latencyMs != null && selectedNode.latencyMs <= 0L))) {
+                val fastestReachable = sorted.firstOrNull { it.latencyMs != null && it.latencyMs > 0L }
+                if (fastestReachable != null && fastestReachable.id != selectedId) {
+                    storage.setSelectedNodeIdSync(fastestReachable.id)
+                    runCatching { IQuickTileService.requestTileSync(context.applicationContext) }
+                }
             }
         }
     }
 
-    /** 直连查 ip.net.coffee 的 trust_score（0-100），用于单次泄漏自检，查不到返回 null。 */
-    private fun fetchTrustScore(ip: String): Int? {
+    /** 经加密代理客户端查 ip.net.coffee 的 trust_score（0-100），查不到返回 null。 */
+    private fun fetchTrustScore(ip: String, client: OkHttpClient): Int? {
         return runCatching {
-            httpClient.newCall(
+            client.newCall(
                 Request.Builder().url("https://ip.net.coffee/api/ip/lookup/$ip").build()
             ).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val obj = JsonParser.parseString(resp.body.string()).asJsonObject
-                val score = obj.get("trust_score")?.asInt ?: return null
+                val score = obj.get("trust_score")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.asInt
+                    ?: return null
                 if (score in 0..100) score else null
             }
         }.getOrNull()
     }
 
     /**
-     * 一键泄漏自检：查两次，对照出结论。
-     * (a) 直连查一次，拿到设备真实 IP 做基线；(b) 经本地 SOCKS5 入站
-     * （与 TUN 转发同一条路：hev -> Xray SOCKS 入站 -> 代理出站）查一次，
-     * 拿到出口 IP / 地理 / ISP；(c) 同样经 SOCKS 向 ns3.cloudflare.com
-     * 查 whoami.cloudflare.com 的 TXT（即权威服务器看到的“是谁在问”），
-     * 对照出口 IP 给出 DNS 结论，并顺带查 1.1.1.1 的 CHAOS TXT id.server
-     * 确认确实在和 Cloudflare 对话。
-     *
-     * 关键点：App 自身进程的流量默认被 addDisallowedApplication 排除在 TUN 之外，
-     * 直接发请求会走明文直连、永远显示真实 IP，所以直连请求正好做基线，
-     * 出口请求必须显式走 SOCKS 代理。
-     * ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），应用已放行明文流量。
-     *
-     * 结论规则（见 LeakVerdict.decide）：SOCKS 连不上 = 泄漏，作为成功结果返回；
-     * 出口 IP 与直连 IP 一致 = 泄漏；两者都已知且不同 = 未泄漏；直连基线拿不到 =
-     * 无法判断。只有真正的非隧道失败（ip-api 返回错误状态、响应解析不了）
-     * 才走失败分支。
+     * 一键泄漏自检：结构化并发检测直连基线、代理出口、真实 DNS 出口以及主 DNS 模块（dns-out / FakeDNS）。
      *
      * @param ipApiUrl 出口查询地址（默认生产地址）；测试时指向本地假服务器
      * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
@@ -451,105 +492,228 @@ class AppRepository(
         runCatching {
             val settings = storage.readSettingsSnapshotSync()
             val port = socksPort ?: settings.socksPort
-            // DNS 探测走专用入站（见 dnsProbeSocksPort）：主 socks 入站的 53
-            // 端口会被 DNS 模块拦截、TXT 一律回空包，探测永远测不出。
+            val currentNodes = nodesFlow.value
+            val selectedId = selectedNodeIdFlow.value
+            val testedNode = currentNodes.firstOrNull { it.id == selectedId } ?: currentNodes.firstOrNull()
+            val useDirectFallback = directIpApiUrl == IP_API_URL
+            val useExitFallback = ipApiUrl == IP_API_URL
+            val probeMainDnsModule = dnsSocksPort == null &&
+                dnsResolverHost == DnsLeakCheck.CLOUDFLARE_DNS &&
+                settings.routingMode != RoutingMode.DIRECT
 
             val directClient = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
                 .build()
-            val directIp = queryIpOnly(directClient, directIpApiUrl)
-
             val proxiedClient = OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, port)))
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+            val fastProxyClient = proxiedClient.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
                 .build()
 
-            val ipObj = try {
-                fetchIpObject(proxiedClient, ipApiUrl)
-            } catch (err: java.io.IOException) {
-                // SOCKS 连不上 = 隧道已死 = 泄漏：作为成功结果返回，带结论，不走失败分支
-                return@runCatching LeakCheckResult(
-                    publicIp = "",
-                    country = "",
-                    region = "",
-                    city = "",
-                    isp = "",
+            val dnsPort = dnsSocksPort ?: XrayConfigGenerator.dnsProbeSocksPort(settings)
+
+            coroutineScope {
+                val directIpDeferred = async {
+                    queryDirectBaselineIp(directClient, directIpApiUrl, useDirectFallback)
+                }
+                val realDnsDeferred = async {
+                    runCatching {
+                        DnsLeakCheck.probeRealDns(socksHost, dnsPort, dnsResolverHost, dnsResolverPort)
+                    }.getOrNull()
+                }
+                val dnsModuleDeferred = async {
+                    if (probeMainDnsModule) {
+                        DnsLeakCheck.probeDnsModuleViaMainSocks(
+                            socksHost = socksHost,
+                            mainSocksPort = port,
+                            remoteDns = settings.remoteDns,
+                            expectFakeDns = settings.enableFakeDns,
+                            resolverHost = dnsResolverHost,
+                            resolverPort = dnsResolverPort
+                        )
+                    } else {
+                        null
+                    }
+                }
+
+                val exitGeo = try {
+                    fetchExitGeoInfo(
+                        client = proxiedClient,
+                        primaryUrl = ipApiUrl,
+                        useFallbacks = useExitFallback,
+                        socksHost = socksHost,
+                        socksPort = port
+                    )
+                } catch (err: SocksTunnelUnreachableException) {
+                    realDnsDeferred.cancel()
+                    dnsModuleDeferred.cancel()
+                    val directIp = directIpDeferred.await()
+                    return@coroutineScope LeakCheckResult(
+                        publicIp = "",
+                        country = "",
+                        region = "",
+                        city = "",
+                        isp = "",
+                        dnsServers = listOf(settings.remoteDns),
+                        dnsMeasured = false,
+                        directIp = directIp ?: "",
+                        verdict = LeakVerdict.LEAK_DETECTED,
+                        verdictReason = "SOCKS 隧道不可达",
+                        dnsVerdict = DnsVerdict.NOT_MEASURED,
+                        dnsVerdictReason = "隧道已死，未测 DNS",
+                        dnsResolverIp = "",
+                        dnsServerId = "",
+                        checkedAtMs = System.currentTimeMillis(),
+                        testedNodeId = testedNode?.id.orEmpty(),
+                        testedNodeName = testedNode?.name.orEmpty(),
+                        routingMode = settings.routingMode
+                    )
+                } catch (err: Throwable) {
+                    directIpDeferred.cancel()
+                    realDnsDeferred.cancel()
+                    dnsModuleDeferred.cancel()
+                    throw err
+                }
+
+                val trustScoreDeferred = async { fetchTrustScore(exitGeo.publicIp, fastProxyClient) }
+                val directIp = directIpDeferred.await()
+                val realDns = realDnsDeferred.await()
+                val dnsModule = dnsModuleDeferred.await()
+                val trustScore = trustScoreDeferred.await()
+
+                val isDirectMode = settings.routingMode == RoutingMode.DIRECT
+                val remoteDnsRisk = if (isDirectMode) null else DnsLeakCheck.assessRemoteDnsRisk(settings.remoteDns)
+                val dnsModuleError = if (!isDirectMode && dnsModule?.status == DnsLeakCheck.DnsModuleStatus.FAILED) {
+                    dnsModule.errorMessage
+                } else {
+                    null
+                }
+
+                CoreLogBuffer.i(
+                    "LeakCheck",
+                    "DNS 探测：whoami=${if (realDns?.whoamiIp != null) "已测到" else "未测到"}，" +
+                        "解析服务器=${realDns?.serverId ?: "无"}" +
+                        (dnsModule?.let { "，主模块=${it.summary}" } ?: "")
+                )
+
+                val dnsVerdictResult = DnsVerdict.decideWithDiagnostics(
+                    exitIp = exitGeo.publicIp,
+                    dnsIp = realDns?.whoamiIp,
+                    directIp = directIp,
+                    directMode = isDirectMode,
+                    remoteDnsRisk = remoteDnsRisk,
+                    dnsModuleError = dnsModuleError
+                )
+                val verdictResult = if (isDirectMode) {
+                    LeakVerdictResult(LeakVerdict.UNKNOWN, "当前为直连模式，不适用泄漏判断")
+                } else {
+                    LeakVerdict.decide(true, exitGeo.publicIp, directIp)
+                }
+                val purityResult = IpPurity.decide(exitGeo.hosting, exitGeo.proxy)
+                val dnsPathSummary = buildDnsPathSummary(
+                    settings = settings,
+                    realDns = realDns,
+                    dnsModule = dnsModule,
+                    remoteDnsRisk = remoteDnsRisk
+                )
+
+                LeakCheckResult(
+                    publicIp = exitGeo.publicIp,
+                    country = exitGeo.country,
+                    region = exitGeo.region,
+                    city = exitGeo.city,
+                    isp = exitGeo.isp,
                     dnsServers = listOf(settings.remoteDns),
-                    dnsMeasured = false,
+                    dnsMeasured = realDns?.whoamiIp != null,
                     directIp = directIp ?: "",
-                    verdict = LeakVerdict.LEAK_DETECTED,
-                    verdictReason = "SOCKS 隧道不可达",
-                    dnsVerdict = DnsVerdict.NOT_MEASURED,
-                    dnsVerdictReason = "隧道已死，未测 DNS",
-                    dnsResolverIp = "",
-                    dnsServerId = "",
-                    checkedAtMs = System.currentTimeMillis()
+                    verdict = verdictResult.verdict,
+                    verdictReason = verdictResult.reason,
+                    dnsVerdict = dnsVerdictResult.verdict,
+                    dnsVerdictReason = dnsVerdictResult.reason,
+                    dnsResolverIp = realDns?.whoamiIp ?: "",
+                    dnsServerId = realDns?.serverId ?: "",
+                    checkedAtMs = System.currentTimeMillis(),
+                    ipPurity = purityResult.purity,
+                    ipPurityReason = purityResult.reason,
+                    ipAsn = exitGeo.asn,
+                    ipTrustScore = trustScore,
+                    testedNodeId = testedNode?.id.orEmpty(),
+                    testedNodeName = testedNode?.name.orEmpty(),
+                    routingMode = settings.routingMode,
+                    dnsModuleSummary = dnsPathSummary
                 )
             }
-            val publicIp = ipObj.optString("query")
-            if (publicIp.isBlank()) error("IP 查询未返回出口地址")
-
-            // 真实 DNS 检测：向 ns3 要 whoami TXT，对照出口 IP；查不到/超时只标“未测出”，
-            // 绝不影响隧道结论、绝不走失败分支。注意走探测专用 SOCKS 端口。
-            val dnsPort = dnsSocksPort ?: XrayConfigGenerator.dnsProbeSocksPort(settings)
-            val realDns = runCatching {
-                DnsLeakCheck.probeRealDns(socksHost, dnsPort, dnsResolverHost, dnsResolverPort)
-            }.getOrNull()
-            // 诊断用：只记测没测到和解析服务器，不记 IP。
-            CoreLogBuffer.i(
-                "LeakCheck",
-                "DNS 探测：whoami=${if (realDns?.whoamiIp != null) "已测到" else "未测到"}，" +
-                    "解析服务器=${realDns?.serverId ?: "无"}"
-            )
-            val dnsVerdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
-                DnsVerdictResult(DnsVerdict.NOT_MEASURED, "当前为直连模式，不适用泄漏判断")
-            } else {
-                DnsVerdict.decide(publicIp, realDns?.whoamiIp, directIp, false)
-            }
-
-            val verdictResult = if (settings.routingMode == RoutingMode.DIRECT) {
-                // 直连模式本来就不走代理，出口 IP 就是真实 IP，不适用泄漏判断
-                LeakVerdictResult(LeakVerdict.UNKNOWN, "当前为直连模式，不适用泄漏判断")
-            } else {
-                LeakVerdict.decide(true, publicIp, directIp)
-            }
-
-            // IP 纯净度：ip-api 的 hosting 标记判定机房/住宅，as 字段取 ASN 编号。
-            // 信任分：ip.net.coffee 的 trust_score，查不到就不显示。
-            val purityResult = IpPurity.decide(ipObj.optBoolean("hosting"), ipObj.optBoolean("proxy"))
-            val ipAsn = ipObj.optString("as").substringBefore(" ")
-            val trustScore = fetchTrustScore(publicIp)
-
-            LeakCheckResult(
-                publicIp = publicIp,
-                country = ipObj.optString("country"),
-                region = ipObj.optString("regionName"),
-                city = ipObj.optString("city"),
-                isp = ipObj.optString("isp"),
-                dnsServers = listOf(settings.remoteDns),
-                dnsMeasured = realDns?.whoamiIp != null,
-                directIp = directIp ?: "",
-                verdict = verdictResult.verdict,
-                verdictReason = verdictResult.reason,
-                dnsVerdict = dnsVerdictResult.verdict,
-                dnsVerdictReason = dnsVerdictResult.reason,
-                dnsResolverIp = realDns?.whoamiIp ?: "",
-                dnsServerId = realDns?.serverId ?: "",
-                checkedAtMs = System.currentTimeMillis(),
-                ipPurity = purityResult.purity,
-                ipPurityReason = purityResult.reason,
-                ipAsn = ipAsn,
-                ipTrustScore = trustScore
-            )
         }.onFailure { err ->
             CoreLogBuffer.e("LeakCheck", "泄漏自检失败: ${err.message}")
         }
     }
 
-    /** 经指定客户端查 ip-api，返回解析后的 JSON；HTTP 错误 / 业务失败时抛错，连接失败时抛 IOException。 */
-    private fun fetchIpObject(client: OkHttpClient, url: String): JsonObject {
+    private class SocksTunnelUnreachableException(cause: Throwable? = null) : IOException("SOCKS 隧道不可达", cause)
+
+    private fun buildDnsPathSummary(
+        settings: AppSettings,
+        realDns: DnsLeakCheck.RealDnsResult?,
+        dnsModule: DnsLeakCheck.DnsModuleProbeResult?,
+        remoteDnsRisk: String?
+    ): String {
+        if (settings.routingMode == RoutingMode.DIRECT) {
+            return "直连 DNS：${settings.directDns}"
+        }
+        val parts = mutableListOf<String>()
+        if (!remoteDnsRisk.isNullOrBlank()) {
+            parts += remoteDnsRisk
+        } else if (dnsModule != null && dnsModule.summary.isNotBlank()) {
+            parts += dnsModule.summary
+        } else {
+            parts += "境外 DNS：${settings.remoteDns}"
+        }
+        val pop = realDns?.serverId?.trim().orEmpty()
+        if (pop.isNotBlank()) {
+            parts += "出口 POP：$pop"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun fetchExitGeoInfo(
+        client: OkHttpClient,
+        primaryUrl: String,
+        useFallbacks: Boolean,
+        socksHost: String,
+        socksPort: Int
+    ): ExitGeoInfo {
+        val primaryError = try {
+            return parseIpApiGeoInfo(fetchJsonObjectStrict(client, primaryUrl))
+        } catch (err: IOException) {
+            if (!useFallbacks || !probeSocksReachable(socksHost, socksPort)) {
+                throw SocksTunnelUnreachableException(err)
+            }
+            err
+        } catch (err: Throwable) {
+            if (!useFallbacks) throw err
+            err
+        }
+
+        val fallbackParsers: List<Pair<String, (String) -> ExitGeoInfo?>> = listOf(
+            "https://ipwho.is/" to ::parseIpWhoIsGeoInfo,
+            "https://api.ip.sb/geoip" to ::parseIpSbGeoInfo,
+            "https://api.ipify.org" to ::parsePlainIpGeoInfo
+        )
+        for ((url, parser) in fallbackParsers) {
+            val parsed = runCatching {
+                executeGetBody(client, url)?.let(parser)
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        throw IllegalStateException("代理节点无法访问外网或 IP 查询均超时（${primaryError.message ?: "请检查节点连通性"}）", primaryError)
+    }
+
+    /** 经指定客户端查 ip-api 严格校验；HTTP 错误 / 业务失败时抛错，连接失败时抛 IOException。 */
+    private fun fetchJsonObjectStrict(client: OkHttpClient, url: String): JsonObject {
         client.newCall(
             Request.Builder().url(url).build()
         ).execute().use { resp ->
@@ -565,8 +729,49 @@ class AppRepository(
         }
     }
 
-    /** 只取 IP 字符串：任何失败（连不上、HTTP 错误、业务失败、解析失败）都返回 null，调用方按“基线未获得”处理。 */
-    private fun queryIpOnly(client: OkHttpClient, url: String): String? {
+    private fun executeGetBody(client: OkHttpClient, url: String): String? {
+        return client.newCall(
+            Request.Builder()
+                .url(url)
+                .header("User-Agent", "I-Android/1.0")
+                .build()
+        ).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body.string()
+        }
+    }
+
+    private fun probeSocksReachable(host: String, port: Int): Boolean {
+        return runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), 500)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    /** 直连基线 IP 查询：主源失败/429 且允许降级时依次尝试国内稳定纯 IP 源。 */
+    private fun queryDirectBaselineIp(
+        client: OkHttpClient,
+        primaryUrl: String,
+        useFallbacks: Boolean
+    ): String? {
+        queryIpApiOnly(client, primaryUrl)?.let { return it }
+        if (!useFallbacks) return null
+        val fallbackUrls = listOf(
+            "https://4.ipw.cn",
+            "https://api-ipv4.ip.sb/ip",
+            "https://api.ipify.org"
+        )
+        for (url in fallbackUrls) {
+            val ip = runCatching {
+                executeGetBody(client, url)?.trim()?.takeIf { FormatUtils.isIpLiteral(it) }
+            }.getOrNull()
+            if (!ip.isNullOrBlank()) return ip
+        }
+        return null
+    }
+
+    private fun queryIpApiOnly(client: OkHttpClient, url: String): String? {
         return try {
             client.newCall(
                 Request.Builder().url(url).build()
@@ -574,21 +779,11 @@ class AppRepository(
                 if (!resp.isSuccessful) return null
                 val obj = JsonParser.parseString(resp.body.string()).asJsonObject
                 if (obj.optString("status") != "success") return null
-                obj.optString("query").ifBlank { return null }
+                obj.optString("query").ifBlank { null }
             }
         } catch (_: Exception) {
             null
         }
-    }
-
-    private fun JsonObject.optString(key: String, default: String = ""): String {
-        val el = get(key) ?: return default
-        return if (el.isJsonPrimitive) el.asString else default
-    }
-
-    private fun JsonObject.optBoolean(key: String): Boolean? {
-        val el = get(key) ?: return null
-        return if (el.isJsonPrimitive && el.asJsonPrimitive.isBoolean) el.asBoolean else null
     }
 
     /**
@@ -739,6 +934,93 @@ class AppRepository(
         // geosite.dat 11,589,481 字节；下限取实际大小约一半，错误页/截断文件绝无可能通过。
         private const val GEOIP_MIN_SIZE_BYTES = 8_000_000L
         private const val GEOSITE_MIN_SIZE_BYTES = 5_000_000L
+
+        internal data class ExitGeoInfo(
+            val publicIp: String,
+            val country: String = "",
+            val region: String = "",
+            val city: String = "",
+            val isp: String = "",
+            val asn: String = "",
+            val hosting: Boolean? = null,
+            val proxy: Boolean? = null
+        )
+
+        internal fun JsonObject.optString(key: String, default: String = ""): String {
+            val el = get(key) ?: return default
+            return if (el.isJsonPrimitive) el.asString else default
+        }
+
+        internal fun JsonObject.optBoolean(key: String): Boolean? {
+            val el = get(key) ?: return null
+            return if (el.isJsonPrimitive && el.asJsonPrimitive.isBoolean) el.asBoolean else null
+        }
+
+        internal fun JsonObject.optInt(key: String): Int? {
+            val el = get(key) ?: return null
+            return if (el.isJsonPrimitive && el.asJsonPrimitive.isNumber) el.asInt else null
+        }
+
+        internal fun parseIpApiGeoInfo(obj: JsonObject): ExitGeoInfo {
+            val publicIp = obj.optString("query")
+            if (publicIp.isBlank()) error("IP 查询未返回出口地址")
+            return ExitGeoInfo(
+                publicIp = publicIp,
+                country = obj.optString("country"),
+                region = obj.optString("regionName"),
+                city = obj.optString("city"),
+                isp = obj.optString("isp"),
+                asn = obj.optString("as").substringBefore(" "),
+                hosting = obj.optBoolean("hosting"),
+                proxy = obj.optBoolean("proxy")
+            )
+        }
+
+        internal fun parseIpWhoIsGeoInfo(body: String): ExitGeoInfo? {
+            val obj = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return null
+            if (obj.optBoolean("success") == false) return null
+            val ip = obj.optString("ip").trim()
+            if (!FormatUtils.isIpLiteral(ip)) return null
+            val conn = obj.get("connection")?.takeIf { it.isJsonObject }?.asJsonObject
+            val asnNum = conn?.optInt("asn")
+            val asn = if (asnNum != null && asnNum > 0) "AS$asnNum" else ""
+            val isp = conn?.optString("isp").orEmpty().ifBlank { conn?.optString("org").orEmpty() }
+            return ExitGeoInfo(
+                publicIp = ip,
+                country = obj.optString("country"),
+                region = obj.optString("region"),
+                city = obj.optString("city"),
+                isp = isp,
+                asn = asn,
+                hosting = null,
+                proxy = null
+            )
+        }
+
+        internal fun parseIpSbGeoInfo(body: String): ExitGeoInfo? {
+            val obj = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return null
+            val ip = obj.optString("ip").trim()
+            if (!FormatUtils.isIpLiteral(ip)) return null
+            val asnNum = obj.optInt("asn")
+            val asn = if (asnNum != null && asnNum > 0) "AS$asnNum" else ""
+            val isp = obj.optString("isp").ifBlank { obj.optString("organization") }
+            return ExitGeoInfo(
+                publicIp = ip,
+                country = obj.optString("country"),
+                region = obj.optString("region"),
+                city = obj.optString("city"),
+                isp = isp,
+                asn = asn,
+                hosting = null,
+                proxy = null
+            )
+        }
+
+        internal fun parsePlainIpGeoInfo(body: String): ExitGeoInfo? {
+            val ip = body.trim()
+            if (!FormatUtils.isIpLiteral(ip)) return null
+            return ExitGeoInfo(publicIp = ip)
+        }
 
         internal data class SubscriptionMergeOutcome(
             val mergedAllNodes: List<ServerNode>,

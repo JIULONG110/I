@@ -5,7 +5,9 @@ import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
+import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.data.model.ServerNode
 import com.sun.net.httpserver.HttpServer
 import io.mockk.every
 import io.mockk.mockk
@@ -183,6 +185,66 @@ class AppRepositoryLeakCheckTest {
         } finally {
             failingServer.stop(0)
         }
+    }
+
+    @Test
+    fun `误设国内remoteDns时自检识别DNS风险并附带实测节点元数据`() = runBlocking {
+        val storage = mockk<AppStorage>()
+        val node = ServerNode(
+            id = "node-hk",
+            name = "香港高速",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.10",
+            port = 443
+        )
+        val badDnsSettings = AppSettings(
+            socksPort = socks.port,
+            remoteDns = "223.5.5.5",
+            routingMode = RoutingMode.RULE_BYPASS_CN
+        )
+        every { storage.readSettingsSnapshotSync() } returns badDnsSettings
+        every { storage.nodesFlow } returns MutableStateFlow(listOf(node))
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow("node-hk")
+        every { storage.settingsFlow } returns MutableStateFlow(badDnsSettings)
+
+        val repo = AppRepository(mockk<Context>(), storage)
+        val result = repo.runLeakCheck(
+            ipApiUrl = directUrl(proxiedServer),
+            directIpApiUrl = directUrl(directServer),
+            socksPort = socks.port,
+            dnsSocksPort = socks.port,
+            dnsResolverHost = "127.0.0.1",
+            dnsResolverPort = dns.port
+        )
+        assertTrue(result.isSuccess)
+        val check = result.getOrThrow()
+        assertEquals(LeakVerdict.NOT_LEAKED, check.verdict)
+        assertEquals(DnsVerdict.LEAK_DETECTED, check.dnsVerdict)
+        assertEquals("香港高速", check.testedNodeName)
+        assertEquals(RoutingMode.RULE_BYPASS_CN, check.routingMode)
+        assertTrue(check.dnsModuleSummary.contains("223.5.5.5"))
+    }
+
+    @Test
+    fun `备用GeoIP与纯IP解析器兼容ipwho与ipsb格式`() {
+        val ipWho = AppRepository.parseIpWhoIsGeoInfo(
+            """{"ip":"203.0.113.8","success":true,"country":"Japan","region":"Tokyo","city":"Tokyo","connection":{"asn":24940,"isp":"Example ISP"}}"""
+        )
+        assertEquals("203.0.113.8", ipWho?.publicIp)
+        assertEquals("Japan", ipWho?.country)
+        assertEquals("AS24940", ipWho?.asn)
+        assertEquals("Example ISP", ipWho?.isp)
+
+        val ipSb = AppRepository.parseIpSbGeoInfo(
+            """{"ip":"203.0.113.9","country":"Singapore","region":"Singapore","city":"Singapore","organization":"Cloud Co","asn":13335}"""
+        )
+        assertEquals("203.0.113.9", ipSb?.publicIp)
+        assertEquals("AS13335", ipSb?.asn)
+        assertEquals("Cloud Co", ipSb?.isp)
+
+        val plain = AppRepository.parsePlainIpGeoInfo("  203.0.113.10\n")
+        assertEquals("203.0.113.10", plain?.publicIp)
     }
 
     /** 返回写死 IP 的假 ip-api：只认 status=success，其余字段填固定值。 */

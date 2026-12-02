@@ -72,6 +72,39 @@ enum class DnsVerdict {
                 "DNS 查到 $dns，与出口 IP 一致"
             )
         }
+
+        /**
+         * 综合判断 DNS 泄漏结论：除比对出口 IP / 直连基线外，同时纳管 `remoteDns` 配置风险与主 DNS 模块实测结果。
+         */
+        fun decideWithDiagnostics(
+            exitIp: String?,
+            dnsIp: String?,
+            directIp: String?,
+            directMode: Boolean,
+            remoteDnsRisk: String? = null,
+            dnsModuleError: String? = null
+        ): DnsVerdictResult {
+            if (directMode) {
+                return DnsVerdictResult(
+                    NOT_MEASURED,
+                    "当前为直连模式，不适用泄漏判断"
+                )
+            }
+            if (!remoteDnsRisk.isNullOrBlank()) {
+                return DnsVerdictResult(
+                    LEAK_DETECTED,
+                    remoteDnsRisk
+                )
+            }
+            val base = decide(exitIp = exitIp, dnsIp = dnsIp, directIp = directIp, directMode = false)
+            if (base.verdict == NOT_LEAKED && !dnsModuleError.isNullOrBlank()) {
+                return DnsVerdictResult(
+                    LEAK_DETECTED,
+                    "出口 DNS 一致，但$dnsModuleError"
+                )
+            }
+            return base
+        }
     }
 }
 

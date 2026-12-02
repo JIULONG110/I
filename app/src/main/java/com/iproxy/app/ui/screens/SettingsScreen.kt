@@ -65,6 +65,9 @@ import com.iproxy.app.ui.components.PrototypeSwitch
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import kotlinx.coroutines.launch
 import libv2ray.Libv2ray
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 设置页：全面采用 3D 蓝色实体玻璃材质与持续流动蓝色星链粒子，开启/关闭状态均有动效且一目了然。
@@ -252,12 +255,34 @@ fun SettingsScreen(
                     enabled = !isCheckingLeak,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (isCheckingLeak) "正在检测…" else "检测连接状态", fontWeight = FontWeight.SemiBold)
+                    Text(if (isCheckingLeak) "正在并发检测…" else "检测连接状态", fontWeight = FontWeight.SemiBold)
+                }
+                if (isCheckingLeak) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassLoadingIndicator(compact = true)
+                        Text(
+                            text = "正在并发校验直连基线、代理出口与 DNS 通路…",
+                            fontSize = 11.sp,
+                            color = ProtoTextMuted
+                        )
+                    }
                 }
                 if (leakCheckError != null) {
                     Text(leakCheckError, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFFFCA5A5))
                 }
                 if (leakCheckResult != null) {
+                    val targetName = leakCheckResult.testedNodeName.ifBlank { selectedNodeName ?: "当前节点" }
+                    val timeStr = remember(leakCheckResult.checkedAtMs) {
+                        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(leakCheckResult.checkedAtMs))
+                    }
+                    Text(
+                        text = "实测：$targetName · ${leakCheckResult.routingMode.title} · $timeStr",
+                        fontSize = 11.sp,
+                        color = Color(0xFFBFF5FF)
+                    )
                     GlassDivider()
                     val (verdictText, verdictColor) = when (leakCheckResult.verdict) {
                         LeakVerdict.NOT_LEAKED -> "隧道 · 未泄漏" to Color(0xFF4ADE80)
@@ -342,9 +367,12 @@ fun SettingsScreen(
                             "未测出"
                         }
                     )
-                    if (leakCheckResult.dnsServerId.isNotBlank()) {
+                    val dnsDiag = leakCheckResult.dnsModuleSummary.ifBlank {
+                        leakCheckResult.dnsServerId.takeIf { it.isNotBlank() }?.let { "解析服务器：$it" }.orEmpty()
+                    }
+                    if (dnsDiag.isNotBlank()) {
                         Text(
-                            text = "解析服务器：${leakCheckResult.dnsServerId}（Cloudflare）",
+                            text = "DNS 通路：$dnsDiag",
                             fontSize = 11.sp,
                             lineHeight = 17.sp,
                             color = ProtoTextSubtle

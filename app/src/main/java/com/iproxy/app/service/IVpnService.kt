@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.StrictMode
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -691,10 +692,12 @@ class IVpnService : VpnService() {
         statsJob = serviceScope.launch {
             var totalUp = 0L
             var totalDown = 0L
-            var sampleCount = 0
+            var lastWatchdogMs = System.currentTimeMillis()
+            val powerManager = getSystemService(PowerManager::class.java)
 
             while (isActive) {
-                delay(STATS_POLL_INTERVAL_MS)
+                val isInteractive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+                delay(if (isInteractive) STATS_POLL_INTERVAL_MS else IDLE_STATS_POLL_INTERVAL_MS)
 
                 val controller = coreController ?: break
                 val rawStats = runCatching { controller.queryAllOutboundTrafficStats() }.getOrNull().orEmpty()
@@ -727,13 +730,18 @@ class IVpnService : VpnService() {
                 )
                 refreshTubeNotification(_runtimeState.value)
 
-                // 看门狗：每 5 次采样确认隧道还活着，死了就走断线处理
-                sampleCount++
-                if (sampleCount % 5 == 0) {
-                    val hevOk = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
-                    val socksOk = hevOk && probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
-                    if (!hevOk || !socksOk) {
-                        CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (hev=$hevOk, socks=$socksOk)")
+                // 看门狗：按固定时间窗口确认转发链路与 SOCKS 入站存活（仅本地代理模式不校验 hev）
+                val now = System.currentTimeMillis()
+                if (now - lastWatchdogMs >= WATCHDOG_INTERVAL_MS) {
+                    lastWatchdogMs = now
+                    val hevOk = if (proxyOnlyMode) {
+                        false
+                    } else {
+                        runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+                    }
+                    val socksOk = (proxyOnlyMode || hevOk) && probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
+                    if (!isWatchdogHealthy(proxyOnlyMode, hevOk, socksOk)) {
+                        CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, hev=$hevOk, socks=$socksOk)")
                         lifecycleMutex.withLock {
                             handleUnexpectedDisconnect("隧道存活探测失败")
                         }
@@ -1102,7 +1110,15 @@ class IVpnService : VpnService() {
         private const val WATCHDOG_PROBE_TIMEOUT_MS = 800
         private const val HEV_TASK_STACK_SIZE = 86016
         private const val STATS_POLL_INTERVAL_MS = 1000L
+        private const val IDLE_STATS_POLL_INTERVAL_MS = 3000L
+        private const val WATCHDOG_INTERVAL_MS = 5000L
         private const val TUBE_TEXT_MIN_INTERVAL_MS = 2000L
+
+        internal fun isWatchdogHealthy(
+            proxyOnlyMode: Boolean,
+            hevRunning: Boolean,
+            socksReachable: Boolean
+        ): Boolean = (proxyOnlyMode || hevRunning) && socksReachable
         private const val ROAMING_SETTLE_DELAY_MS = 600L
         private const val ROAMING_COOLDOWN_MS = 3000L
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"

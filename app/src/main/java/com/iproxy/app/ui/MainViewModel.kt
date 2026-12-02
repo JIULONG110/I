@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -72,8 +73,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _leakCheckError = MutableStateFlow<String?>(null)
     val leakCheckError: StateFlow<String?> = _leakCheckError.asStateFlow()
 
-    // 上一次做过泄漏自检的节点 id；切换节点后自动重测，用的就是它来判断
-    private var lastAutoLeakCheckNodeId: String? = null
+    // 上一次做过泄漏自检的连接会话签名（节点 + 连接时间 + 关键网络/DNS/分流配置）；切换任意一项都会自动重测
+    private var lastAutoLeakCheckSignature: String? = null
     private var autoLeakCheckJob: Job? = null
 
     private val _isRefreshingSubs = MutableStateFlow(false)
@@ -137,24 +138,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // 切换节点后自动重测泄漏：连上新节点就立刻刷新自检结果，不用再手动点
+        // 监听连接会话与关键 DNS/分流参数变化：断开时清除陈旧自检结论，连上或热重载后自动防抖重测。
         viewModelScope.launch {
-            runtimeState.collect { state ->
-                val nodeId = state.activeNodeId
-                if (state.status == VpnStatus.CONNECTED && nodeId != null && nodeId != lastAutoLeakCheckNodeId) {
-                    autoLeakCheckJob?.cancel()
-                    autoLeakCheckJob = viewModelScope.launch {
-                        while (_isCheckingLeak.value) delay(500)
-                        if (runtimeState.value.status == VpnStatus.CONNECTED
-                            && runtimeState.value.activeNodeId == nodeId
-                            && lastAutoLeakCheckNodeId != nodeId
-                        ) {
-                            runLeakCheck()
+            combine(runtimeState, settings) { state, curSettings ->
+                val sig = if (state.status == VpnStatus.CONNECTED && state.activeNodeId != null) {
+                    buildLeakCheckSignature(state, curSettings)
+                } else {
+                    null
+                }
+                state.status to sig
+            }
+                .distinctUntilChanged()
+                .collect { (status, signature) ->
+                    when (status) {
+                        VpnStatus.DISCONNECTED, VpnStatus.ERROR -> {
+                            autoLeakCheckJob?.cancel()
+                            lastAutoLeakCheckSignature = null
+                            _leakCheckResult.value = null
+                            _leakCheckError.value = null
+                        }
+                        VpnStatus.CONNECTING, VpnStatus.DISCONNECTING, VpnStatus.LOCKED -> {
+                            autoLeakCheckJob?.cancel()
+                            _leakCheckResult.value = null
+                            _leakCheckError.value = null
+                        }
+                        VpnStatus.CONNECTED -> {
+                            if (signature != null && signature != lastAutoLeakCheckSignature) {
+                                autoLeakCheckJob?.cancel()
+                                autoLeakCheckJob = viewModelScope.launch {
+                                    delay(800L)
+                                    while (_isCheckingLeak.value) delay(400L)
+                                    val latestSig = buildLeakCheckSignature(runtimeState.value, settings.value)
+                                    if (runtimeState.value.status == VpnStatus.CONNECTED &&
+                                        latestSig == signature &&
+                                        lastAutoLeakCheckSignature != signature
+                                    ) {
+                                        runLeakCheck(expectedSignature = signature)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
         }
+    }
+
+    private fun buildLeakCheckSignature(state: VpnRuntimeState, curSettings: AppSettings): String? {
+        val nodeId = state.activeNodeId ?: return null
+        if (state.status != VpnStatus.CONNECTED) return null
+        return listOf(
+            nodeId,
+            state.connectedSinceMs.toString(),
+            curSettings.routingMode.name,
+            curSettings.remoteDns.trim(),
+            curSettings.directDns.trim(),
+            curSettings.enableFakeDns.toString(),
+            curSettings.enableIpv6.toString(),
+            curSettings.proxyOnlyMode.toString()
+        ).joinToString("|")
     }
 
     fun checkForAppUpdate(silentIfLatest: Boolean = false) {
@@ -447,43 +488,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 点测速：全部节点真连接测速，测完按纯延迟从快到慢排序。 */
     fun measureAllNodes() {
+        if (_isTestingLatency.value) return
+        autoOptimizeJob?.cancel()
         viewModelScope.launch {
             if (nodes.value.isEmpty()) {
                 emitToast("暂无节点可测速")
                 return@launch
             }
             _isTestingLatency.value = true
-            repository.measureNodesDelay()
-            repository.sortNodesByLatency()
-            _isTestingLatency.value = false
-            emitToast("全部节点测速完成，已按延迟从快到慢排序")
+            try {
+                repository.measureNodesDelay()
+                repository.sortNodesByLatency()
+                emitToast("全部节点测速完成，已按延迟从快到慢排序")
+            } finally {
+                _isTestingLatency.value = false
+            }
         }
     }
 
     fun measureSingleNode(nodeId: String) {
+        if (_isTestingLatency.value) return
+        autoOptimizeJob?.cancel()
         viewModelScope.launch {
             _isTestingLatency.value = true
-            repository.measureNodesDelay(listOf(nodeId))
-            _isTestingLatency.value = false
+            try {
+                repository.measureNodesDelay(listOf(nodeId))
+            } finally {
+                _isTestingLatency.value = false
+            }
         }
     }
 
-    fun runLeakCheck() {
+    fun runLeakCheck(expectedSignature: String? = null) {
         if (_isCheckingLeak.value) return
         viewModelScope.launch {
             if (runtimeState.value.status != VpnStatus.CONNECTED) {
                 _leakCheckError.value = "未连接，无法检测"
                 return@launch
             }
-            // 记下这次测的是哪个节点，手动点了也不用再自动重测一次
-            lastAutoLeakCheckNodeId = runtimeState.value.activeNodeId
+            val currentSig = buildLeakCheckSignature(runtimeState.value, settings.value)
+            lastAutoLeakCheckSignature = expectedSignature ?: currentSig
             autoLeakCheckJob?.cancel()
             _isCheckingLeak.value = true
             _leakCheckError.value = null
             try {
                 repository.runLeakCheck()
-                    .onSuccess { _leakCheckResult.value = it }
-                    .onFailure { err -> _leakCheckError.value = err.message ?: "检测失败" }
+                    .onSuccess { result ->
+                        if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                            _leakCheckResult.value = result
+                        }
+                    }
+                    .onFailure { err ->
+                        if (runtimeState.value.status == VpnStatus.CONNECTED) {
+                            _leakCheckError.value = err.message ?: "检测失败"
+                        }
+                    }
             } finally {
                 _isCheckingLeak.value = false
             }

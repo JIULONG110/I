@@ -69,4 +69,14 @@ class IVpnServiceConfigTest {
         assertTrue(connecting.expandedTitle.contains("日本节点"))
         assertTrue(connecting.statusBadge.contains("连接中"))
     }
+
+    @Test
+    fun `watchdog treats proxyOnly mode as healthy without hev tunnel when socks is reachable`() {
+        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = false, socksReachable = true))
+        assertTrue(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = true, socksReachable = true))
+        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = true, socksReachable = false))
+
+        assertTrue(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = true))
+        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = false))
+    }
 }
