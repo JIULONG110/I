@@ -165,8 +165,20 @@ class AppStorage(private val context: Context) {
         val rawSubs = (payload.subscriptions as List<Subscription>?) ?: emptyList()
         val rawSettings = (payload.settings as AppSettings?)?.sanitized() ?: AppSettings()
         val sanitizedNodes = rawNodes.map { it.sanitized() }
+        val sanitizedSubs = rawSubs.mapNotNull { sub ->
+            val trimmedUrl = sub.url.trim()
+            if (!trimmedUrl.startsWith("https://", ignoreCase = true) &&
+                !trimmedUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
+            sub.copy(
+                name = sub.name.trim().ifBlank { "订阅" },
+                url = trimmedUrl
+            )
+        }
         saveNodesSync(sanitizedNodes)
-        saveSubscriptionsSync(rawSubs)
+        saveSubscriptionsSync(sanitizedSubs)
         updateSettings { rawSettings }
         if (getSelectedNodeIdSync() == null && sanitizedNodes.isNotEmpty()) {
             setSelectedNodeIdSync(sanitizedNodes.first().id)

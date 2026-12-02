@@ -3,6 +3,7 @@ package com.iproxy.app.ui
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -199,9 +201,15 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    fun copyToClipboard(text: String, tip: String) {
+    fun copyToClipboard(text: String, tip: String, sensitive: Boolean = true) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("I", text))
+        val clip = ClipData.newPlainText("I", text)
+        if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        cm.setPrimaryClip(clip)
         scope.launch { snackbarHostState.showSnackbar(tip) }
     }
 

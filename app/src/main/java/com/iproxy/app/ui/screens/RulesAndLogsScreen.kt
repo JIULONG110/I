@@ -353,6 +353,13 @@ private fun RulesConfigTab(
                     ) {
                         Text("选择应用 (${settings.selectedAppPackages.size})", fontWeight = FontWeight.SemiBold)
                     }
+                    if (settings.perAppMode == PerAppMode.ONLY_PROXY_SELECTED && settings.selectedAppPackages.isEmpty()) {
+                        Text(
+                            text = "请至少选择 1 个应用，否则将阻止启动以防误放行全部流量",
+                            fontSize = 11.sp,
+                            color = Color(0xFFFFD180)
+                        )
+                    }
                 }
             }
         }

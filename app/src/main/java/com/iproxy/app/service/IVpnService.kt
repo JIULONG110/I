@@ -212,6 +212,30 @@ class IVpnService : VpnService() {
             return
         }
 
+        val perAppPolicyError = validatePerAppPolicyError(settings, packageName) { pkg ->
+            runCatching {
+                packageManager.getApplicationInfo(pkg, 0)
+                true
+            }.getOrDefault(false)
+        }
+        if (perAppPolicyError != null) {
+            CoreLogBuffer.e(TAG, perAppPolicyError)
+            reconnectLoopActive = false
+            reconnectPreserveTun = false
+            stopVpnTunnelSync(resetState = false)
+            updateState(
+                VpnRuntimeState(
+                    status = VpnStatus.ERROR,
+                    activeNodeId = node.id,
+                    activeNodeName = node.name,
+                    activeNodeProtocol = node.badgeText(),
+                    lastError = perAppPolicyError
+                )
+            )
+            terminateServiceCleanly()
+            return
+        }
+
         // 重连只停转发层，TUN 保留；全新启动才安全关闭旧实例。
         // 只有网络锁循环才复用 TUN，无锁重连每次重建 TUN。
         if (retry && reconnectPreserveTun) {
@@ -402,15 +426,16 @@ class IVpnService : VpnService() {
             }
             PerAppMode.ONLY_PROXY_SELECTED -> {
                 val targets = selected.filter { it != selfPkg }
-                if (targets.isEmpty()) {
-                    runCatching { builder.addDisallowedApplication(selfPkg) }
-                } else {
-                    targets.forEach { pkg ->
-                        try {
-                            builder.addAllowedApplication(pkg)
-                        } catch (_: PackageManager.NameNotFoundException) {
-                        }
+                var addedCount = 0
+                targets.forEach { pkg ->
+                    try {
+                        builder.addAllowedApplication(pkg)
+                        addedCount++
+                    } catch (_: PackageManager.NameNotFoundException) {
                     }
+                }
+                if (addedCount == 0) {
+                    error("已开启「仅代理选中的应用」，但未匹配到有效已安装应用，已拒绝放行全部流量")
                 }
             }
         }
@@ -681,7 +706,7 @@ class IVpnService : VpnService() {
                 .distinct()
             if (ips.isNotEmpty()) {
                 result[host] = ips
-                CoreLogBuffer.i(TAG, "已预解析节点域名 $host -> ${ips.joinToString(", ")}")
+                CoreLogBuffer.i(TAG, "已预解析节点域名 ${FormatUtils.maskHostForLog(host)} (${ips.size} 条地址)")
             }
         }
         return result
@@ -1119,6 +1144,33 @@ class IVpnService : VpnService() {
             hevRunning: Boolean,
             socksReachable: Boolean
         ): Boolean = (proxyOnlyMode || hevRunning) && socksReachable
+
+        internal fun resolveValidAllowedPackages(
+            settings: AppSettings,
+            selfPackageName: String,
+            isPackageInstalled: (String) -> Boolean
+        ): List<String> = settings.selectedAppPackages
+            .asSequence()
+            .filter { it.isNotBlank() && it != selfPackageName }
+            .distinct()
+            .filter(isPackageInstalled)
+            .toList()
+
+        internal fun validatePerAppPolicyError(
+            settings: AppSettings,
+            selfPackageName: String,
+            isPackageInstalled: (String) -> Boolean
+        ): String? {
+            if (settings.proxyOnlyMode || settings.perAppMode != PerAppMode.ONLY_PROXY_SELECTED) {
+                return null
+            }
+            val validTargets = resolveValidAllowedPackages(settings, selfPackageName, isPackageInstalled)
+            return if (validTargets.isEmpty()) {
+                "已开启「仅代理选中的应用」，但未选择有效已安装应用；为防止全部流量被放行，已阻止启动，请先选择目标应用"
+            } else {
+                null
+            }
+        }
         private const val ROAMING_SETTLE_DELAY_MS = 600L
         private const val ROAMING_COOLDOWN_MS = 3000L
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"

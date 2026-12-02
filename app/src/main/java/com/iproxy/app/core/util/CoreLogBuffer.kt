@@ -28,11 +28,12 @@ object CoreLogBuffer {
     }
 
     fun append(level: String, tag: String, message: String) {
+        val sanitized = FormatUtils.redactSensitiveText(message)
         synchronized(lock) {
             if (queue.size >= MAX_ENTRIES) {
                 queue.removeFirst()
             }
-            queue.addLast(LogEntry(level = level, tag = tag, message = message))
+            queue.addLast(LogEntry(level = level, tag = tag, message = sanitized))
             _logsFlow.value = queue.toList()
         }
     }

@@ -24,6 +24,7 @@ object XrayConfigGenerator {
 
     private val gson = GsonBuilder().setPrettyPrinting().create()
     private const val PROXY_BALANCER_TAG = "proxy-balancer"
+    private val LOOPBACK_LISTEN_HOSTS = setOf("127.0.0.1", "::1", "localhost")
 
     /**
      * DNS 探测专用 SOCKS 入站端口：主 SOCKS 端口 +2（默认 10810），
@@ -139,7 +140,13 @@ object XrayConfigGenerator {
                 JsonParser.parseString(node.customRawJson).asJsonObject
             }.getOrNull()
             if (customRoot != null && customRoot.has("outbounds")) {
-                return customRoot.toString()
+                // 测速专用配置移除自定义入站监听与统计节点，避免暴露 0.0.0.0 端口或与主代理端口冲突
+                val sanitized = customRoot.deepCopy()
+                sanitized.remove("inbounds")
+                sanitized.remove("fakedns")
+                sanitized.remove("stats")
+                sanitized.add("log", JsonObject().apply { addProperty("loglevel", "none") })
+                return sanitized.toString()
             }
         }
         val plan = buildProxyPlan(node, settings, emptyMap(), allNodes)
@@ -282,6 +289,15 @@ object XrayConfigGenerator {
         } else {
             buildInbounds(settings).also { clonedRoot.add("inbounds", it) }
         }
+        inbounds.forEach { elem ->
+            if (!elem.isJsonObject) return@forEach
+            val inboundObj = elem.asJsonObject
+            val tag = inboundObj.get("tag")?.takeIf { it.isJsonPrimitive }?.asString
+            val rawListen = inboundObj.get("listen")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            if (tag == "socks-dns" || (!settings.allowLanShare && rawListen !in LOOPBACK_LISTEN_HOSTS)) {
+                inboundObj.addProperty("listen", "127.0.0.1")
+            }
+        }
         val hasDnsProbeInbound = inbounds.any {
             it.isJsonObject && it.asJsonObject.get("tag")?.asString == "socks-dns"
         }
@@ -310,14 +326,36 @@ object XrayConfigGenerator {
                 }
             }
         }
+        if (!settings.enableIpv6 && settings.routingMode != RoutingMode.DIRECT &&
+            clonedRoot.has("dns") && clonedRoot.get("dns").isJsonObject
+        ) {
+            clonedRoot.getAsJsonObject("dns").addProperty("queryStrategy", "UseIPv4")
+        }
 
-        val primaryProxyTag = clonedRoot.getAsJsonArray("outbounds")
+        val outboundsArr = clonedRoot.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray
+        val primaryProxyTag = outboundsArr
             ?.mapNotNull { it.takeIf { elem -> elem.isJsonObject }?.asJsonObject?.get("tag")?.asString }
             ?.firstOrNull { it == "proxy" }
-            ?: clonedRoot.getAsJsonArray("outbounds")
+            ?: outboundsArr
                 ?.mapNotNull { it.takeIf { elem -> elem.isJsonObject }?.asJsonObject?.get("tag")?.asString }
                 ?.firstOrNull { it.isNotBlank() && it != "direct" && it != "block" && it != "dns-out" }
             ?: "proxy"
+
+        val existingBlackholeTag = outboundsArr
+            ?.firstOrNull { elem ->
+                elem.isJsonObject && (
+                    elem.asJsonObject.get("protocol")?.asString == "blackhole" ||
+                        elem.asJsonObject.get("tag")?.asString == "block"
+                    )
+            }?.asJsonObject?.get("tag")?.asString
+        val blockTag = if (existingBlackholeTag != null) {
+            existingBlackholeTag
+        } else if (outboundsArr != null && !settings.enableIpv6 && settings.routingMode != RoutingMode.DIRECT) {
+            outboundsArr.add(buildBlockOutbound())
+            "block"
+        } else {
+            null
+        }
 
         val routingObj = if (clonedRoot.has("routing") && clonedRoot.get("routing").isJsonObject) {
             clonedRoot.getAsJsonObject("routing")
@@ -334,17 +372,28 @@ object XrayConfigGenerator {
             rule.isJsonObject && rule.asJsonObject.getAsJsonArray("inboundTag")
                 ?.any { tag -> tag.asString == "socks-dns" } == true
         }
-        if (!hasDnsProbeRule && settings.routingMode != RoutingMode.DIRECT) {
-            val prepended = JsonArray().apply {
-                add(JsonObject().apply {
-                    addProperty("type", "field")
-                    add("inboundTag", JsonArray().apply { add("socks-dns") })
-                    addProperty("outboundTag", primaryProxyTag)
-                })
-                existingRules.forEach { add(it) }
-            }
-            routingObj.add("rules", prepended)
+        val hasIpv6BlockRule = existingRules.any { rule ->
+            rule.isJsonObject && rule.asJsonObject.getAsJsonArray("ip")
+                ?.any { ip -> ip.asString == "::/0" } == true
         }
+
+        val updatedRules = JsonArray()
+        if (!hasDnsProbeRule && settings.routingMode != RoutingMode.DIRECT) {
+            updatedRules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("inboundTag", JsonArray().apply { add("socks-dns") })
+                addProperty("outboundTag", primaryProxyTag)
+            })
+        }
+        if (!settings.enableIpv6 && settings.routingMode != RoutingMode.DIRECT && !hasIpv6BlockRule && blockTag != null) {
+            updatedRules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("ip", JsonArray().apply { add("::/0") })
+                addProperty("outboundTag", blockTag)
+            })
+        }
+        existingRules.forEach { updatedRules.add(it) }
+        routingObj.add("rules", updatedRules)
 
         if (!clonedRoot.has("stats")) {
             clonedRoot.add("stats", JsonObject())

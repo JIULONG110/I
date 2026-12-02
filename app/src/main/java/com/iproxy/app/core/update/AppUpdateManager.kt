@@ -15,6 +15,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.iproxy.app.BuildConfig
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.HttpSecurity.hardenHttpsRedirects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -80,12 +81,14 @@ class AppUpdateManager(private val context: Context) {
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
+        .hardenHttpsRedirects()
         .build()
 
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .followRedirects(true)
+        .hardenHttpsRedirects()
         .build()
 
     suspend fun checkForUpdate(
@@ -491,6 +494,9 @@ class AppUpdateManager(private val context: Context) {
 
         internal fun buildDownloadSources(primaryUrl: String): List<String> {
             val trimmed = primaryUrl.trim()
+            if (!trimmed.startsWith("https://", ignoreCase = true)) {
+                error("安装包下载地址必须使用 HTTPS")
+            }
             if (trimmed.startsWith("https://github.com/")) {
                 return listOf(
                     trimmed,
@@ -591,7 +597,9 @@ class AppUpdateManager(private val context: Context) {
             val cleanVersion = tagName.removePrefix("v").removePrefix("V")
             val title = releaseObj.get("name")?.asString?.takeIf { it.isNotBlank() } ?: "发现新版本 $tagName"
             val notes = releaseObj.get("body")?.asString?.trim().orEmpty()
-            val htmlUrl = releaseObj.get("html_url")?.asString?.takeIf { it.isNotBlank() } ?: RELEASES_PAGE_URL
+            val htmlUrl = releaseObj.get("html_url")?.asString
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: RELEASES_PAGE_URL
 
             return AppUpdateInfo(
                 tagName = tagName,

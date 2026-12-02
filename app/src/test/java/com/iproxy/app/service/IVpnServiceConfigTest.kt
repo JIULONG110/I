@@ -1,7 +1,11 @@
 package com.iproxy.app.service
 
 import com.iproxy.app.data.model.AppSettings
+import com.iproxy.app.data.model.PerAppMode
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -78,5 +82,58 @@ class IVpnServiceConfigTest {
 
         assertTrue(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = true))
         assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = false))
+    }
+
+    @Test
+    fun `only-proxy-selected mode fails closed when no valid installed package is selected`() {
+        val emptySelection = AppSettings(
+            perAppMode = PerAppMode.ONLY_PROXY_SELECTED,
+            selectedAppPackages = emptySet(),
+            proxyOnlyMode = false
+        )
+        assertNotNull(
+            IVpnService.validatePerAppPolicyError(emptySelection, "com.iproxy.app") { true }
+        )
+
+        val selfOrUninstalledOnly = AppSettings(
+            perAppMode = PerAppMode.ONLY_PROXY_SELECTED,
+            selectedAppPackages = setOf("com.iproxy.app", "com.missing.app"),
+            proxyOnlyMode = false
+        )
+        assertNotNull(
+            IVpnService.validatePerAppPolicyError(selfOrUninstalledOnly, "com.iproxy.app") { pkg ->
+                pkg == "com.iproxy.app"
+            }
+        )
+
+        val validSelection = AppSettings(
+            perAppMode = PerAppMode.ONLY_PROXY_SELECTED,
+            selectedAppPackages = setOf("com.iproxy.app", "org.mozilla.firefox", "com.missing.app"),
+            proxyOnlyMode = false
+        )
+        assertEquals(
+            listOf("org.mozilla.firefox"),
+            IVpnService.resolveValidAllowedPackages(validSelection, "com.iproxy.app") { pkg ->
+                pkg == "org.mozilla.firefox"
+            }
+        )
+        assertNull(
+            IVpnService.validatePerAppPolicyError(validSelection, "com.iproxy.app") { pkg ->
+                pkg == "org.mozilla.firefox"
+            }
+        )
+
+        assertNull(
+            IVpnService.validatePerAppPolicyError(
+                emptySelection.copy(proxyOnlyMode = true),
+                "com.iproxy.app"
+            ) { true }
+        )
+        assertNull(
+            IVpnService.validatePerAppPolicyError(
+                emptySelection.copy(perAppMode = PerAppMode.BYPASS_SELECTED),
+                "com.iproxy.app"
+            ) { false }
+        )
     }
 }

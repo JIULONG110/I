@@ -1,5 +1,6 @@
 package com.iproxy.app.core.util
 
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -114,5 +115,60 @@ object FormatUtils {
     fun formatHostPort(host: String, port: Int): String {
         val clean = host.trim().removePrefix("[").removeSuffix("]")
         return if (clean.contains(':')) "[$clean]:$port" else "$clean:$port"
+    }
+
+    /**
+     * 脱敏节点域名或 IP 供日志输出，避免导出日志时泄漏真实节点服务器地址。
+     */
+    fun maskHostForLog(host: String): String {
+        val clean = host.trim().removePrefix("[").removeSuffix("]")
+        if (clean.isEmpty()) return ""
+        if (isIpLiteral(clean)) {
+            return if (clean.contains(':')) {
+                val prefix = clean.split(':').filter { it.isNotEmpty() }.take(2).joinToString(":")
+                if (prefix.isEmpty()) "***" else "$prefix:***"
+            } else {
+                val parts = clean.split('.')
+                if (parts.size == 4) "${parts[0]}.${parts[1]}.*.*" else "***"
+            }
+        }
+        val labels = clean.split('.').filter { it.isNotEmpty() }
+        return if (labels.size >= 2) {
+            "${labels.first().take(2)}***.${labels.last()}"
+        } else {
+            "${clean.take(2)}***"
+        }
+    }
+
+    /**
+     * 脱敏 URL 中的路径与查询参数，保留协议与主域名便于排错。
+     */
+    fun maskUrlForLog(rawUrl: String): String {
+        return runCatching {
+            val uri = URI(rawUrl.trim())
+            val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: return@runCatching "***"
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return@runCatching "$scheme://***"
+            val portPart = if (uri.port > 0) ":${uri.port}" else ""
+            "$scheme://$host$portPart/***"
+        }.getOrDefault("***")
+    }
+
+    private val SHARE_URI_REGEX =
+        Regex("""\b(vless|vmess|trojan|ss|hysteria2|hy2|wireguard|wg|masque)://\S+""", RegexOption.IGNORE_CASE)
+    private val URL_USERINFO_REGEX = Regex("""(https?://)[^\s/@]+@""", RegexOption.IGNORE_CASE)
+    private val URL_QUERY_REGEX = Regex("""(\?[^\s#]+)""")
+    private val UUID_REGEX =
+        Regex("""\b([0-9a-fA-F]{8})-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b""")
+
+    /**
+     * 自动清理日志消息中的节点分享链接、URL 账密、查询令牌与 UUID 凭据。
+     */
+    fun redactSensitiveText(text: String): String {
+        if (text.isEmpty()) return text
+        return text
+            .replace(SHARE_URI_REGEX) { "${it.groupValues[1].lowercase()}://[redacted]" }
+            .replace(URL_USERINFO_REGEX) { "${it.groupValues[1]}***@" }
+            .replace(URL_QUERY_REGEX, "?***")
+            .replace(UUID_REGEX) { "${it.groupValues[1]}-****" }
     }
 }

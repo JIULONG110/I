@@ -11,6 +11,8 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.FormatUtils
+import com.iproxy.app.core.util.HttpSecurity
+import com.iproxy.app.core.util.HttpSecurity.hardenHttpsRedirects
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
@@ -105,7 +107,12 @@ data class GeoDbUpdateInfo(
     val updatedAtMs: Long
 )
 
-private data class GeoDbFile(val name: String, val minSizeBytes: Long)
+internal data class GeoDbFile(val name: String, val minSizeBytes: Long)
+
+internal data class GeoReleaseMetadata(
+    val tag: String = "",
+    val sha256ByFile: Map<String, String> = emptyMap()
+)
 
 /**
  * 核心业务仓库：统一管理节点、订阅拉取、真连接测速、规则库更新与系统应用列表
@@ -119,6 +126,7 @@ class AppRepository(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
+        .hardenHttpsRedirects()
         .build()
 
     // 串行化对节点/订阅的“读取-修改-写回”临界区，避免后台测速或并发订阅刷新互相覆盖；
@@ -239,13 +247,20 @@ class AppRepository(
     }
 
     suspend fun addAndRefreshSubscription(sub: Subscription): Result<Int> {
+        val cleanUrl = sub.url.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return Result.failure(IllegalArgumentException("订阅地址必须以 https:// 或 http:// 开头"))
+        }
+        val normalizedSub = sub.copy(url = cleanUrl)
         val targetSub = synchronized(subWriteLock) {
             val list = storage.readSubscriptionsSync().toMutableList()
-            val existingIdx = list.indexOfFirst { it.id == sub.id || it.url == sub.url }
+            val existingIdx = list.indexOfFirst { it.id == normalizedSub.id || it.url == normalizedSub.url }
             val next = if (existingIdx >= 0) {
-                sub.copy(id = list[existingIdx].id).also { list[existingIdx] = it }
+                normalizedSub.copy(id = list[existingIdx].id).also { list[existingIdx] = it }
             } else {
-                sub.also { list.add(it) }
+                normalizedSub.also { list.add(it) }
             }
             storage.saveSubscriptionsSync(list)
             next
@@ -275,15 +290,21 @@ class AppRepository(
         } ?: return@withContext Result.failure(IllegalArgumentException("订阅不存在"))
 
         runCatching {
+            val targetUrl = initialSub.url.trim()
+            if (!targetUrl.startsWith("https://", ignoreCase = true) &&
+                !targetUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                error("订阅地址协议不受支持，请使用 https:// 订阅链接")
+            }
             val req = Request.Builder()
-                .url(initialSub.url)
+                .url(targetUrl)
                 .header("User-Agent", "I-Android/1.0 v2rayNG")
                 .build()
             val (bodyText, userInfoHeader) = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     error("服务器返回错误状态码: ${resp.code}")
                 }
-                val body = resp.body.string()
+                val body = HttpSecurity.readBoundedString(resp, MAX_SUBSCRIPTION_BYTES)
                 val header = resp.header("Subscription-Userinfo")
                     ?: resp.header("subscription-userinfo")
                 body to header
@@ -348,15 +369,23 @@ class AppRepository(
 
             mergeResult.syncedSubNodes.size
         }.onFailure { err ->
+            val rawMsg = err.message.orEmpty()
+            val safeErrorMsg = if (rawMsg.contains("CLEARTEXT", ignoreCase = true)) {
+                "出于安全策略已禁止明文 HTTP 远程订阅，请改用 HTTPS 订阅链接（仅本机 127.0.0.1/localhost 允许 HTTP）"
+            } else {
+                FormatUtils.redactSensitiveText(
+                    rawMsg.replace(initialSub.url, FormatUtils.maskUrlForLog(initialSub.url))
+                ).ifBlank { "更新失败" }
+            }
             synchronized(subWriteLock) {
                 val subs = storage.readSubscriptionsSync().toMutableList()
                 val idx = subs.indexOfFirst { it.id == initialSub.id }
                 if (idx >= 0) {
-                    subs[idx] = subs[idx].copy(lastError = err.message ?: "更新失败")
+                    subs[idx] = subs[idx].copy(lastError = safeErrorMsg)
                     storage.saveSubscriptionsSync(subs)
                 }
             }
-            CoreLogBuffer.e("Subscription", "订阅 [${initialSub.name}] 更新失败", err)
+            CoreLogBuffer.e("Subscription", "订阅 [${initialSub.name}] 更新失败: $safeErrorMsg")
         }
     }
 
@@ -504,11 +533,13 @@ class AppRepository(
             val directClient = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
+                .hardenHttpsRedirects()
                 .build()
             val proxiedClient = OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, port)))
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(6, TimeUnit.SECONDS)
+                .hardenHttpsRedirects()
                 .build()
             val fastProxyClient = proxiedClient.newBuilder()
                 .connectTimeout(4, TimeUnit.SECONDS)
@@ -794,23 +825,68 @@ class AppRepository(
      * 任一文件失败，已下载的 .tmp 直接丢弃，旧文件原封不动。
      * 版本号取上游 release tag（下载跳转 URL 里带，或调 GitHub API 取）。
      */
-    suspend fun updateGeoDatabases(): Result<GeoDbUpdateInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            val dir = IVpnService.ensureXrayAssetsDirectory(context)
-            val files = listOf(
+    suspend fun updateGeoDatabases(): Result<GeoDbUpdateInfo> =
+        updateGeoDatabasesFromSources(
+            baseDownloadUrls = listOf(
+                "https://github.com",
+                "https://ghproxy.net/https://github.com",
+                "https://gh-proxy.com/https://github.com"
+            ),
+            apiLatestUrl = "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest",
+            files = listOf(
                 GeoDbFile("geoip.dat", GEOIP_MIN_SIZE_BYTES),
                 GeoDbFile("geosite.dat", GEOSITE_MIN_SIZE_BYTES)
             )
+        )
+
+    /**
+     * 在线更新 geoip.dat 与 geosite.dat，并强制执行 SHA-256 完整性校验：
+     * 1. 优先从上游 GitHub API / tag 重定向固定版本号并取得可信 SHA-256 摘要；
+     * 2. 即便下载流量走镜像源，仍校验文件与可信摘要 / 多源 `.sha256sum` 一致；
+     * 3. 找不到有效 `.sha256sum` 或摘要不匹配一律快速失败并丢弃 `.tmp`，保留旧规则库不动。
+     */
+    internal suspend fun updateGeoDatabasesFromSources(
+        baseDownloadUrls: List<String>,
+        apiLatestUrl: String = "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest",
+        files: List<GeoDbFile> = listOf(
+            GeoDbFile("geoip.dat", GEOIP_MIN_SIZE_BYTES),
+            GeoDbFile("geosite.dat", GEOSITE_MIN_SIZE_BYTES)
+        ),
+        targetDirOverride: File? = null
+    ): Result<GeoDbUpdateInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(baseDownloadUrls.isNotEmpty()) { "未配置可用的规则库下载源" }
+            val dir = targetDirOverride?.apply { mkdirs() } ?: IVpnService.ensureXrayAssetsDirectory(context)
             val staged = files.map { file -> file to File(dir, "${file.name}.tmp") }
             try {
-                val tag = staged.map { (file, tmp) -> downloadGeoDbFile(file, tmp) }
-                    .firstOrNull { it.isNotBlank() } ?: fetchLatestGeoDbTag()
-                staged.forEach { (file, tmp) ->
-                    if (!tmp.renameTo(File(dir, file.name))) error("替换 ${file.name} 失败，旧规则库未动")
+                val metadata = fetchLatestGeoDbMetadata(apiLatestUrl)
+                val pinnedTag = metadata.tag.ifBlank {
+                    resolveLatestTagFromRedirect(baseDownloadUrls.first())
                 }
-                val info = GeoDbUpdateInfo(tag = tag, updatedAtMs = System.currentTimeMillis())
+                val releasePathPrefix = if (pinnedTag.isNotBlank()) {
+                    "$GEO_REPO_PATH/releases/download/$pinnedTag"
+                } else {
+                    "$GEO_REPO_PATH/releases/latest/download"
+                }
+                val observedTag = staged.map { (file, tmp) ->
+                    downloadGeoDbFile(
+                        file = file,
+                        tmp = tmp,
+                        baseDownloadUrls = baseDownloadUrls,
+                        releasePathPrefix = releasePathPrefix,
+                        trustedApiSha256 = metadata.sha256ByFile[file.name]
+                    )
+                }.firstOrNull { it.isNotBlank() } ?: pinnedTag
+                staged.forEach { (file, tmp) ->
+                    val target = File(dir, file.name)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                }
+                val info = GeoDbUpdateInfo(tag = observedTag, updatedAtMs = System.currentTimeMillis())
                 runCatching { storage.setGeoDbLastUpdatedAtSync(info.updatedAtMs) }
-                CoreLogBuffer.i("GeoData", "GeoIP 与 GeoSite 规则库已更新至最新版 (${info.tag})")
+                CoreLogBuffer.i("GeoData", "GeoIP 与 GeoSite 规则库已通过 SHA-256 校验并更新 (${info.tag.ifBlank { "latest" }})")
                 info
             } catch (e: Throwable) {
                 staged.forEach { (_, tmp) -> tmp.delete() }
@@ -820,30 +896,59 @@ class AppRepository(
     }
 
     /**
-     * 下载单个规则库文件：依次尝试直连 GitHub 与 ghproxy 镜像，每个源最多 2 次；
-     * 写 .tmp 后校验大小与文件头（protobuf 首字节 0x0A），不通过直接报错。
-     * 返回下载过程中观测到的上游 release tag（走镜像时拿不到，返回空串）。
+     * 下载并校验单个规则库文件：优先用可信上游 SHA-256，否则要求 `.sha256sum` 且与另一可达镜像一致。
      */
-    private suspend fun downloadGeoDbFile(file: GeoDbFile, tmp: File): String {
-        val path = "Loyalsoldier/v2ray-rules-dat/releases/latest/download/${file.name}"
-        val sources = listOf(
-            "https://github.com/$path",
-            "https://ghproxy.net/https://github.com/$path",
-            "https://gh-proxy.com/https://github.com/$path"
-        )
+    private suspend fun downloadGeoDbFile(
+        file: GeoDbFile,
+        tmp: File,
+        baseDownloadUrls: List<String>,
+        releasePathPrefix: String,
+        trustedApiSha256: String?
+    ): String {
+        val upstreamBase = baseDownloadUrls.first()
+        val upstreamSha256 = trustedApiSha256 ?: fetchGeoChecksum(upstreamBase, releasePathPrefix, file.name)
         var lastFailure = ""
         var observedTag = ""
-        for (source in sources) {
+        for (baseUrl in baseDownloadUrls) {
+            val fileUrl = "$baseUrl/$releasePathPrefix/${file.name}"
             repeat(GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE) { attempt ->
                 try {
-                    val req = Request.Builder().url(source).build()
+                    val req = Request.Builder().url(fileUrl).build()
                     httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) error("下载 ${file.name} 失败: HTTP ${resp.code}")
                         if (observedTag.isBlank()) observedTag = extractGeoDbTag(resp)
-                        tmp.outputStream().use { out -> resp.body.byteStream().copyTo(out) }
+                        tmp.outputStream().use { out ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            val input = resp.body.byteStream()
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                total += read
+                                if (total > MAX_GEO_DB_BYTES) error("${file.name} 下载体积超过上限")
+                                out.write(buf, 0, read)
+                            }
+                        }
                     }
                     validateGeoDbFile(file, tmp)
-                    CoreLogBuffer.i("GeoData", "${file.name} 已下载 (${tmp.length()} 字节，源: $source)")
+                    val expectedSha256 = if (!upstreamSha256.isNullOrBlank()) {
+                        upstreamSha256
+                    } else {
+                        val sourceHash = fetchGeoChecksum(baseUrl, releasePathPrefix, file.name)
+                            ?: error("无法获取 ${file.name}.sha256sum 校验文件，已拒绝未经完整性校验的规则库")
+                        val altMirrorHashes = baseDownloadUrls
+                            .filter { it != baseUrl && it != upstreamBase }
+                            .mapNotNull { alt -> fetchGeoChecksum(alt, releasePathPrefix, file.name) }
+                        if (altMirrorHashes.any { !it.equals(sourceHash, ignoreCase = true) }) {
+                            error("镜像源 ${file.name}.sha256sum 摘要不一致，存在篡改或版本漂移风险")
+                        }
+                        sourceHash
+                    }
+                    val actualSha256 = HttpSecurity.sha256Hex(tmp)
+                    if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                        error("${file.name} SHA-256 校验失败（预期 ${expectedSha256.take(12)}，实际 ${actualSha256.take(12)}）")
+                    }
+                    CoreLogBuffer.i("GeoData", "${file.name} 已下载并校验 SHA-256 (${tmp.length()} 字节，源: $fileUrl)")
                     return observedTag
                 } catch (e: Throwable) {
                     lastFailure = e.message ?: e.javaClass.simpleName
@@ -855,6 +960,22 @@ class AppRepository(
         error("下载 ${file.name} 失败：$lastFailure")
     }
 
+    private fun fetchGeoChecksum(
+        baseUrl: String,
+        releasePathPrefix: String,
+        fileName: String
+    ): String? {
+        val url = "$baseUrl/$releasePathPrefix/$fileName.sha256sum"
+        return runCatching {
+            val req = Request.Builder().url(url).build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val text = HttpSecurity.readBoundedString(resp, 16_384L)
+                parseSha256Sum(text, fileName)
+            }
+        }.getOrNull()
+    }
+
     /** 校验规则库文件：大小下限 + protobuf 文件头（GeoIP/GeoSite 列表首字段固定为 0x0A）。 */
     private fun validateGeoDbFile(file: GeoDbFile, tmp: File) {
         if (tmp.length() < file.minSizeBytes) error("${file.name} 下载不完整（${tmp.length()} 字节）")
@@ -863,7 +984,7 @@ class AppRepository(
         }
     }
 
-    /** 从下载响应的跳转链里取上游 release tag：最终 URL 或 302 Location 形如 …/releases/download/<tag>/geoip.dat。 */
+    /** 从下载响应的跳转链里取上游 release tag：最终 URL 或 302 Location 形如 …/releases/download/<tag>/geoip.dat 或 …/releases/tag/<tag>。 */
     private fun extractGeoDbTag(resp: Response): String {
         var current: Response? = resp
         while (current != null) {
@@ -878,27 +999,60 @@ class AppRepository(
     }
 
     private fun extractTagFromGeoUrl(url: String): String {
-        val marker = "/releases/download/"
-        val idx = url.indexOf(marker)
-        if (idx < 0) return ""
-        val tag = url.substring(idx + marker.length).split("/").firstOrNull().orEmpty()
-        return if (tag == "geoip.dat" || tag == "geosite.dat") "" else tag
+        for (marker in listOf("/releases/download/", "/releases/tag/")) {
+            val idx = url.indexOf(marker)
+            if (idx >= 0) {
+                val tag = url.substring(idx + marker.length).split("/").firstOrNull().orEmpty()
+                if (tag.isNotBlank() && tag != "geoip.dat" && tag != "geosite.dat") {
+                    return tag
+                }
+            }
+        }
+        return ""
     }
 
-    /** 调 GitHub API 取 latest release 的 tag_name；拿不到返回空串，不影响已下载的更新本身。 */
-    private fun fetchLatestGeoDbTag(): String {
+    private fun resolveLatestTagFromRedirect(upstreamBaseUrl: String): String {
         return runCatching {
             val req = Request.Builder()
-                .url("https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest")
+                .url("$upstreamBaseUrl/$GEO_REPO_PATH/releases/latest")
+                .head()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                extractGeoDbTag(resp)
+            }
+        }.getOrDefault("")
+    }
+
+    /** 调 GitHub API 取 latest release 的 tag_name 与可信资产 SHA-256 摘要；拿不到不阻断镜像回退。 */
+    private fun fetchLatestGeoDbMetadata(apiLatestUrl: String): GeoReleaseMetadata {
+        return runCatching {
+            val req = Request.Builder()
+                .url(apiLatestUrl)
                 .header("Accept", "application/vnd.github+json")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return ""
-                val body = resp.body.string()
-                JsonParser.parseString(body).asJsonObject.get("tag_name")
+                if (!resp.isSuccessful) return GeoReleaseMetadata()
+                val body = HttpSecurity.readBoundedString(resp, 512L * 1024L)
+                val obj = JsonParser.parseString(body).asJsonObject
+                val tag = obj.get("tag_name")
                     ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                val digests = linkedMapOf<String, String>()
+                val assetsArr = obj.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray
+                assetsArr?.forEach { elem ->
+                    if (!elem.isJsonObject) return@forEach
+                    val assetObj = elem.asJsonObject
+                    val name = assetObj.optString("name")
+                    val digest = assetObj.optString("digest")
+                    if (name.isNotBlank() && digest.startsWith("sha256:", ignoreCase = true)) {
+                        val hex = digest.substringAfter(':').trim().lowercase()
+                        if (SHA256_HEX_REGEX.matches(hex)) {
+                            digests[name] = hex
+                        }
+                    }
+                }
+                GeoReleaseMetadata(tag = tag, sha256ByFile = digests)
             }
-        }.getOrDefault("")
+        }.getOrDefault(GeoReleaseMetadata())
     }
 
     /**
@@ -928,12 +1082,36 @@ class AppRepository(
         // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
         private const val IP_API_URL =
             "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query,hosting,proxy"
+        private const val GEO_REPO_PATH = "Loyalsoldier/v2ray-rules-dat"
         private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
         private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
+        private const val MAX_SUBSCRIPTION_BYTES = 16L * 1024 * 1024
+        private const val MAX_GEO_DB_BYTES = 128L * 1024 * 1024
         // 校验下限依据：上游最新 release（202611292204）geoip.dat 16,676,025 字节、
         // geosite.dat 11,589,481 字节；下限取实际大小约一半，错误页/截断文件绝无可能通过。
         private const val GEOIP_MIN_SIZE_BYTES = 8_000_000L
         private const val GEOSITE_MIN_SIZE_BYTES = 5_000_000L
+        private val SHA256_HEX_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
+        private val SHA256_SUM_LINE_REGEX = Regex("""^([0-9a-fA-F]{64})(?:\s+[*]?(\S+))?$""")
+
+        /**
+         * 解析标准 `sha256sum` 文本并校验文件名匹配目标文件；格式异常或 HTML 错误页返回 null。
+         */
+        internal fun parseSha256Sum(content: String, expectedFileName: String): String? {
+            val lines = content.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) return null
+            for (line in lines) {
+                val match = SHA256_SUM_LINE_REGEX.matchEntire(line) ?: continue
+                val hex = match.groupValues[1].lowercase()
+                val filePart = match.groupValues[2].substringAfterLast('/').trim()
+                if (filePart.isNotEmpty()) {
+                    if (filePart == expectedFileName) return hex
+                } else if (lines.size == 1) {
+                    return hex
+                }
+            }
+            return null
+        }
 
         internal data class ExitGeoInfo(
             val publicIp: String,

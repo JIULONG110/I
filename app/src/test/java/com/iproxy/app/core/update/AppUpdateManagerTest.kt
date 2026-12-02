@@ -2,7 +2,9 @@ package com.iproxy.app.core.update
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -157,5 +159,22 @@ class AppUpdateManagerTest {
         assertEquals(3, sources.size)
         assertTrue(sources[1].startsWith("https://ghproxy.net/"))
         assertTrue(sources[2].startsWith("https://gh-proxy.com/"))
+
+        assertThrows(IllegalStateException::class.java) {
+            AppUpdateManager.buildDownloadSources("http://github.com/JIULONG110/I/releases/download/v1.0.38/app.apk")
+        }
+
+        val evilRelease = com.google.gson.JsonParser.parseString(
+            """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "http://evil.example.com/phish",
+              "assets": []
+            }
+            """.trimIndent()
+        ).asJsonObject
+        val parsed = AppUpdateManager.parseUpdateIfNewer(evilRelease, "1.0.38", arrayOf("arm64-v8a"))
+        assertNotNull(parsed)
+        assertEquals(AppUpdateManager.RELEASES_PAGE_URL, parsed!!.releasePageUrl)
     }
 }

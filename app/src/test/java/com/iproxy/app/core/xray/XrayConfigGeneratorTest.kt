@@ -433,4 +433,66 @@ class XrayConfigGeneratorTest {
             root.getAsJsonObject("dns").getAsJsonObject("hosts").get("custom.example.com").asString
         )
     }
+
+    @Test
+    fun `custom full JSON clamps 0_0_0_0 inbound when allowLanShare is false and blocks IPv6 leaks`() {
+        val exposedCustomJson = """
+            {
+              "inbounds": [
+                { "tag": "socks", "listen": "0.0.0.0", "port": 10808, "protocol": "socks" },
+                { "tag": "http", "port": 10809, "protocol": "http" }
+              ],
+              "outbounds": [
+                { "tag": "my-proxy", "protocol": "vless", "settings": { "vnext": [{ "address": "example.com", "port": 443 }] } },
+                { "tag": "direct", "protocol": "freedom" }
+              ],
+              "dns": {
+                "servers": ["1.1.1.1"],
+                "queryStrategy": "UseIP"
+              }
+            }
+        """.trimIndent()
+        val customNode = ServerNode(
+            name = "Exposed Custom",
+            protocol = ProtocolType.CUSTOM_JSON,
+            server = "custom",
+            port = 443,
+            customRawJson = exposedCustomJson
+        )
+
+        val lockedJson = XrayConfigGenerator.generateConfig(
+            node = customNode,
+            settings = AppSettings(allowLanShare = false, enableIpv6 = false, routingMode = RoutingMode.RULE_BYPASS_CN)
+        )
+        val lockedRoot = JsonParser.parseString(lockedJson).asJsonObject
+        val lockedInbounds = lockedRoot.getAsJsonArray("inbounds").associateBy { it.asJsonObject.get("tag").asString }
+        assertEquals("127.0.0.1", lockedInbounds["socks"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("127.0.0.1", lockedInbounds["http"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("127.0.0.1", lockedInbounds["socks-dns"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("UseIPv4", lockedRoot.getAsJsonObject("dns").get("queryStrategy").asString)
+
+        val outboundTags = lockedRoot.getAsJsonArray("outbounds").mapNotNull { it.asJsonObject.get("tag")?.asString }
+        assertTrue(outboundTags.contains("block"), "禁用 IPv6 且无 blackhole 出站时应自动补充 block 出站")
+        val rules = lockedRoot.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertTrue(
+            rules.any {
+                it.asJsonObject.getAsJsonArray("ip")?.any { ip -> ip.asString == "::/0" } == true &&
+                    it.asJsonObject.get("outboundTag")?.asString == "block"
+            },
+            "自定义配置关闭 IPv6 时也应强制注入 ::/0 阻断规则防止泄漏"
+        )
+
+        val lanAllowedJson = XrayConfigGenerator.generateConfig(
+            node = customNode,
+            settings = AppSettings(allowLanShare = true, enableIpv6 = true)
+        )
+        val lanAllowedRoot = JsonParser.parseString(lanAllowedJson).asJsonObject
+        val lanInbounds = lanAllowedRoot.getAsJsonArray("inbounds").associateBy { it.asJsonObject.get("tag").asString }
+        assertEquals("0.0.0.0", lanInbounds["socks"]?.asJsonObject?.get("listen")?.asString)
+        assertEquals("127.0.0.1", lanInbounds["socks-dns"]?.asJsonObject?.get("listen")?.asString)
+
+        val speedCfg = XrayConfigGenerator.generateSpeedTestConfig(customNode, AppSettings())
+        val speedRoot = JsonParser.parseString(speedCfg).asJsonObject
+        assertFalse(speedRoot.has("inbounds"), "测速配置不得开启自定义入站监听以免暴露端口或冲突")
+    }
 }
