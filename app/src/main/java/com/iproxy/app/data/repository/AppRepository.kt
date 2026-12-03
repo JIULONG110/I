@@ -27,24 +27,24 @@ import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.DisposableHandle
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
-import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -714,8 +714,6 @@ class AppRepository(
 
         var coreHandle: StandaloneCoreHandle? = null
         var downloadClient: OkHttpClient? = null
-        var activeCall: Call? = null
-        var cancelHook: DisposableHandle? = null
 
         try {
             currentCoroutineContext().ensureActive()
@@ -768,52 +766,64 @@ class AppRepository(
                         .header("Accept-Encoding", "identity")
                         .build()
                     val call = client.newCall(request)
-                    activeCall = call
-                    val job = currentCoroutineContext()[Job]
-                    cancelHook = job?.invokeOnCompletion { cause ->
-                        if (cause != null) {
+                    val completedMbps = coroutineScope {
+                        val callFinished = AtomicBoolean(false)
+                        // UNDISPATCHED + Dispatchers.Unconfined 确保取消信号立即中断阻塞中的 call.execute()/read()。
+                        val cancelWatcher = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                if (!callFinished.get()) {
+                                    call.cancel()
+                                }
+                            }
+                        }
+                        try {
+                            call.execute().use { resp ->
+                                currentCoroutineContext().ensureActive()
+                                if (!resp.isSuccessful) {
+                                    error("测速服务器返回 HTTP ${resp.code}")
+                                }
+                                val input = resp.body.byteStream()
+                                val buffer = ByteArray(64 * 1024)
+                                val startNs = System.nanoTime()
+                                var lastUpdateNs = startNs
+
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (System.nanoTime() - startNs >= maxDurationNs) break
+
+                                    val read = input.read(buffer)
+                                    currentCoroutineContext().ensureActive()
+                                    if (read < 0) break
+                                    if (read == 0) continue
+
+                                    bytesTransferred += read
+                                    val nowNs = System.nanoTime()
+                                    val elapsedNs = nowNs - startNs
+                                    val mbps = computeBandwidthMbps(bytesTransferred, elapsedNs)
+                                    if (nowNs - lastUpdateNs >= BANDWIDTH_PROGRESS_INTERVAL_NS) {
+                                        lastUpdateNs = nowNs
+                                        onSpeedUpdate(mbps)
+                                    }
+                                    if (elapsedNs >= maxDurationNs) break
+                                }
+
+                                if (bytesTransferred <= 0L) {
+                                    error("测速响应未返回有效数据")
+                                }
+                                val totalElapsedNs = System.nanoTime() - startNs
+                                computeBandwidthMbps(bytesTransferred, totalElapsedNs).also { speed ->
+                                    onSpeedUpdate(speed)
+                                }
+                            }
+                        } finally {
+                            callFinished.set(true)
+                            cancelWatcher.cancel()
                             call.cancel()
                         }
                     }
-
-                    call.execute().use { resp ->
-                        currentCoroutineContext().ensureActive()
-                        if (!resp.isSuccessful) {
-                            error("测速服务器返回 HTTP ${resp.code}")
-                        }
-                        val input = resp.body.byteStream()
-                        val buffer = ByteArray(64 * 1024)
-                        val startNs = System.nanoTime()
-                        var lastUpdateNs = startNs
-
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            if (System.nanoTime() - startNs >= maxDurationNs) break
-
-                            val read = input.read(buffer)
-                            currentCoroutineContext().ensureActive()
-                            if (read < 0) break
-                            if (read == 0) continue
-
-                            bytesTransferred += read
-                            val nowNs = System.nanoTime()
-                            val elapsedNs = nowNs - startNs
-                            val mbps = computeBandwidthMbps(bytesTransferred, elapsedNs)
-                            if (nowNs - lastUpdateNs >= BANDWIDTH_PROGRESS_INTERVAL_NS) {
-                                lastUpdateNs = nowNs
-                                onSpeedUpdate(mbps)
-                            }
-                            if (elapsedNs >= maxDurationNs) break
-                        }
-
-                        if (bytesTransferred <= 0L) {
-                            error("测速响应未返回有效数据")
-                        }
-                        val totalElapsedNs = System.nanoTime() - startNs
-                        val completedMbps = computeBandwidthMbps(bytesTransferred, totalElapsedNs)
-                        onSpeedUpdate(completedMbps)
-                        finalMbps = completedMbps
-                    }
+                    finalMbps = completedMbps
                     break
                 } catch (ce: CancellationException) {
                     throw ce
@@ -823,11 +833,6 @@ class AppRepository(
                     if (bytesTransferred > 0L) {
                         throw t
                     }
-                } finally {
-                    cancelHook?.dispose()
-                    cancelHook = null
-                    activeCall?.cancel()
-                    activeCall = null
                 }
             }
 
@@ -863,8 +868,6 @@ class AppRepository(
             )
             Result.failure(t)
         } finally {
-            cancelHook?.dispose()
-            activeCall?.cancel()
             runCatching { coreHandle?.stop() }
             runCatching {
                 downloadClient?.connectionPool?.evictAll()

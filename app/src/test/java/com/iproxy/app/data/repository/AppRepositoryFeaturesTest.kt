@@ -25,6 +25,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.Response
@@ -40,9 +41,7 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -523,7 +522,8 @@ class AppRepositoryFeaturesTest {
         // 3. 协程取消时：立即中止请求、重抛 CancellationException、不覆盖已保存带宽、finally 停止核心
         val priorMbps = harness.readNodes().first { it.id == "bw-node" }.bandwidthMbps
         val cancelCoreStopped = AtomicBoolean(false)
-        val requestStarted = CountDownLatch(1)
+        val requestStarted = CompletableDeferred<Unit>()
+        val callCanceledSeen = AtomicBoolean(false)
         val rethrownCancel = AtomicBoolean(false)
 
         val cancelJob = launch {
@@ -545,7 +545,7 @@ class AppRepositoryFeaturesTest {
                     },
                     clientConfigurator = { builder ->
                         builder.addInterceptor(Interceptor { chain ->
-                            requestStarted.countDown()
+                            requestStarted.complete(Unit)
                             val deadline = System.currentTimeMillis() + 5_000L
                             while (!chain.call().isCanceled() && System.currentTimeMillis() < deadline) {
                                 try {
@@ -554,6 +554,7 @@ class AppRepositoryFeaturesTest {
                                     throw IOException("Interrupted")
                                 }
                             }
+                            callCanceledSeen.set(chain.call().isCanceled())
                             throw IOException("Canceled")
                         })
                     }
@@ -564,11 +565,12 @@ class AppRepositoryFeaturesTest {
             }
         }
 
-        assertTrue(requestStarted.await(3, TimeUnit.SECONDS))
+        withTimeout(3_000L) { requestStarted.await() }
         cancelJob.cancel()
-        cancelJob.join()
+        withTimeout(3_000L) { cancelJob.join() }
 
         assertTrue(cancelJob.isCancelled)
+        assertTrue(callCanceledSeen.get(), "协程取消后必须立即中止底层 OkHttp Call")
         assertTrue(rethrownCancel.get(), "取消带宽测速时必须重抛 CancellationException")
         assertTrue(cancelCoreStopped.get(), "取消带宽测速时必须在 finally 中调用 stop()")
         assertEquals(priorMbps, harness.readNodes().first { it.id == "bw-node" }.bandwidthMbps)
