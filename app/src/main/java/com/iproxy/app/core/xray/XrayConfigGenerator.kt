@@ -175,6 +175,112 @@ object XrayConfigGenerator {
     }
 
     /**
+     * 生成独立隔离的本地 SOCKS5 (127.0.0.1, noauth) 运行配置（无 TUN、无日志输出），
+     * 用于单节点带宽测速等独立代理通道场景。
+     */
+    fun generateStandaloneSocksConfig(
+        node: ServerNode,
+        settings: AppSettings,
+        allNodes: List<ServerNode> = emptyList(),
+        socksPort: Int
+    ): String {
+        require(socksPort in 1..65535) { "socksPort 必须在 1..65535 之间: $socksPort" }
+
+        val socksInbound = JsonObject().apply {
+            addProperty("tag", "socks")
+            addProperty("listen", "127.0.0.1")
+            addProperty("port", socksPort)
+            addProperty("protocol", "socks")
+            add("settings", JsonObject().apply {
+                addProperty("auth", "noauth")
+                addProperty("udp", true)
+                addProperty("userLevel", 8)
+            })
+        }
+
+        if (node.protocol == ProtocolType.CUSTOM_JSON && node.customRawJson.isNotBlank()) {
+            val customRoot = runCatching {
+                JsonParser.parseString(node.customRawJson).asJsonObject
+            }.getOrNull()
+            if (customRoot != null) {
+                if (!customRoot.has("outbounds") && customRoot.has("protocol")) {
+                    val clonedOutbound = customRoot.deepCopy().apply { addProperty("tag", "proxy") }
+                    return buildStandaloneSocksConfigFromPlan(
+                        plan = BuiltProxyPlan(listOf(clonedOutbound)),
+                        settings = settings,
+                        socksInbound = socksInbound
+                    )
+                }
+                if (customRoot.has("outbounds") && customRoot.get("outbounds").isJsonArray) {
+                    val sanitized = customRoot.deepCopy()
+                    sanitized.remove("fakedns")
+                    sanitized.remove("stats")
+                    sanitized.remove("policy")
+                    sanitized.add("log", JsonObject().apply { addProperty("loglevel", "none") })
+                    sanitized.add("inbounds", JsonArray().apply { add(socksInbound) })
+
+                    val outbounds = sanitized.getAsJsonArray("outbounds")
+                    val existingTags = outbounds.mapNotNull { elem ->
+                        elem.takeIf { it.isJsonObject }?.asJsonObject?.get("tag")
+                            ?.takeIf { it.isJsonPrimitive }?.asString
+                    }.toSet()
+                    if ("direct" !in existingTags) outbounds.add(buildDirectOutbound(settings))
+                    if ("block" !in existingTags) outbounds.add(buildBlockOutbound())
+
+                    val routing = sanitized.get("routing")?.takeIf { it.isJsonObject }?.asJsonObject
+                    val rules = routing?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+                    if (rules != null) {
+                        val filtered = JsonArray()
+                        rules.forEach { rule ->
+                            val outTag = rule.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.get("outboundTag")?.takeIf { it.isJsonPrimitive }?.asString
+                            if (outTag != "dns-out") {
+                                filtered.add(rule)
+                            }
+                        }
+                        routing.add("rules", filtered)
+                    }
+                    return sanitized.toString()
+                }
+            }
+        }
+
+        val plan = buildProxyPlan(node, settings, emptyMap(), allNodes)
+        return buildStandaloneSocksConfigFromPlan(plan, settings, socksInbound)
+    }
+
+    private fun buildStandaloneSocksConfigFromPlan(
+        plan: BuiltProxyPlan,
+        settings: AppSettings,
+        socksInbound: JsonObject
+    ): String {
+        val root = JsonObject()
+        root.add("log", JsonObject().apply { addProperty("loglevel", "none") })
+        root.add("inbounds", JsonArray().apply { add(socksInbound) })
+        root.add("outbounds", JsonArray().apply {
+            plan.outbounds.forEach { add(it) }
+            add(buildDirectOutbound(settings))
+            add(buildBlockOutbound())
+        })
+        plan.observatory?.let { root.add("observatory", it) }
+        plan.burstObservatory?.let { root.add("burstObservatory", it) }
+        root.add("routing", JsonObject().apply {
+            addProperty("domainStrategy", "AsIs")
+            if (plan.balancers.size() > 0) {
+                add("balancers", plan.balancers)
+            }
+            add("rules", JsonArray().apply {
+                add(JsonObject().apply {
+                    addProperty("type", "field")
+                    addProperty("network", "tcp,udp")
+                    assignProxyTarget(this, plan.balancerTag)
+                })
+            })
+        })
+        return root.toString()
+    }
+
+    /**
      * 收集当前节点及其组合子节点所需预解析的全部非 IP 服务器域名
      */
     fun collectTargetHosts(node: ServerNode, allNodes: List<ServerNode> = emptyList()): List<String> {

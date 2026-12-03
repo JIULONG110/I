@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,9 @@ import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
 import com.iproxy.app.ui.components.PrototypeSwitch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 自定义 Xray 配置 / 自定义出站编辑器弹窗（3D 蓝色玻璃容器与星链流动粒子）
@@ -113,6 +117,7 @@ fun CustomJsonEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                NodeBandwidthInfoCard(initial)
                 GlassTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -260,6 +265,7 @@ fun PolicyGroupEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                NodeBandwidthInfoCard(initial)
                 GlassTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -463,6 +469,7 @@ fun ProxyChainEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                NodeBandwidthInfoCard(initial)
                 GlassTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -684,6 +691,7 @@ fun ProtocolNodeEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                NodeBandwidthInfoCard(initialNode)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1247,6 +1255,48 @@ fun ProtocolNodeEditorDialog(
             }
         }
     )
+}
+
+@Composable
+private fun NodeBandwidthInfoCard(node: ServerNode?) {
+    val mbps = node?.bandwidthMbps?.takeIf { it.isFinite() && it >= 0.0 } ?: return
+    val testedAt = node.bandwidthTestedAt
+    val timePart = remember(testedAt) {
+        if (testedAt > 0L) {
+            " · 测于 ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(testedAt))}"
+        } else {
+            ""
+        }
+    }
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp,
+        particleCount = 10,
+        seedOffsetSec = 0.4f
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                tint = Color(0xFF4BE8FF),
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = String.format(Locale.US, "实测带宽: %.1f Mbps%s", mbps, timePart),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFBFF5FF),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @Composable

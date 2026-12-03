@@ -1,5 +1,8 @@
 package com.iproxy.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,11 +42,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.BackupFileCodec
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
@@ -63,7 +71,10 @@ import com.iproxy.app.ui.components.ProtoTextPrimary
 import com.iproxy.app.ui.components.ProtoTextSubtle
 import com.iproxy.app.ui.components.PrototypeSwitch
 import com.iproxy.app.ui.components.drawGlassCapsule3D
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import libv2ray.Libv2ray
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,6 +104,7 @@ fun SettingsScreen(
     onCopyText: (String, String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var remoteDns by remember(settings.remoteDns) { mutableStateOf(settings.remoteDns) }
     var directDns by remember(settings.directDns) { mutableStateOf(settings.directDns) }
@@ -101,7 +113,62 @@ fun SettingsScreen(
     var mtuStr by remember(settings.vpnMtu) { mutableStateOf(settings.vpnMtu.toString()) }
     var speedUrl by remember(settings.speedTestUrl) { mutableStateOf(settings.speedTestUrl) }
     var showImportBackupDialog by remember { mutableStateOf(false) }
+    var isExportingBackup by remember { mutableStateOf(false) }
+    var isImportingBackup by remember { mutableStateOf(false) }
+    val isBackupBusy = isExportingBackup || isImportingBackup
     val xrayVersion = remember { runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray-core") }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(BackupFileCodec.MIME_TYPE_JSON)
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isExportingBackup = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val json = onExportBackup()
+                    val outputStream = context.contentResolver.openOutputStream(uri)
+                        ?: error("无法写入所选文件")
+                    outputStream.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    }
+                }
+                onShowMessage("已导出全部节点与配置备份文件")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                onShowMessage("导出备份文件失败：${t.message?.takeIf { it.isNotBlank() } ?: "未知错误"}")
+            } finally {
+                isExportingBackup = false
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isImportingBackup = true
+            try {
+                val validJson = withContext(Dispatchers.IO) {
+                    val inputStream = context.contentResolver.openInputStream(uri)
+                        ?: error("无法打开所选文件")
+                    inputStream.use { input ->
+                        BackupFileCodec.readAndValidateBackup(input).getOrThrow()
+                    }
+                }
+                onImportBackup(validJson)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                onShowMessage(t.message?.takeIf { it.isNotBlank() } ?: "读取备份文件失败")
+            } finally {
+                isImportingBackup = false
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -493,18 +560,107 @@ fun SettingsScreen(
         // 5. 备份与工具操作行
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.0f) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "配置备份与恢复",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ProtoTextPrimary
+                    )
+                    Text(
+                        text = "导出或恢复包含全部节点、订阅与设置的 .json 备份文件；也可通过下方剪贴板或粘贴方式操作。",
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = ProtoTextMuted
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassActionButton(
+                            onClick = {
+                                exportBackupLauncher.launch(BackupFileCodec.defaultBackupFileName())
+                            },
+                            enabled = !isBackupBusy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isExportingBackup) {
+                                GlassLoadingIndicator(compact = true)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isExportingBackup) "导出中…" else "导出 .json",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        GlassSecondaryButton(
+                            onClick = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            enabled = !isBackupBusy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isImportingBackup) {
+                                GlassLoadingIndicator(compact = true)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4BE8FF),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isImportingBackup) "读取中…" else "导入 .json",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                GlassDivider()
                 UtilityActionRow(
                     title = "导出全部节点与配置备份",
+                    subtitle = "复制备份 JSON 到剪贴板",
+                    enabled = !isBackupBusy,
                     onClick = {
                         scope.launch {
-                            val json = onExportBackup()
-                            onCopyText(json, "已导出全部节点与设置备份 JSON 到剪贴板")
+                            isExportingBackup = true
+                            try {
+                                val json = withContext(Dispatchers.IO) { onExportBackup() }
+                                onCopyText(json, "已导出全部节点与设置备份 JSON 到剪贴板")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                onShowMessage("导出备份失败：${t.message?.takeIf { it.isNotBlank() } ?: "未知错误"}")
+                            } finally {
+                                isExportingBackup = false
+                            }
                         }
                     }
                 )
                 GlassDivider()
                 UtilityActionRow(
                     title = "从备份 JSON 恢复配置",
+                    subtitle = "手动粘贴已导出的 JSON 文本",
+                    enabled = !isBackupBusy,
                     onClick = { showImportBackupDialog = true }
                 )
             }
@@ -569,19 +725,32 @@ fun SettingsScreen(
 
     if (showImportBackupDialog) {
         var jsonInput by remember { mutableStateOf("") }
+        var pasteError by remember { mutableStateOf<String?>(null) }
         GlassDialog(
             onDismissRequest = { showImportBackupDialog = false },
             title = "恢复备份 JSON",
             content = {
                 GlassTextField(
                     value = jsonInput,
-                    onValueChange = { jsonInput = it },
+                    onValueChange = {
+                        jsonInput = it
+                        pasteError = null
+                    },
                     label = "粘贴之前导出的备份 JSON",
                     singleLine = false,
                     minLines = 5,
                     maxLines = 10,
+                    isError = pasteError != null,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!pasteError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = pasteError.orEmpty(),
+                        fontSize = 12.sp,
+                        color = Color(0xFFFCA5A5)
+                    )
+                }
             },
             buttons = {
                 GlassGhostButton(onClick = { showImportBackupDialog = false }) {
@@ -590,8 +759,14 @@ fun SettingsScreen(
                 GlassActionButton(
                     enabled = jsonInput.trim().startsWith("{"),
                     onClick = {
-                        onImportBackup(jsonInput.trim())
-                        showImportBackupDialog = false
+                        BackupFileCodec.validateBackupJson(jsonInput)
+                            .onSuccess { validJson ->
+                                onImportBackup(validJson)
+                                showImportBackupDialog = false
+                            }
+                            .onFailure { err ->
+                                pasteError = err.message ?: "备份格式无效，请检查内容"
+                            }
                     }
                 ) {
                     Text("确认恢复", fontWeight = FontWeight.SemiBold)
@@ -724,18 +899,36 @@ private fun LeakCheckRow(label: String, value: String) {
 @Composable
 private fun UtilityActionRow(
     title: String,
+    subtitle: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = if (subtitle != null) 10.dp else 0.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, fontSize = 14.sp, color = ProtoTextPrimary, fontWeight = FontWeight.Medium)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = ProtoTextMuted
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
         Box(
             modifier = Modifier
                 .size(26.dp)
@@ -748,7 +941,7 @@ private fun UtilityActionRow(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = Color(0xFF4BE8FF),
+                tint = if (enabled) Color(0xFF4BE8FF) else ProtoTextMuted,
                 modifier = Modifier.size(16.dp)
             )
         }

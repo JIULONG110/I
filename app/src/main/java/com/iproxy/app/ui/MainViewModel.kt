@@ -19,10 +19,14 @@ import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.data.repository.AppRepository
 import com.iproxy.app.data.repository.InstalledAppInfo
+import com.iproxy.app.data.repository.LatencyTestProgress
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 /**
  * 全局共享 ViewModel，统一向各个页面暴露状态与操作方法
@@ -63,6 +68,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isTestingLatency = MutableStateFlow(false)
     val isTestingLatency: StateFlow<Boolean> = _isTestingLatency.asStateFlow()
+
+    private val _latencyTestProgress = MutableStateFlow<LatencyTestProgress?>(null)
+    val latencyTestProgress: StateFlow<LatencyTestProgress?> = _latencyTestProgress.asStateFlow()
+
+    private var latencyTestJob: Job? = null
+
+    private val _bandwidthTestingNodeId = MutableStateFlow<String?>(null)
+    val bandwidthTestingNodeId: StateFlow<String?> = _bandwidthTestingNodeId.asStateFlow()
+
+    private val _liveBandwidthMbps = MutableStateFlow<Double?>(null)
+    val liveBandwidthMbps: StateFlow<Double?> = _liveBandwidthMbps.asStateFlow()
+
+    private var bandwidthTestJob: Job? = null
 
     private val _isCheckingLeak = MutableStateFlow(false)
     val isCheckingLeak: StateFlow<Boolean> = _isCheckingLeak.asStateFlow()
@@ -432,6 +450,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteNode(nodeId: String) {
+        if (_bandwidthTestingNodeId.value == nodeId) {
+            cancelBandwidthTestInternal(showToast = false)
+        }
         repository.deleteNode(nodeId)
         emitToast("已删除节点")
     }
@@ -451,6 +472,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err -> emitToast("订阅拉取失败: ${err.message}") }
             _isRefreshingSubs.value = false
+        }
+    }
+
+    fun updateSubscription(subId: String, name: String, url: String, autoUpdate: Boolean) {
+        viewModelScope.launch {
+            _isRefreshingSubs.value = true
+            try {
+                repository.updateSubscription(
+                    subId = subId,
+                    name = name,
+                    url = url,
+                    autoUpdateEnabled = autoUpdate,
+                    refreshIfUrlChanged = true
+                ).onSuccess { count ->
+                    if (count != null) {
+                        emitToast("订阅已更新（$count 个节点），正在后台测速")
+                        scheduleAutoOptimizeNodes()
+                    } else {
+                        emitToast("订阅配置已更新")
+                    }
+                }.onFailure { err ->
+                    emitToast("更新订阅失败: ${err.message ?: "请检查订阅地址"}")
+                }
+            } finally {
+                _isRefreshingSubs.value = false
+            }
         }
     }
 
@@ -482,6 +529,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSubscription(subId: String) {
+        val testingId = _bandwidthTestingNodeId.value
+        if (testingId != null && nodes.value.any { it.id == testingId && it.subscriptionId == subId }) {
+            cancelBandwidthTestInternal(showToast = false)
+        }
         repository.deleteSubscription(subId, removeNodes = true)
         emitToast("已移除订阅及其下属节点")
     }
@@ -489,33 +540,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 点测速：全部节点真连接测速，测完按纯延迟从快到慢排序。 */
     fun measureAllNodes() {
         if (_isTestingLatency.value) return
+        val currentNodes = nodes.value
+        if (currentNodes.isEmpty()) {
+            emitToast("暂无节点可测速")
+            return
+        }
         autoOptimizeJob?.cancel()
-        viewModelScope.launch {
-            if (nodes.value.isEmpty()) {
-                emitToast("暂无节点可测速")
-                return@launch
-            }
-            _isTestingLatency.value = true
+        val previousJob = latencyTestJob
+        _isTestingLatency.value = true
+        _latencyTestProgress.value = LatencyTestProgress(completed = 0, total = currentNodes.size)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
-                repository.measureNodesDelay()
-                repository.sortNodesByLatency()
-                emitToast("全部节点测速完成，已按延迟从快到慢排序")
+                previousJob?.cancelAndJoin()
+                repository.measureNodesDelay { progress ->
+                    if (latencyTestJob === self && self?.isActive == true) {
+                        _latencyTestProgress.value = progress
+                    }
+                }
+                if (latencyTestJob === self && self?.isActive == true) {
+                    repository.sortNodesByLatency()
+                    emitToast("全部节点测速完成，已按延迟从快到慢排序")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                if (latencyTestJob === self && self?.isActive == true) {
+                    emitToast("测速失败: ${err.message ?: "请稍后重试"}")
+                }
             } finally {
-                _isTestingLatency.value = false
+                if (latencyTestJob === self) {
+                    _isTestingLatency.value = false
+                    _latencyTestProgress.value = null
+                    latencyTestJob = null
+                }
             }
         }
+        latencyTestJob = job
+        job.start()
     }
 
     fun measureSingleNode(nodeId: String) {
         if (_isTestingLatency.value) return
         autoOptimizeJob?.cancel()
-        viewModelScope.launch {
-            _isTestingLatency.value = true
+        val previousJob = latencyTestJob
+        _isTestingLatency.value = true
+        _latencyTestProgress.value = LatencyTestProgress(completed = 0, total = 1)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
-                repository.measureNodesDelay(listOf(nodeId))
+                previousJob?.cancelAndJoin()
+                repository.measureNodesDelay(listOf(nodeId)) { progress ->
+                    if (latencyTestJob === self && self?.isActive == true) {
+                        _latencyTestProgress.value = progress
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                if (latencyTestJob === self && self?.isActive == true) {
+                    emitToast("测速失败: ${err.message ?: "请稍后重试"}")
+                }
             } finally {
-                _isTestingLatency.value = false
+                if (latencyTestJob === self) {
+                    _isTestingLatency.value = false
+                    _latencyTestProgress.value = null
+                    latencyTestJob = null
+                }
             }
+        }
+        latencyTestJob = job
+        job.start()
+    }
+
+    fun cancelLatencyTest() {
+        val job = latencyTestJob
+        if (!_isTestingLatency.value && job?.isActive != true) return
+        _isTestingLatency.value = false
+        _latencyTestProgress.value = null
+        job?.cancel()
+        emitToast("已取消测速")
+    }
+
+    fun measureNodeBandwidth(nodeId: String) {
+        if (_bandwidthTestingNodeId.value == nodeId && bandwidthTestJob?.isActive == true) {
+            return
+        }
+        val targetNode = nodes.value.firstOrNull { it.id == nodeId }
+        if (targetNode == null) {
+            emitToast("节点不存在")
+            return
+        }
+        val previousJob = bandwidthTestJob
+        _bandwidthTestingNodeId.value = nodeId
+        _liveBandwidthMbps.value = null
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
+            try {
+                previousJob?.cancelAndJoin()
+                val result = repository.measureNodeBandwidth(nodeId) { mbps ->
+                    if (bandwidthTestJob === self && self?.isActive == true) {
+                        _liveBandwidthMbps.value = mbps
+                    }
+                }
+                if (bandwidthTestJob === self && self?.isActive == true) {
+                    result.onSuccess { mbps ->
+                        val formatted = String.format(Locale.US, "%.1f Mbps", mbps)
+                        emitToast("「${targetNode.name}」带宽测速完成: $formatted")
+                    }.onFailure { err ->
+                        emitToast("「${targetNode.name}」带宽测速失败: ${err.message ?: "请检查节点连通性"}")
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (bandwidthTestJob === self) {
+                    _bandwidthTestingNodeId.value = null
+                    _liveBandwidthMbps.value = null
+                    bandwidthTestJob = null
+                }
+            }
+        }
+        bandwidthTestJob = job
+        job.start()
+    }
+
+    fun cancelBandwidthTest() {
+        cancelBandwidthTestInternal(showToast = true)
+    }
+
+    private fun cancelBandwidthTestInternal(showToast: Boolean) {
+        val job = bandwidthTestJob
+        if (_bandwidthTestingNodeId.value == null && job?.isActive != true) return
+        _bandwidthTestingNodeId.value = null
+        _liveBandwidthMbps.value = null
+        job?.cancel()
+        if (showToast) {
+            emitToast("已取消带宽测速")
         }
     }
 
@@ -555,6 +716,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearUnreachableNodes() {
+        val testingId = _bandwidthTestingNodeId.value
+        if (testingId != null && nodes.value.any { it.id == testingId && it.latencyMs != null && it.latencyMs <= 0L }) {
+            cancelBandwidthTestInternal(showToast = false)
+        }
         repository.clearUnreachableNodes()
         emitToast("已清理超时不可用节点")
     }

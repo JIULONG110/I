@@ -26,27 +26,41 @@ import com.iproxy.app.data.model.Subscription
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
 import libv2ray.Libv2ray
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 已安装应用信息（用于分应用代理选择器）
@@ -105,6 +119,16 @@ data class LeakCheckResult(
 data class GeoDbUpdateInfo(
     val tag: String,
     val updatedAtMs: Long
+)
+
+/**
+ * 节点延迟测速实时进度
+ */
+data class LatencyTestProgress(
+    val completed: Int,
+    val total: Int,
+    val latestNodeId: String? = null,
+    val latestLatencyMs: Long? = null
 )
 
 internal data class GeoDbFile(val name: String, val minSizeBytes: Long)
@@ -268,6 +292,75 @@ class AppRepository(
         return refreshSubscription(targetSub.id)
     }
 
+    /**
+     * 原地编辑已有订阅（保留订阅 ID、流量统计、节点数量与现有节点）；
+     * 若 URL 发生变化且 [refreshIfUrlChanged] 为 true，则自动拉取新订阅内容并映射返回节点数。
+     */
+    suspend fun updateSubscription(
+        subId: String,
+        name: String,
+        url: String,
+        autoUpdateEnabled: Boolean,
+        refreshIfUrlChanged: Boolean = true
+    ): Result<Int?> = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty() ||
+            (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+                !cleanUrl.startsWith("http://", ignoreCase = true))
+        ) {
+            return@withContext Result.failure(
+                IllegalArgumentException("订阅地址必须以 https:// 或 http:// 开头")
+            )
+        }
+        val parsedUri = runCatching { URI(cleanUrl) }.getOrNull()
+        val authority = cleanUrl.substringAfter("://", "")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+        if (parsedUri?.host.isNullOrBlank() && authority.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("订阅地址格式无效"))
+        }
+
+        val cleanName = name.trim()
+        val updateOutcome: Result<Pair<String, Boolean>> = synchronized(subWriteLock) {
+            val list = storage.readSubscriptionsSync().toMutableList()
+            val idx = list.indexOfFirst { it.id == subId }
+            if (idx < 0) {
+                Result.failure(IllegalArgumentException("订阅不存在"))
+            } else {
+                val duplicate = list.firstOrNull { it.id != subId && it.url.trim() == cleanUrl }
+                if (duplicate != null) {
+                    Result.failure(
+                        IllegalArgumentException("该订阅地址已被「${duplicate.name}」使用")
+                    )
+                } else {
+                    val current = list[idx]
+                    val urlChanged = current.url.trim() != cleanUrl
+                    val nextName = cleanName.ifBlank { current.name.ifBlank { "我的订阅" } }
+                    list[idx] = current.copy(
+                        name = nextName,
+                        url = cleanUrl,
+                        autoUpdateEnabled = autoUpdateEnabled,
+                        lastError = if (urlChanged) null else current.lastError
+                    )
+                    storage.saveSubscriptionsSync(list)
+                    Result.success(nextName to urlChanged)
+                }
+            }
+        }
+
+        val (updatedName, urlChanged) = updateOutcome.getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+
+        if (urlChanged && refreshIfUrlChanged) {
+            refreshSubscription(subId).map { it }
+        } else {
+            CoreLogBuffer.i("Subscription", "订阅 [$updatedName] 配置已更新")
+            Result.success(null)
+        }
+    }
+
     fun deleteSubscription(subId: String, removeNodes: Boolean = true) {
         synchronized(subWriteLock) {
             val remainingSubs = storage.readSubscriptionsSync().filterNot { it.id == subId }
@@ -406,53 +499,421 @@ class AppRepository(
      * 使用 Xray 内核并发测速（真连接 HTTP 204 延迟），按 Throne 标准：
      * 每个节点请求两次延迟测试 URL，取第二次的时间。第一次是热身
      * （建连接、握手），第二次是连接稳了之后的真实延迟，更准。
+     *
+     * 每完成一个节点立即持久化延迟与测速时间并单调回调 [onProgress]，支持协程协作取消。
      */
-    suspend fun measureNodesDelay(nodeIds: List<String>? = null): Unit = withContext(Dispatchers.IO) {
+    suspend fun measureNodesDelay(
+        nodeIds: List<String>? = null,
+        onProgress: (LatencyTestProgress) -> Unit = {}
+    ): Unit = measureNodesDelayWithEnv(
+        nodeIds = nodeIds,
+        onProgress = onProgress
+    )
+
+    internal suspend fun measureNodesDelayWithEnv(
+        nodeIds: List<String>? = null,
+        onProgress: (LatencyTestProgress) -> Unit = {},
+        prepareCoreEnv: () -> Boolean = {
+            val assetDir = IVpnService.ensureXrayAssetsDirectory(context)
+            try {
+                Libv2ray.initCoreEnv(assetDir.absolutePath, "")
+                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                CoreLogBuffer.e("AppRepository", "初始化测速核心环境失败: ${err.message ?: err.javaClass.simpleName}")
+                false
+            }
+        },
+        probeAttempt: suspend (node: ServerNode, configJson: String, testUrl: String) -> Long = { _, cfg, url ->
+            Libv2ray.measureOutboundDelay(cfg, url)
+        }
+    ): Unit = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         val settings = storage.getSettingsOnce()
-        val assetDir = IVpnService.ensureXrayAssetsDirectory(context)
-        val coreReady = runCatching {
-            Libv2ray.initCoreEnv(assetDir.absolutePath, "")
-        }.onFailure { err ->
-            CoreLogBuffer.e("AppRepository", "初始化测速核心环境失败: ${err.message ?: err.javaClass.simpleName}")
-        }.isSuccess
-        if (!coreReady) return@withContext
+        currentCoroutineContext().ensureActive()
 
-        val allNodes = storage.readNodesSync()
-        val targets = if (nodeIds == null) allNodes else allNodes.filter { it.id in nodeIds }
+        val allNodes = synchronized(nodeWriteLock) { storage.readNodesSync() }
+        val targetSet = nodeIds?.toSet()
+        val targets = if (targetSet == null) allNodes else allNodes.filter { it.id in targetSet }
+        val total = targets.size
+        if (total == 0) return@withContext
+
+        if (!prepareCoreEnv()) return@withContext
+        currentCoroutineContext().ensureActive()
+
         val semaphore = Semaphore(10)
+        val completed = AtomicInteger(0)
+        val progressLock = Any()
 
-        val results = coroutineScope {
+        coroutineScope {
             targets.map { node ->
                 async {
+                    currentCoroutineContext().ensureActive()
                     semaphore.withPermit {
-                        val delayMs = runCatching {
+                        currentCoroutineContext().ensureActive()
+                        val delayMs = try {
                             val cfg = XrayConfigGenerator.generateSpeedTestConfig(node, settings, allNodes)
+                            currentCoroutineContext().ensureActive()
                             // 第一次热身（建连与握手），若已超时/不可达则直接跳过二次测试，将失效节点测速耗时减半。
-                            val warmup = runCatching { Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl) }
-                                .getOrElse { -1L }
+                            val warmup = try {
+                                probeAttempt(node, cfg, settings.speedTestUrl)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                -1L
+                            }
+                            currentCoroutineContext().ensureActive()
                             if (warmup > 0L) {
-                                Libv2ray.measureOutboundDelay(cfg, settings.speedTestUrl)
+                                try {
+                                    probeAttempt(node, cfg, settings.speedTestUrl)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    -1L
+                                }
                             } else {
                                 -1L
                             }
-                        }.getOrElse { -1L }
-                        node.id to delayMs
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            -1L
+                        }
+
+                        val callerContext = currentCoroutineContext()
+                        callerContext.ensureActive()
+                        val now = System.currentTimeMillis()
+                        synchronized(nodeWriteLock) {
+                            callerContext.ensureActive()
+                            val updated = storage.readNodesSync().map { item ->
+                                if (item.id == node.id) {
+                                    item.copy(latencyMs = delayMs, lastTestedAt = now)
+                                } else {
+                                    item
+                                }
+                            }
+                            storage.saveNodesSync(updated)
+                        }
+
+                        callerContext.ensureActive()
+                        synchronized(progressLock) {
+                            callerContext.ensureActive()
+                            val done = completed.incrementAndGet()
+                            onProgress(
+                                LatencyTestProgress(
+                                    completed = done,
+                                    total = total,
+                                    latestNodeId = node.id,
+                                    latestLatencyMs = delayMs
+                                )
+                            )
+                        }
                     }
                 }
-            }.awaitAll().toMap()
+            }.awaitAll()
         }
+    }
 
-        val now = System.currentTimeMillis()
-        synchronized(nodeWriteLock) {
-            val updated = storage.readNodesSync().map { node ->
-                val measured = results[node.id]
-                if (measured != null) {
-                    node.copy(latencyMs = measured, lastTestedAt = now)
-                } else {
-                    node
+    internal interface StandaloneCoreHandle {
+        val isStopped: Boolean
+        fun stop()
+    }
+
+    /**
+     * 为单个节点（含策略组/链式代理）拉起独立隔离的回环 SOCKS5 入站并执行 HTTPS 带宽测速。
+     * 每 ~300ms 通过 [onSpeedUpdate] 回调实时速率 (Mbps)，支持协程取消并保证在 finally 中停止核心。
+     */
+    suspend fun measureNodeBandwidth(
+        nodeId: String,
+        testUrl: String = DEFAULT_BANDWIDTH_TEST_URL,
+        maxDurationMs: Long = 10_000L,
+        onSpeedUpdate: (Double) -> Unit = {}
+    ): Result<Double> = measureNodeBandwidthInternal(
+        nodeId = nodeId,
+        testUrl = testUrl,
+        maxDurationMs = maxDurationMs,
+        onSpeedUpdate = onSpeedUpdate
+    )
+
+    internal suspend fun measureNodeBandwidthInternal(
+        nodeId: String,
+        testUrl: String = DEFAULT_BANDWIDTH_TEST_URL,
+        maxDurationMs: Long = 10_000L,
+        onSpeedUpdate: (Double) -> Unit = {},
+        prepareCoreEnv: () -> Boolean = {
+            val assetDir = IVpnService.ensureXrayAssetsDirectory(context)
+            try {
+                Libv2ray.initCoreEnv(assetDir.absolutePath, "")
+                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                CoreLogBuffer.e("BandwidthTest", "初始化测速核心环境失败", err)
+                false
+            }
+        },
+        allocateLoopbackPort: () -> Int = {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        },
+        startStandaloneCore: (configJson: String) -> StandaloneCoreHandle = { configJson ->
+            val stopped = AtomicBoolean(false)
+            val controller: CoreController = Libv2ray.newCoreController(object : CoreCallbackHandler {
+                override fun startup(): Long = 0L
+
+                override fun shutdown(): Long {
+                    stopped.set(true)
+                    return 0L
+                }
+
+                override fun onEmitStatus(status: Long, message: String?): Long = 0L
+            })
+            try {
+                controller.startLoop(configJson, 0)
+            } catch (t: Throwable) {
+                runCatching { controller.stopLoop() }
+                throw t
+            }
+            object : StandaloneCoreHandle {
+                override val isStopped: Boolean get() = stopped.get()
+                override fun stop() {
+                    runCatching { controller.stopLoop() }
                 }
             }
-            storage.saveNodesSync(updated)
+        },
+        probeSocksReady: (port: Int) -> Boolean = { port ->
+            probeSocksNoAuth("127.0.0.1", port, 200)
+        },
+        clientConfigurator: (OkHttpClient.Builder) -> Unit = {}
+    ): Result<Double> = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+
+        val cleanUrl = testUrl.trim()
+        val parsedUri = runCatching { URI(cleanUrl) }.getOrNull()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) || parsedUri?.host.isNullOrBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("带宽测速地址必须使用有效的 HTTPS 链接")
+            )
+        }
+        if (maxDurationMs <= 0L) {
+            return@withContext Result.failure(
+                IllegalArgumentException("测速时长必须大于 0")
+            )
+        }
+
+        val settings = storage.getSettingsOnce()
+        val allNodes = synchronized(nodeWriteLock) { storage.readNodesSync() }
+        val targetNode = allNodes.firstOrNull { it.id == nodeId }
+            ?: return@withContext Result.failure(IllegalArgumentException("节点不存在"))
+
+        val candidateUrls = if (cleanUrl == DEFAULT_BANDWIDTH_TEST_URL) {
+            listOf(DEFAULT_BANDWIDTH_TEST_URL, FALLBACK_BANDWIDTH_TEST_URL)
+        } else {
+            listOf(cleanUrl)
+        }
+
+        var coreHandle: StandaloneCoreHandle? = null
+        var downloadClient: OkHttpClient? = null
+        var activeCall: Call? = null
+        var cancelHook: DisposableHandle? = null
+
+        try {
+            currentCoroutineContext().ensureActive()
+            if (!prepareCoreEnv()) {
+                return@withContext Result.failure(IllegalStateException("初始化测速核心环境失败"))
+            }
+            currentCoroutineContext().ensureActive()
+
+            val socksPort = allocateLoopbackPort()
+            val configJson = XrayConfigGenerator.generateStandaloneSocksConfig(
+                node = targetNode,
+                settings = settings,
+                allNodes = allNodes,
+                socksPort = socksPort
+            )
+            currentCoroutineContext().ensureActive()
+
+            val startedHandle = startStandaloneCore(configJson)
+            coreHandle = startedHandle
+
+            waitForStandaloneSocksReady(
+                socksPort = socksPort,
+                isStopped = { startedHandle.isStopped },
+                probeSocksReady = probeSocksReady
+            )
+            currentCoroutineContext().ensureActive()
+
+            val readTimeoutMs = minOf(8_000L, maxDurationMs.coerceAtLeast(1_000L))
+            val client = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                .followRedirects(true)
+                .hardenHttpsRedirects()
+                .apply(clientConfigurator)
+                .build()
+            downloadClient = client
+
+            var finalMbps: Double? = null
+            var lastError: Throwable? = null
+            val maxDurationNs = TimeUnit.MILLISECONDS.toNanos(maxDurationMs)
+
+            for (candidateUrl in candidateUrls) {
+                currentCoroutineContext().ensureActive()
+                var bytesTransferred = 0L
+                try {
+                    val request = Request.Builder()
+                        .url(candidateUrl)
+                        .header("User-Agent", "I-Android/1.0")
+                        .header("Accept-Encoding", "identity")
+                        .build()
+                    val call = client.newCall(request)
+                    activeCall = call
+                    val job = currentCoroutineContext()[Job]
+                    cancelHook = job?.invokeOnCompletion { cause ->
+                        if (cause != null) {
+                            call.cancel()
+                        }
+                    }
+
+                    call.execute().use { resp ->
+                        currentCoroutineContext().ensureActive()
+                        if (!resp.isSuccessful) {
+                            error("测速服务器返回 HTTP ${resp.code}")
+                        }
+                        val input = resp.body.byteStream()
+                        val buffer = ByteArray(64 * 1024)
+                        val startNs = System.nanoTime()
+                        var lastUpdateNs = startNs
+
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            if (System.nanoTime() - startNs >= maxDurationNs) break
+
+                            val read = input.read(buffer)
+                            currentCoroutineContext().ensureActive()
+                            if (read < 0) break
+                            if (read == 0) continue
+
+                            bytesTransferred += read
+                            val nowNs = System.nanoTime()
+                            val elapsedNs = nowNs - startNs
+                            val mbps = computeBandwidthMbps(bytesTransferred, elapsedNs)
+                            if (nowNs - lastUpdateNs >= BANDWIDTH_PROGRESS_INTERVAL_NS) {
+                                lastUpdateNs = nowNs
+                                onSpeedUpdate(mbps)
+                            }
+                            if (elapsedNs >= maxDurationNs) break
+                        }
+
+                        if (bytesTransferred <= 0L) {
+                            error("测速响应未返回有效数据")
+                        }
+                        val totalElapsedNs = System.nanoTime() - startNs
+                        val completedMbps = computeBandwidthMbps(bytesTransferred, totalElapsedNs)
+                        onSpeedUpdate(completedMbps)
+                        finalMbps = completedMbps
+                    }
+                    break
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = t
+                    if (bytesTransferred > 0L) {
+                        throw t
+                    }
+                } finally {
+                    cancelHook?.dispose()
+                    cancelHook = null
+                    activeCall?.cancel()
+                    activeCall = null
+                }
+            }
+
+            val measuredMbps = finalMbps ?: throw (lastError ?: IllegalStateException("带宽测速失败"))
+            val callerContext = currentCoroutineContext()
+            callerContext.ensureActive()
+
+            val testedAt = System.currentTimeMillis()
+            synchronized(nodeWriteLock) {
+                callerContext.ensureActive()
+                val updated = storage.readNodesSync().map { item ->
+                    if (item.id == nodeId) {
+                        item.copy(bandwidthMbps = measuredMbps, bandwidthTestedAt = testedAt)
+                    } else {
+                        item
+                    }
+                }
+                storage.saveNodesSync(updated)
+            }
+
+            CoreLogBuffer.i(
+                "BandwidthTest",
+                "节点 [${targetNode.name}] 带宽测速完成: ${String.format(Locale.US, "%.2f", measuredMbps)} Mbps"
+            )
+            Result.success(measuredMbps)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            CoreLogBuffer.e(
+                "BandwidthTest",
+                "节点 [${targetNode.name}] 带宽测速失败 (${FormatUtils.maskUrlForLog(cleanUrl)})",
+                t
+            )
+            Result.failure(t)
+        } finally {
+            cancelHook?.dispose()
+            activeCall?.cancel()
+            runCatching { coreHandle?.stop() }
+            runCatching {
+                downloadClient?.connectionPool?.evictAll()
+                downloadClient?.dispatcher?.executorService?.shutdown()
+            }
+        }
+    }
+
+    private suspend fun waitForStandaloneSocksReady(
+        socksPort: Int,
+        isStopped: () -> Boolean,
+        probeSocksReady: (Int) -> Boolean
+    ) {
+        val deadlineMs = System.currentTimeMillis() + SOCKS_READY_TIMEOUT_MS
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (isStopped()) {
+                error("测速 Xray 核心意外退出")
+            }
+            if (probeSocksReady(socksPort)) {
+                return
+            }
+            if (System.currentTimeMillis() >= deadlineMs) {
+                error("测速本地 SOCKS5 入站未就绪 (127.0.0.1:$socksPort)")
+            }
+            delay(SOCKS_PROBE_POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun probeSocksNoAuth(host: String, port: Int, timeoutMs: Int = 200): Boolean {
+        return try {
+            Socket().use { socket ->
+                socket.soTimeout = timeoutMs.coerceAtLeast(100)
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                val out = socket.getOutputStream()
+                out.write(byteArrayOf(0x05, 0x01, 0x00))
+                out.flush()
+                val inp = socket.getInputStream()
+                val reply = ByteArray(2)
+                var readTotal = 0
+                while (readTotal < 2) {
+                    val n = inp.read(reply, readTotal, 2 - readTotal)
+                    if (n <= 0) break
+                    readTotal += n
+                }
+                readTotal == 2 && reply[0] == 0x05.toByte() && reply[1] == 0x00.toByte()
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1078,6 +1539,18 @@ class AppRepository(
     fun exportNodeShareLink(node: ServerNode): String = ShareLinkParser.toShareLink(node)
 
     companion object {
+        const val DEFAULT_BANDWIDTH_TEST_URL = "https://speed.cloudflare.com/__down?bytes=25000000"
+        private const val FALLBACK_BANDWIDTH_TEST_URL = "https://proof.ovh.net/files/10Mb.dat"
+        private const val BANDWIDTH_PROGRESS_INTERVAL_NS = 300_000_000L
+        private const val SOCKS_READY_TIMEOUT_MS = 3_000L
+        private const val SOCKS_PROBE_POLL_INTERVAL_MS = 40L
+
+        internal fun computeBandwidthMbps(bytes: Long, elapsedNs: Long): Double {
+            if (bytes <= 0L) return 0.0
+            val elapsedSec = elapsedNs.coerceAtLeast(1_000_000L) / 1_000_000_000.0
+            return (bytes * 8.0) / (elapsedSec * 1_000_000.0)
+        }
+
         // ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），限流 45 次/分钟；
         // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
         private const val IP_API_URL =
@@ -1291,7 +1764,9 @@ class AppRepository(
                     fresh.copy(
                         id = old.id,
                         latencyMs = if (sameConn) old.latencyMs else null,
-                        lastTestedAt = if (sameConn) old.lastTestedAt else 0L
+                        lastTestedAt = if (sameConn) old.lastTestedAt else 0L,
+                        bandwidthMbps = if (sameConn) old.bandwidthMbps else null,
+                        bandwidthTestedAt = if (sameConn) old.bandwidthTestedAt else 0L
                     )
                 } else {
                     fresh

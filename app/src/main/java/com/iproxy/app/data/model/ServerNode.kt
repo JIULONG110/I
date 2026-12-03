@@ -143,6 +143,8 @@ data class ServerNode(
     // 运行态元数据
     val latencyMs: Long? = null,
     val lastTestedAt: Long = 0L,
+    val bandwidthMbps: Double? = null,
+    val bandwidthTestedAt: Long = 0L,
     // 出口 IP 纯净度（机房/住宅/未测出）：由自动测速/订阅更新时查出口
     // 服务器 IP 的 hosting 标记得到；链式代理取最后一跳。未测出时不显示。
     val ipPurity: IpPurity = IpPurity.UNKNOWN,
@@ -241,7 +243,9 @@ data class ServerNode(
         policySubscriptionId = safeStr(policySubscriptionId),
         policyFilter = safeStr(policyFilter),
         customRawJson = safeStr(customRawJson),
-        ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN)
+        ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN),
+        bandwidthMbps = bandwidthMbps?.takeIf { it.isFinite() && it >= 0.0 }?.let { if (it == 0.0) 0.0 else it },
+        bandwidthTestedAt = bandwidthTestedAt.coerceAtLeast(0L)
     )
 
     @Suppress("USELESS_ELVIS")

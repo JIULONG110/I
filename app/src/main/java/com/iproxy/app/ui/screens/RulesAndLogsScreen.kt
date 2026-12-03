@@ -1,6 +1,9 @@
 package com.iproxy.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,16 +43,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iproxy.app.core.xray.RouteAction
+import com.iproxy.app.core.xray.RouteMatchResult
+import com.iproxy.app.core.xray.RoutingRuleMatcher
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.PerAppMode
@@ -56,6 +66,7 @@ import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassCheckbox
+import com.iproxy.app.ui.components.GlassDivider
 import com.iproxy.app.ui.components.GlassEmptyStateCard
 import com.iproxy.app.ui.components.GlassLoadingBar
 import com.iproxy.app.ui.components.GlassLoadingIndicator
@@ -71,9 +82,11 @@ import com.iproxy.app.ui.components.PrototypeRoutingModeCard
 import com.iproxy.app.ui.components.PrototypeSwitch
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 分流规则、分应用代理与实时核心日志页面：所有选项、开关、按钮、输入与日志容器均具 3D 蓝色实体玻璃与星链流光粒子。
@@ -207,6 +220,69 @@ private fun RulesConfigTab(
     var directRules by remember(settings.customDirectRules) { mutableStateOf(settings.customDirectRules) }
     var proxyRules by remember(settings.customProxyRules) { mutableStateOf(settings.customProxyRules) }
     var blockRules by remember(settings.customBlockRules) { mutableStateOf(settings.customBlockRules) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ruleMatcher = remember(context) { RoutingRuleMatcher(context) }
+    val effectiveSettings = remember(settings, directRules, proxyRules, blockRules) {
+        settings.copy(
+            customDirectRules = directRules,
+            customProxyRules = proxyRules,
+            customBlockRules = blockRules
+        )
+    }
+    val hasUnsavedDrafts = directRules != settings.customDirectRules ||
+        proxyRules != settings.customProxyRules ||
+        blockRules != settings.customBlockRules
+
+    var testInput by remember { mutableStateOf("") }
+    var lastTestedInput by remember { mutableStateOf("") }
+    var isTestingRule by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<RouteMatchResult?>(null) }
+    var testError by remember { mutableStateOf<String?>(null) }
+    val testRunSeq = remember { AtomicInteger(0) }
+
+    fun triggerRuleTest(rawTarget: String) {
+        val trimmed = rawTarget.trim()
+        if (trimmed.isEmpty()) {
+            testError = "请输入要测试的域名、URL 或 IP 地址"
+            testResult = null
+            return
+        }
+        lastTestedInput = trimmed
+        val seq = testRunSeq.incrementAndGet()
+        isTestingRule = true
+        testError = null
+        scope.launch {
+            runCatching {
+                ruleMatcher.evaluate(trimmed, effectiveSettings)
+            }.onSuccess { result ->
+                if (seq == testRunSeq.get()) {
+                    testResult = result
+                    isTestingRule = false
+                }
+            }.onFailure { err ->
+                if (seq == testRunSeq.get()) {
+                    testError = err.message ?: "规则匹配失败"
+                    testResult = null
+                    isTestingRule = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(effectiveSettings) {
+        if (lastTestedInput.isNotEmpty() && testResult != null) {
+            val seq = testRunSeq.incrementAndGet()
+            runCatching {
+                ruleMatcher.evaluate(lastTestedInput, effectiveSettings)
+            }.onSuccess { updated ->
+                if (seq == testRunSeq.get()) {
+                    testResult = updated
+                }
+            }
+        }
+    }
 
     val routePreview = when (settings.routingMode) {
         RoutingMode.RULE_BYPASS_CN -> "中国大陆域名与 IP 将直连，海外与未命中流量通过当前节点代理。"
@@ -417,10 +493,224 @@ private fun RulesConfigTab(
             }
         }
 
+        // 域名/IP 分流规则测试卡
+        DomainRouteTesterCard(
+            testInput = testInput,
+            onInputChange = {
+                testInput = it
+                if (testError != null) testError = null
+            },
+            onClearInput = {
+                testInput = ""
+                testError = null
+            },
+            onRunTest = { target ->
+                testInput = target
+                triggerRuleTest(target)
+            },
+            isTesting = isTestingRule,
+            hasUnsavedDrafts = hasUnsavedDrafts,
+            result = testResult,
+            error = testError
+        )
+
         Spacer(modifier = Modifier.navigationBarsPadding())
         Spacer(modifier = Modifier.height(112.dp))
     }
 }
+
+@Composable
+private fun DomainRouteTesterCard(
+    testInput: String,
+    onInputChange: (String) -> Unit,
+    onClearInput: () -> Unit,
+    onRunTest: (String) -> Unit,
+    isTesting: Boolean,
+    hasUnsavedDrafts: Boolean,
+    result: RouteMatchResult?,
+    error: String?
+) {
+    val exampleDomains = remember { listOf("google.com", "baidu.com", "doubleclick.net") }
+
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 24.dp,
+        particleCount = 24,
+        seedOffsetSec = 3.2f
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "域名分流测试",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = ProtoTextPrimary
+            )
+            Text(
+                text = "输入域名、URL 或 IP/IPv6 地址，模拟当前规则与 GeoSite 匹配走向",
+                fontSize = 11.sp,
+                color = ProtoTextMuted
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassTextField(
+                    value = testInput,
+                    onValueChange = onInputChange,
+                    placeholder = "例如 google.com / 223.5.5.5 / ::1",
+                    leadingIcon = Icons.Rounded.Search,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (testInput.isNotEmpty()) {
+                    GlassSmallIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "清空测试输入",
+                        sizeDp = 36.dp,
+                        cornerRadius = 11.dp,
+                        onClick = onClearInput
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                exampleDomains.forEachIndexed { idx, domain ->
+                    GlassSelectableChip(
+                        label = domain,
+                        selected = result?.normalizedTarget == domain,
+                        cornerRadius = 10.dp,
+                        seedOffsetSec = 0.5f + idx * 0.6f,
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 6.dp,
+                        onClick = { onRunTest(domain) }
+                    )
+                }
+            }
+
+            if (hasUnsavedDrafts) {
+                Text(
+                    text = "当前测试已纳入上方未保存的规则草稿，正式生效请点击「保存自定义规则」。",
+                    fontSize = 11.sp,
+                    color = Color(0xFFFFD180)
+                )
+            }
+
+            GlassActionButton(
+                onClick = { onRunTest(testInput) },
+                enabled = !isTesting && testInput.isNotBlank(),
+                seedOffsetSec = 1.8f,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isTesting) {
+                    GlassLoadingIndicator(compact = true)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("正在解析规则库...", fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(Icons.Rounded.Route, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("测试分流走向", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (error != null) {
+                Text(
+                    text = error,
+                    fontSize = 12.sp,
+                    color = Color(0xFFFCA5A5)
+                )
+            }
+
+            if (result != null) {
+                val (badgeLabel, badgeTextColor, badgeBgColor, badgeBorderColor) = when (result.action) {
+                    RouteAction.PROXY -> RouteBadgeStyle(
+                        label = "走代理 PROXY",
+                        textColor = Color(0xFF4BE8FF),
+                        bgColor = Color(0x47123552),
+                        borderColor = Color(0xAA4BE8FF)
+                    )
+                    RouteAction.DIRECT -> RouteBadgeStyle(
+                        label = "直连 DIRECT",
+                        textColor = Color(0xFF4ADE80),
+                        bgColor = Color(0x40123A28),
+                        borderColor = Color(0xAA4ADE80)
+                    )
+                    RouteAction.BLOCK -> RouteBadgeStyle(
+                        label = "已屏蔽 BLOCK",
+                        textColor = Color(0xFFF87171),
+                        bgColor = Color(0x453D1520),
+                        borderColor = Color(0xAAF87171)
+                    )
+                }
+
+                GlassDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val badgeShape = RoundedCornerShape(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(badgeShape)
+                            .background(badgeBgColor, badgeShape)
+                            .border(1.dp, badgeBorderColor, badgeShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeTextColor
+                        )
+                    }
+                    Text(
+                        text = result.normalizedTarget,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ProtoTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = "命中来源：${result.ruleSource}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ProtoTextPrimary
+                )
+                Text(
+                    text = "匹配规则：${result.matchedRule}",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFFD7C8FF)
+                )
+                Text(
+                    text = result.explanation,
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp,
+                    color = if (result.mayHitGeoIpAtRuntime) Color(0xFFFFD180) else ProtoTextSecondary
+                )
+            }
+        }
+    }
+}
+
+private data class RouteBadgeStyle(
+    val label: String,
+    val textColor: Color,
+    val bgColor: Color,
+    val borderColor: Color
+)
 
 @Composable
 private fun LogsConsoleTab(
@@ -430,9 +720,18 @@ private fun LogsConsoleTab(
     modifier: Modifier = Modifier
 ) {
     var levelFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
-    val filteredLogs = remember(logs, levelFilter) {
-        if (levelFilter == "ALL") logs else logs.filter { it.level == levelFilter }
+    val trimmedQuery = searchQuery.trim()
+    val filteredLogs = remember(logs, levelFilter, trimmedQuery) {
+        logs.filter { entry ->
+            val matchesLevel = levelFilter == "ALL" || entry.level.equals(levelFilter, ignoreCase = true)
+            val matchesQuery = trimmedQuery.isEmpty() ||
+                entry.tag.contains(trimmedQuery, ignoreCase = true) ||
+                entry.message.contains(trimmedQuery, ignoreCase = true) ||
+                entry.level.contains(trimmedQuery, ignoreCase = true)
+            matchesLevel && matchesQuery
+        }
     }
 
     Column(
@@ -475,7 +774,70 @@ private fun LogsConsoleTab(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "搜索日志标签、内容或级别...",
+                leadingIcon = Icons.Rounded.Search,
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            if (searchQuery.isNotEmpty()) {
+                GlassSmallIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "清空日志搜索",
+                    sizeDp = 36.dp,
+                    cornerRadius = 11.dp,
+                    onClick = { searchQuery = "" }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        val isFiltering = levelFilter != "ALL" || trimmedQuery.isNotEmpty()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isFiltering) {
+                    "匹配 ${filteredLogs.size} / ${logs.size} 条日志"
+                } else {
+                    "共 ${logs.size} 条日志"
+                },
+                fontSize = 11.sp,
+                fontWeight = if (isFiltering) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isFiltering) Color(0xFF4BE8FF) else ProtoTextMuted
+            )
+            if (isFiltering) {
+                Text(
+                    text = "重置筛选",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFD7C8FF),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            levelFilter = "ALL"
+                            searchQuery = ""
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         if (filteredLogs.isEmpty()) {
             Box(
@@ -483,8 +845,12 @@ private fun LogsConsoleTab(
                 contentAlignment = Alignment.Center
             ) {
                 GlassEmptyStateCard(
-                    title = "暂无运行日志",
-                    subtitle = "连接节点后将在此实时输出 Xray 内核与 TUN 隧道诊断信息。"
+                    title = if (logs.isEmpty()) "暂无运行日志" else "未找到匹配日志",
+                    subtitle = if (logs.isEmpty()) {
+                        "连接节点后将在此实时输出 Xray 内核与 TUN 隧道诊断信息。"
+                    } else {
+                        "请调整日志级别筛选或搜索关键词。"
+                    }
                 )
             }
         } else {

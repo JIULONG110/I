@@ -92,6 +92,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val runtimeState by viewModel.runtimeState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isTestingLatency by viewModel.isTestingLatency.collectAsState()
+    val latencyTestProgress by viewModel.latencyTestProgress.collectAsState()
+    val bandwidthTestingNodeId by viewModel.bandwidthTestingNodeId.collectAsState()
+    val liveBandwidthMbps by viewModel.liveBandwidthMbps.collectAsState()
     val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsState()
     val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
@@ -300,6 +303,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     subscriptions = subscriptions,
                                     selectedNodeId = selectedNodeId,
                                     isTestingLatency = isTestingLatency,
+                                    latencyTestProgress = latencyTestProgress,
+                                    bandwidthTestingNodeId = bandwidthTestingNodeId,
+                                    liveBandwidthMbps = liveBandwidthMbps,
                                     isRefreshingSubs = isRefreshingSubs,
                                     showAddSubDialogInitial = openSubDialogOnNodes,
                                     onDismissAddSubInitial = { openSubDialogOnNodes = false },
@@ -308,6 +314,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onDeleteNode = { viewModel.deleteNode(it) },
                                     onMeasureSingle = { viewModel.measureSingleNode(it) },
                                     onMeasureAll = { viewModel.measureAllNodes() },
+                                    onCancelLatencyTest = { viewModel.cancelLatencyTest() },
+                                    onMeasureNodeBandwidth = { viewModel.measureNodeBandwidth(it) },
+                                    onCancelBandwidthTest = { viewModel.cancelBandwidthTest() },
                                     onSortByLatency = { viewModel.sortByLatency() },
                                     onClearUnreachable = { viewModel.clearUnreachableNodes() },
                                     onImportClipboard = { importFromClipboard() },
@@ -317,6 +326,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     },
                                     onOpenQrScan = { showQrScanner = true },
                                     onAddSubscription = { n, u, a -> viewModel.addSubscription(n, u, a) },
+                                    onUpdateSubscription = { id, n, u, a -> viewModel.updateSubscription(id, n, u, a) },
                                     onRefreshSubscription = { viewModel.refreshSubscription(it) },
                                     onRefreshAllSubscriptions = { viewModel.refreshAllSubscriptions() },
                                     onDeleteSubscription = { viewModel.deleteSubscription(it) },
