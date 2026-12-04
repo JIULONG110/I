@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.StrictMode
+import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -95,8 +96,7 @@ class IVpnService : VpnService() {
     private val physicalNetworks = LinkedHashMap<Long, Network>()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var activeUnderlyingNetwork: Network? = null
-    @Volatile private var lastObservedNetworkHandle: Long? = null
-    @Volatile private var hadNetworkOutage: Boolean = false
+    private val networkHistory = PhysicalNetworkHistory()
     @Volatile private var lastRoamingRecoveryMs: Long = 0L
 
     override fun onCreate() {
@@ -717,7 +717,7 @@ class IVpnService : VpnService() {
         statsJob = serviceScope.launch {
             var totalUp = 0L
             var totalDown = 0L
-            var lastWatchdogMs = System.currentTimeMillis()
+            var lastWatchdogMs = SystemClock.elapsedRealtime()
             val powerManager = getSystemService(PowerManager::class.java)
 
             while (isActive) {
@@ -756,7 +756,7 @@ class IVpnService : VpnService() {
                 refreshTubeNotification(_runtimeState.value)
 
                 // 看门狗：按固定时间窗口确认转发链路与 SOCKS 入站存活（仅本地代理模式不校验 hev）
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 if (now - lastWatchdogMs >= WATCHDOG_INTERVAL_MS) {
                     lastWatchdogMs = now
                     val hevOk = if (proxyOnlyMode) {
@@ -764,11 +764,15 @@ class IVpnService : VpnService() {
                     } else {
                         runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
                     }
-                    val socksOk = (proxyOnlyMode || hevOk) && probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
-                    if (!isWatchdogHealthy(proxyOnlyMode, hevOk, socksOk)) {
-                        CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, hev=$hevOk, socks=$socksOk)")
+                    val healthy = isWatchdogHealthy(proxyOnlyMode, hevOk) {
+                        probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
+                    }
+                    if (!healthy) {
+                        CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, hev=$hevOk)")
                         lifecycleMutex.withLock {
-                            handleUnexpectedDisconnect("隧道存活探测失败")
+                            if (coreController === controller && isActive) {
+                                handleUnexpectedDisconnect("隧道存活探测失败")
+                            }
                         }
                         break
                     }
@@ -868,11 +872,8 @@ class IVpnService : VpnService() {
     }
 
     private fun updatePhysicalNetworkState(cm: ConnectivityManager, network: Network, removed: Boolean) {
-        var preferred: Network? = null
-        var prevHandle: Long? = null
-        var shouldRecover = false
-        var handleChanged = false
-
+        val preferred: Network?
+        val shouldRecover: Boolean
         synchronized(networkMonitorLock) {
             if (removed) {
                 physicalNetworks.remove(network.networkHandle)
@@ -888,27 +889,12 @@ class IVpnService : VpnService() {
             } ?: physicalNetworks.values.lastOrNull()
 
             activeUnderlyingNetwork = preferred
-            val preferredHandle = preferred?.networkHandle
-            prevHandle = lastObservedNetworkHandle
-
-            if (preferred != null) {
-                if (prevHandle == null && !hadNetworkOutage) {
-                    lastObservedNetworkHandle = preferredHandle
-                } else if (prevHandle != preferredHandle || hadNetworkOutage) {
-                    handleChanged = prevHandle != null && prevHandle != preferredHandle
-                    hadNetworkOutage = false
-                    lastObservedNetworkHandle = preferredHandle
-                    shouldRecover = true
-                }
-            } else {
-                hadNetworkOutage = true
-                lastObservedNetworkHandle = null
-            }
+            shouldRecover = networkHistory.update(preferred?.networkHandle)
         }
 
         syncUnderlyingNetworkToVpn()
-        if (shouldRecover && !userRequestedStop) {
-            scheduleRoamingRecovery(handleChanged = handleChanged)
+        if (preferred != null && shouldRecover && !userRequestedStop) {
+            scheduleRoamingRecovery(preferred)
         }
     }
 
@@ -920,7 +906,7 @@ class IVpnService : VpnService() {
         }
     }
 
-    private fun scheduleRoamingRecovery(handleChanged: Boolean) {
+    private fun scheduleRoamingRecovery(targetNetwork: Network) {
         val status = _runtimeState.value.status
         if (status == VpnStatus.LOCKED || status == VpnStatus.CONNECTING) {
             reconnectWakeChannel.trySend(Unit)
@@ -928,23 +914,25 @@ class IVpnService : VpnService() {
         }
         if (status != VpnStatus.CONNECTED) return
 
-        val now = System.currentTimeMillis()
-        if (now - lastRoamingRecoveryMs < ROAMING_COOLDOWN_MS) return
-
+        val ticket = commandTicket.get()
+        val generation = activeCoreGeneration
         networkRecoveryJob?.cancel()
         networkRecoveryJob = serviceScope.launch {
-            delay(ROAMING_SETTLE_DELAY_MS)
-            if (userRequestedStop || _runtimeState.value.status != VpnStatus.CONNECTED) return@launch
-            if (handleChanged) {
-                lastRoamingRecoveryMs = System.currentTimeMillis()
-                CoreLogBuffer.i(TAG, "物理网络切换（如 Wi-Fi/蜂窝漫游），自动无缝切换底层链路")
-                val ticket = commandTicket.incrementAndGet()
-                plannedSwitch = true
-                lifecycleMutex.withLock {
-                    if (!userRequestedStop && commandTicket.get() == ticket) {
-                        startVpnTunnelInternal(retry = false)
-                    }
+            val cooldownRemaining = lastRoamingRecoveryMs + ROAMING_COOLDOWN_MS - SystemClock.elapsedRealtime()
+            delay(maxOf(ROAMING_SETTLE_DELAY_MS, cooldownRemaining))
+            lifecycleMutex.withLock {
+                if (!isActive || userRequestedStop || plannedSwitch || commandTicket.get() != ticket ||
+                    activeUnderlyingNetwork != targetNetwork || activeCoreGeneration != generation ||
+                    _runtimeState.value.status != VpnStatus.CONNECTED
+                ) return@withLock
+                lastRoamingRecoveryMs = SystemClock.elapsedRealtime()
+                if (lockApplies()) {
+                    handleUnexpectedDisconnect("底层网络变化，保留 VPN 接口并重连")
+                    return@withLock
                 }
+                plannedSwitch = true
+                CoreLogBuffer.i(TAG, "底层网络已恢复或切换，重新建立转发连接")
+                startVpnTunnelInternal(retry = false)
             }
         }
     }
@@ -1139,11 +1127,17 @@ class IVpnService : VpnService() {
         private const val WATCHDOG_INTERVAL_MS = 5000L
         private const val TUBE_TEXT_MIN_INTERVAL_MS = 2000L
 
-        internal fun isWatchdogHealthy(
+        internal suspend fun isWatchdogHealthy(
             proxyOnlyMode: Boolean,
             hevRunning: Boolean,
-            socksReachable: Boolean
-        ): Boolean = (proxyOnlyMode || hevRunning) && socksReachable
+            probeSocks: () -> Boolean
+        ): Boolean {
+            if (!proxyOnlyMode && !hevRunning) return false
+            if (probeSocks()) return true
+            // 给繁忙的本地 SOCKS 监听器一次重试机会，避免一次超时打断所有播放连接。
+            delay(250L)
+            return probeSocks()
+        }
 
         internal fun resolveValidAllowedPackages(
             settings: AppSettings,
@@ -1318,5 +1312,23 @@ class IVpnService : VpnService() {
             }
             return dir
         }
+    }
+}
+
+// Called under networkMonitorLock. Only a real loss after an observed link counts as an outage.
+internal class PhysicalNetworkHistory {
+    private var lastAvailable: Long? = null
+    private var offline = false
+
+    fun update(handle: Long?): Boolean {
+        val previous = lastAvailable
+        if (handle == null) {
+            offline = previous != null
+            return false
+        }
+        val needsRecovery = previous != null && (offline || previous != handle)
+        lastAvailable = handle
+        offline = false
+        return needsRecovery
     }
 }

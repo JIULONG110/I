@@ -2,6 +2,7 @@ package com.iproxy.app.service
 
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.PerAppMode
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -75,13 +76,28 @@ class IVpnServiceConfigTest {
     }
 
     @Test
-    fun `watchdog treats proxyOnly mode as healthy without hev tunnel when socks is reachable`() {
-        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = false, socksReachable = true))
-        assertTrue(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = true, socksReachable = true))
-        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = false, hevRunning = true, socksReachable = false))
+    fun `one slow SOCKS handshake keeps active sessions alive`() = runBlocking {
+        var probes = 0
+        assertTrue(IVpnService.isWatchdogHealthy(false, true) { ++probes == 2 })
+        assertEquals(2, probes)
+        assertFalse(IVpnService.isWatchdogHealthy(false, false) { error("tunnel already stopped") })
+        assertTrue(IVpnService.isWatchdogHealthy(true, false) { true })
+        assertFalse(IVpnService.isWatchdogHealthy(true, false) { false })
+    }
 
-        assertTrue(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = true))
-        assertFalse(IVpnService.isWatchdogHealthy(proxyOnlyMode = true, hevRunning = false, socksReachable = false))
+    @Test
+    fun `recover on handoff and after the last network returns but ignore duplicate notifications`() {
+        val history = PhysicalNetworkHistory()
+        assertFalse(history.update(null))
+        assertFalse(history.update(1))
+        assertFalse(history.update(1))
+        assertTrue(history.update(2))
+        assertFalse(history.update(null))
+        assertFalse(history.update(null))
+        assertTrue(history.update(2))
+        assertFalse(history.update(2))
+        assertFalse(history.update(null))
+        assertTrue(history.update(3))
     }
 
     @Test
