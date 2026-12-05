@@ -95,6 +95,8 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val latencyTestProgress by viewModel.latencyTestProgress.collectAsState()
     val bandwidthTestingNodeId by viewModel.bandwidthTestingNodeId.collectAsState()
     val liveBandwidthMbps by viewModel.liveBandwidthMbps.collectAsState()
+    val playbackCapture by viewModel.playbackCapture.collectAsState()
+    val playbackReports by viewModel.playbackReports.collectAsState()
     val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsState()
     val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
@@ -360,6 +362,14 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     leakCheckResult = leakCheckResult,
                                     leakCheckError = leakCheckError,
                                     selectedNodeName = selectedNode?.name,
+                                    vpnConnected = runtimeState.status == com.iproxy.app.data.model.VpnStatus.CONNECTED,
+                                    playbackCapture = playbackCapture,
+                                    playbackReports = playbackReports,
+                                    onStartPlaybackCapture = viewModel::startPlaybackCapture,
+                                    onMarkFirstFrame = viewModel::markPlaybackFirstFrame,
+                                    onTogglePlaybackBuffer = viewModel::togglePlaybackBuffer,
+                                    onFinishPlaybackCapture = viewModel::finishPlaybackCapture,
+                                    onPreferBestPlaybackNode = viewModel::preferBestPlaybackNode,
                                     onRunLeakCheck = { viewModel.runLeakCheck() },
                                     onRequestBatteryOptimization = { viewModel.requestBatteryOptimization() },
                                     onUpdateSettings = { viewModel.updateSettings(it) },

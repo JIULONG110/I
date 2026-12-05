@@ -53,11 +53,13 @@ import com.iproxy.app.core.util.BackupFileCodec
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
+import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.repository.LeakCheckResult
+import com.iproxy.app.ui.MainViewModel
 import com.iproxy.app.ui.components.BlackBrandLogo
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassDialog
@@ -94,6 +96,14 @@ fun SettingsScreen(
     leakCheckResult: LeakCheckResult?,
     leakCheckError: String?,
     selectedNodeName: String?,
+    vpnConnected: Boolean,
+    playbackCapture: MainViewModel.PlaybackCaptureState?,
+    playbackReports: List<PlaybackReport>,
+    onStartPlaybackCapture: () -> Unit,
+    onMarkFirstFrame: () -> Unit,
+    onTogglePlaybackBuffer: () -> Unit,
+    onFinishPlaybackCapture: () -> Unit,
+    onPreferBestPlaybackNode: () -> Unit,
     onRunLeakCheck: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
@@ -581,6 +591,74 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("保存网络参数", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // 播放体验记录只使用用户标记和 VPN 汇总数据，不读取流媒体应用内容。
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.4f) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "播放体验与节点优选",
+                    modifier = Modifier.padding(start = 15.dp, end = 15.dp, top = 15.dp),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ProtoTextPrimary
+                )
+                Text(
+                    "开始记录后切到播放器；回到此处标记首帧、缓冲开始与结束（标记时间含切换应用耗时）。中断和 VPN 下行估算自动记录，不等同于 Netflix 自身统计；sing-box 估算还包含本应用其他流量。",
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = ProtoTextMuted
+                )
+                GlassDivider()
+                if (playbackCapture == null) {
+                    UtilityActionRow(
+                        title = "开始播放体验记录",
+                        subtitle = "连接后开始；不会自动切换正在使用的节点",
+                        enabled = vpnConnected,
+                        onClick = onStartPlaybackCapture
+                    )
+                } else {
+                    Text(
+                        "记录中：${playbackCapture.nodeName} · ${playbackCapture.elapsedMs / 1000} 秒",
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+                        fontSize = 12.sp,
+                        color = ProtoTextPrimary
+                    )
+                    UtilityActionRow(
+                        title = if (playbackCapture.firstFrameMarked) "已标记首帧" else "标记出现首帧",
+                        enabled = !playbackCapture.firstFrameMarked,
+                        onClick = onMarkFirstFrame
+                    )
+                    UtilityActionRow(
+                        title = if (playbackCapture.buffering) "标记缓冲结束" else "标记缓冲开始",
+                        onClick = onTogglePlaybackBuffer
+                    )
+                    UtilityActionRow(title = "结束并保存记录", onClick = onFinishPlaybackCapture)
+                }
+                GlassDivider()
+                UtilityActionRow(
+                    title = "按播放稳定性优选节点",
+                    subtitle = "综合近期带宽、延迟和已记录的缓冲；连接中只排序",
+                    onClick = onPreferBestPlaybackNode
+                )
+                playbackReports.take(3).forEachIndexed { index, report ->
+                    val averageMbps = if (report.durationMs > 0) {
+                        report.downlinkBytes * 8.0 / (report.durationMs / 1000.0) / 1_000_000.0
+                    } else 0.0
+                    Text(
+                        "${if (index == 0) "最近一次" else "历史 ${index + 1}"}：${report.nodeName} · " +
+                            "${report.durationMs / 60_000} 分钟 · 首帧 ${report.firstFrameMs?.let { "${it / 1000.0} 秒" } ?: "未标记"} · " +
+                            "缓冲 ${report.bufferCount} 次 / ${report.bufferDurationMs / 1000} 秒 · " +
+                            "连接中断 ${report.interruptions} 次 / ${report.interruptionDurationMs / 1000} 秒 · " +
+                            "平均 VPN 下行估算 ${String.format(Locale.US, "%.1f", averageMbps)} Mbps",
+                        modifier = Modifier.padding(start = 15.dp, end = 15.dp, bottom = 15.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = ProtoTextMuted
+                    )
                 }
             }
         }

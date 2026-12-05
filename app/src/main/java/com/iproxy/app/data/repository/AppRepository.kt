@@ -16,13 +16,17 @@ import com.iproxy.app.core.util.HttpSecurity.hardenHttpsRedirects
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
+import com.iproxy.app.core.util.PlaybackNodeRanker
+import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.xray.XrayConfigGenerator
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProtocolType
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
+import com.iproxy.app.data.model.TransportNetwork
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.service.IQuickTileService
 import com.iproxy.app.service.IVpnService
@@ -213,6 +217,55 @@ class AppRepository(
             val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
             storage.saveNodesSync(sorted)
         }
+    }
+
+    fun recentPlaybackReports(): List<PlaybackReport> = storage.readPlaybackReportsSync()
+
+    fun recordPlaybackReport(report: PlaybackReport) {
+        synchronized(nodeWriteLock) {
+            storage.addPlaybackReportSync(report)
+            val updated = storage.readNodesSync().map { node ->
+                if (node.id != report.nodeId) node else {
+                    val recent = node.playbackLastAtMs > 0 && report.startedAtMs >= node.playbackLastAtMs &&
+                        report.startedAtMs - node.playbackLastAtMs <= 14L * 24 * 60 * 60 * 1000
+                    val priorDuration = if (recent) node.playbackDurationMs else 0L
+                    val priorBuffer = if (recent) node.playbackBufferMs else 0L
+                    node.copy(
+                        playbackSessions = if (recent) (node.playbackSessions.toLong() + 1).coerceAtMost(10_000).toInt() else 1,
+                        playbackDurationMs = priorDuration + report.durationMs.coerceIn(0, Long.MAX_VALUE - priorDuration),
+                        playbackBufferMs = priorBuffer + report.bufferDurationMs.coerceIn(0, Long.MAX_VALUE - priorBuffer),
+                        playbackInterruptions = if (recent) (node.playbackInterruptions.toLong() + report.interruptions)
+                            .coerceAtMost(100_000).toInt() else report.interruptions.coerceAtLeast(0),
+                        playbackLastAtMs = report.startedAtMs
+                    )
+                }
+            }
+            storage.saveNodesSync(updated)
+        }
+    }
+
+    /** Reorders by observed playback quality; changes selection only while disconnected. */
+    fun preferBestPlaybackNode(): ServerNode? = synchronized(nodeWriteLock) {
+        val settings = storage.readSettingsSnapshotSync()
+        val sorted = storage.readNodesSync().sortedWith(
+            compareBy<ServerNode> { !isPlaybackEligible(it, settings) }
+                .then(PlaybackNodeRanker.comparator(System.currentTimeMillis()))
+        )
+        storage.saveNodesSync(sorted)
+        val best = sorted.firstOrNull { isPlaybackEligible(it, settings) && it.latencyMs != null && it.latencyMs > 0L }
+        if (best != null && IVpnService.runtimeState.value.status in setOf(VpnStatus.DISCONNECTED, VpnStatus.ERROR)) {
+            storage.setSelectedNodeIdSync(best.id)
+        }
+        best
+    }
+
+    private fun isPlaybackEligible(node: ServerNode, settings: AppSettings): Boolean {
+        if (settings.proxyCore != ProxyCore.SING_BOX) return true
+        if (node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN,
+                ProtocolType.SHADOWSOCKS, ProtocolType.HYSTERIA2, ProtocolType.SOCKS, ProtocolType.HTTP)) return false
+        return node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN) ||
+            node.network in setOf(TransportNetwork.TCP, TransportNetwork.RAW, TransportNetwork.WS,
+                TransportNetwork.GRPC, TransportNetwork.HTTPUPGRADE, TransportNetwork.QUIC)
     }
 
     /**
@@ -931,7 +984,11 @@ class AppRepository(
     suspend fun measureAndPromoteNodes(targetNodeIds: List<String>? = null) = withContext(Dispatchers.IO) {
         measureNodesDelay(targetNodeIds)
         synchronized(nodeWriteLock) {
-            val sorted = storage.readNodesSync().sortedWith(NODE_LATENCY_COMPARATOR)
+            val settings = storage.readSettingsSnapshotSync()
+            val sorted = storage.readNodesSync().sortedWith(
+                compareBy<ServerNode> { !isPlaybackEligible(it, settings) }
+                    .then(PlaybackNodeRanker.comparator(System.currentTimeMillis()))
+            )
             storage.saveNodesSync(sorted)
             if (sorted.isEmpty()) return@synchronized
             val selectedId = storage.getSelectedNodeIdSync()
@@ -939,7 +996,9 @@ class AppRepository(
             val isDisconnected = IVpnService.runtimeState.value.status == VpnStatus.DISCONNECTED ||
                 IVpnService.runtimeState.value.status == VpnStatus.ERROR
             if (isDisconnected && (selectedNode == null || (selectedNode.latencyMs != null && selectedNode.latencyMs <= 0L))) {
-                val fastestReachable = sorted.firstOrNull { it.latencyMs != null && it.latencyMs > 0L }
+                val fastestReachable = sorted.firstOrNull {
+                    isPlaybackEligible(it, settings) && it.latencyMs != null && it.latencyMs > 0L
+                }
                 if (fastestReachable != null && fastestReachable.id != selectedId) {
                     storage.setSelectedNodeIdSync(fastestReachable.id)
                     runCatching { IQuickTileService.requestTileSync(context.applicationContext) }
@@ -1773,7 +1832,12 @@ class AppRepository(
                         latencyMs = if (sameConn) old.latencyMs else null,
                         lastTestedAt = if (sameConn) old.lastTestedAt else 0L,
                         bandwidthMbps = if (sameConn) old.bandwidthMbps else null,
-                        bandwidthTestedAt = if (sameConn) old.bandwidthTestedAt else 0L
+                        bandwidthTestedAt = if (sameConn) old.bandwidthTestedAt else 0L,
+                        playbackSessions = if (sameConn) old.playbackSessions else 0,
+                        playbackDurationMs = if (sameConn) old.playbackDurationMs else 0L,
+                        playbackBufferMs = if (sameConn) old.playbackBufferMs else 0L,
+                        playbackInterruptions = if (sameConn) old.playbackInterruptions else 0,
+                        playbackLastAtMs = if (sameConn) old.playbackLastAtMs else 0L
                     )
                 } else {
                     fresh

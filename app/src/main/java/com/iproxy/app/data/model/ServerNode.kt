@@ -145,6 +145,12 @@ data class ServerNode(
     val lastTestedAt: Long = 0L,
     val bandwidthMbps: Double? = null,
     val bandwidthTestedAt: Long = 0L,
+    // 用户手动标记的播放体验；仅用于稳定性优选，不采集流媒体内容。
+    val playbackSessions: Int = 0,
+    val playbackDurationMs: Long = 0L,
+    val playbackBufferMs: Long = 0L,
+    val playbackInterruptions: Int = 0,
+    val playbackLastAtMs: Long = 0L,
     // 出口 IP 纯净度（机房/住宅/未测出）：由自动测速/订阅更新时查出口
     // 服务器 IP 的 hosting 标记得到；链式代理取最后一跳。未测出时不显示。
     val ipPurity: IpPurity = IpPurity.UNKNOWN,
@@ -245,7 +251,12 @@ data class ServerNode(
         customRawJson = safeStr(customRawJson),
         ipPurity = safeObj(ipPurity, IpPurity.UNKNOWN),
         bandwidthMbps = bandwidthMbps?.takeIf { it.isFinite() && it >= 0.0 }?.let { if (it == 0.0) 0.0 else it },
-        bandwidthTestedAt = bandwidthTestedAt.coerceAtLeast(0L)
+        bandwidthTestedAt = bandwidthTestedAt.coerceAtLeast(0L),
+        playbackSessions = playbackSessions.coerceAtLeast(0),
+        playbackDurationMs = playbackDurationMs.coerceAtLeast(0L),
+        playbackBufferMs = playbackBufferMs.coerceAtLeast(0L),
+        playbackInterruptions = playbackInterruptions.coerceAtLeast(0),
+        playbackLastAtMs = playbackLastAtMs.coerceAtLeast(0L)
     )
 
     @Suppress("USELESS_ELVIS")
