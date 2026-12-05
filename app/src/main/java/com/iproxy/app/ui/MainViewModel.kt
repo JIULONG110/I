@@ -164,6 +164,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshBatteryOptimizationState()
         checkForAppUpdate(silentIfLatest = true)
+        // 订阅到期 / 流量耗尽清理：启动时按已存数据检查一次，命中则清除全部节点与订阅 URL
+        viewModelScope.launch {
+            runCatching { repository.clearAllIfAnySubscriptionExhaustedOrExpired() }
+        }
         viewModelScope.launch {
             runtimeState.collect { state ->
                 playbackTracker?.let { tracker ->
