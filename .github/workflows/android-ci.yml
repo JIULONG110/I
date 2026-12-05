@@ -284,12 +284,8 @@ jobs:
           set -e
           if [ "$RC" -ne 0 ]; then
             timeout 10 adb devices -l </dev/null >/tmp/adb-devices.txt 2>&1 || true
+            timeout 20 adb logcat -b crash -d -v threadtime </dev/null >/tmp/android-crash-logcat.txt 2>&1 || true
             timeout 20 adb logcat -d -v threadtime </dev/null >/tmp/android-test-logcat.txt 2>&1 || true
-            if [ ! -s /tmp/android-test-logcat.txt ] || [ "$(wc -l < /tmp/android-test-logcat.txt 2>/dev/null || echo 0)" -le 15 ]; then
-              if [ -s /tmp/live-logcat.txt ]; then
-                cp /tmp/live-logcat.txt /tmp/android-test-logcat.txt 2>/dev/null || true
-              fi
-            fi
             {
               echo "=== FREE_MEM ==="
               free -m || true
@@ -299,10 +295,19 @@ jobs:
             mkdir -p app/build/reports/androidTests/connected/debug || true
             cp /tmp/android-test.log app/build/reports/androidTests/connected/debug/gradle-android-test.log 2>/dev/null || true
             cp /tmp/android-test-logcat.txt app/build/reports/androidTests/connected/debug/adb-logcat.txt 2>/dev/null || true
+            cp /tmp/android-crash-logcat.txt app/build/reports/androidTests/connected/debug/adb-crash-logcat.txt 2>/dev/null || true
+            cp /tmp/live-logcat.txt app/build/reports/androidTests/connected/debug/adb-live-logcat.txt 2>/dev/null || true
             cp /tmp/host-diag.txt app/build/reports/androidTests/connected/debug/host-diag.txt 2>/dev/null || true
             python3 - << 'PYEOF'
-          import glob, xml.etree.ElementTree as ET
+          import glob, os, xml.etree.ElementTree as ET
           errs = []
+          try:
+              with open("/tmp/android-crash-logcat.txt", "r", encoding="utf-8", errors="replace") as f:
+                  crash_lines = f.read().splitlines()
+              if crash_lines:
+                  errs.append("CRASH_BUFFER:\n" + "\n".join(crash_lines[-45:]))
+          except Exception as ex:
+              errs.append(f"CRASH_BUFFER_READ_ERR: {ex}")
           for path in sorted(glob.glob("app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True)):
               try:
                   root = ET.parse(path).getroot()
@@ -334,7 +339,8 @@ jobs:
           except Exception as ex:
               errs.append(f"GRADLE_LOG_ERR: {ex}")
           try:
-              with open("/tmp/android-test-logcat.txt", "r", encoding="utf-8", errors="replace") as f:
+              log_path = "/tmp/live-logcat.txt" if os.path.getsize("/tmp/live-logcat.txt") > 0 else "/tmp/android-test-logcat.txt"
+              with open(log_path, "r", encoding="utf-8", errors="replace") as f:
                   lines = f.read().splitlines()
               errs.append(f"LOGCAT_LINES={len(lines)}")
               if len(lines) <= 25:
@@ -345,12 +351,12 @@ jobs:
                   if any(k in l for k in ("FATAL EXCEPTION", "AndroidRuntime: FATAL", "Fatal signal", "TestRunner: failed", "Process crashed", "CRASH", "SIGSEGV", "SIGABRT")):
                       errs.append("CRASH_BLOCK:\n" + "\n".join(lines[max(0, i-3):i+25]))
                       break
-              tr = [l for l in lines if any(k in l for k in ("TestRunner", "iproxy", "Compose", "AndroidRuntime", "ActivityManager", "DEBUG"))]
+              tr = [l for l in lines if any(k in l for k in ("TestRunner", "CoreCoexistenceTest", "iproxy", "Compose", "AndroidRuntime", "ActivityManager", "DEBUG"))]
               if tr:
                   errs.append("LOGCAT_FILTER:\n" + "\n".join(tr[-20:]))
           except Exception as ex:
               errs.append(f"LOGCAT_READ_ERR: {ex}")
-          priority = ("CRASH_BLOCK:", "LOGCAT_FILTER:", "XML ", "GRADLE_TASK:", "LOGCAT_TAIL:")
+          priority = ("CRASH_BUFFER:", "CRASH_BLOCK:", "XML ", "LOGCAT_FILTER:", "GRADLE_TASK:", "LOGCAT_TAIL:")
           errs.sort(key=lambda item: next((i for i, prefix in enumerate(priority) if item.startswith(prefix)), len(priority)))
           msg = "\n".join(errs)[:7500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
           print(f"::error::ANDROID_TEST_FAILED:%0A{msg}")
