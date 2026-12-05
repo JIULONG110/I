@@ -71,7 +71,7 @@ internal object SingBoxConfigGenerator {
         val bootstrapIp = settings.directDns.trim().takeIf(FormatUtils::isIpLiteral) ?: "223.5.5.5"
         val dns = linkedMapOf<String, Any>(
             "servers" to listOf(
-                mapOf("tag" to "bootstrap-dns", "type" to "udp", "server" to bootstrapIp, "detour" to "direct"),
+                mapOf("tag" to "bootstrap-dns", "type" to "udp", "server" to bootstrapIp),
                 dnsServer("remote-dns", settings.remoteDns, "proxy"),
                 dnsServer("direct-dns", settings.directDns, "direct")
             ),
@@ -103,9 +103,10 @@ internal object SingBoxConfigGenerator {
         }
         val server = uri?.host ?: raw
         require(server.isNotBlank()) { "DNS 服务器地址不能为空" }
-        val result = linkedMapOf<String, Any>(
-            "tag" to tag, "type" to type, "server" to server, "detour" to detour
-        )
+        val result = linkedMapOf<String, Any>("tag" to tag, "type" to type, "server" to server)
+        // sing-box 1.14 rejects an explicit detour to an empty direct outbound at service start.
+        // With no detour, the DNS transport uses the physical network directly.
+        if (detour != "direct") result["detour"] = detour
         if (!FormatUtils.isIpLiteral(server)) result["domain_resolver"] = "bootstrap-dns"
         if (uri != null) {
             if (uri.port > 0) result["server_port"] = uri.port

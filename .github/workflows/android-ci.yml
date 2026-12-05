@@ -95,8 +95,14 @@ jobs:
           echo "Using unified repository keystore: app/signing/iproxy.p12"
 
       - name: 下载核心组件并运行单元测试
+        env:
+          SING_BOX_CHECK_BINARY: ${{ runner.temp }}/sing-box-1.14.7-linux-amd64/sing-box
         run: |
           set -o pipefail
+          curl -fL --retry 3 --retry-delay 2 \
+            -o "${{ runner.temp }}/sing-box.tar.gz" \
+            https://github.com/SagerNet/sing-box/releases/download/v1.14.7/sing-box-1.14.7-linux-amd64.tar.gz
+          tar -xzf "${{ runner.temp }}/sing-box.tar.gz" -C "${{ runner.temp }}"
           if ! ./gradlew downloadCoreAssets testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-test.log; then
             grep -E '^(e: |FAILURE:|\* What went wrong:|Caused by:|.*FAILED)' /tmp/gradle-test.log | head -n 20 | while IFS= read -r line; do
               echo "::error::${line}"

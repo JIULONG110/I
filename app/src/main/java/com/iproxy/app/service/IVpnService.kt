@@ -323,7 +323,12 @@ class IVpnService : VpnService() {
                     controller.startLoop(coreConfig, 0)
                 }
             }
-            verifySocksInboundReady(settings.socksPort)
+            val singBoxSelected = settings.proxyCore == ProxyCore.SING_BOX
+            verifySocksInboundReady(
+                settings.socksPort,
+                if (singBoxSelected) "sing-box" else "Xray",
+                if (singBoxSelected) SING_BOX_SOCKS_PROBE_TIMEOUT_MS else SOCKS_PROBE_TIMEOUT_MS
+            )
 
             // 再启动 hev-socks5-tunnel 将 TUN 数据包喂给本地 SOCKS5
             if (!settings.proxyOnlyMode && tunFd > 0) {
@@ -493,9 +498,9 @@ class IVpnService : VpnService() {
     }
 
     /**
-     * 探测 Xray 本地 SOCKS5 入站是否真正监听且接受 noauth 握手，区分内核未就绪与 TUN 桥接失败
+     * 探测内核本地 SOCKS5 入站是否真正监听且接受 noauth 握手，区分内核未就绪与 TUN 桥接失败
      */
-    private fun verifySocksInboundReady(port: Int, timeoutMs: Int = SOCKS_PROBE_TIMEOUT_MS) {
+    private fun verifySocksInboundReady(port: Int, coreName: String, timeoutMs: Int) {
         val deadlineMs = System.currentTimeMillis() + timeoutMs
         while (true) {
             if (userRequestedStop) {
@@ -503,7 +508,7 @@ class IVpnService : VpnService() {
             }
             val remainingMs = (deadlineMs - System.currentTimeMillis()).toInt()
             if (probeSocksOnce(port, remainingMs.coerceIn(50, timeoutMs))) {
-                CoreLogBuffer.i(TAG, "Xray 本地 SOCKS5 入站已就绪 (127.0.0.1:$port, noauth=OK)")
+                CoreLogBuffer.i(TAG, "$coreName 本地 SOCKS5 入站已就绪 (127.0.0.1:$port, noauth=OK)")
                 return
             }
             if (System.currentTimeMillis() >= deadlineMs) {
@@ -511,7 +516,7 @@ class IVpnService : VpnService() {
             }
             Thread.sleep(50L)
         }
-        error("Xray 本地入站未就绪 (127.0.0.1:$port)：连接失败")
+        error("$coreName 本地入站未就绪 (127.0.0.1:$port)：连接失败")
     }
 
     private fun handleStartFailure(
@@ -1175,6 +1180,7 @@ class IVpnService : VpnService() {
         private const val VPN_IPV4_CLIENT = "10.0.0.2"
         private const val VPN_IPV6_CLIENT = "fd00::2"
         private const val SOCKS_PROBE_TIMEOUT_MS = 500
+        private const val SING_BOX_SOCKS_PROBE_TIMEOUT_MS = 3_000
         private const val WATCHDOG_PROBE_TIMEOUT_MS = 800
         private const val HEV_TASK_STACK_SIZE = 86016
         private const val STATS_POLL_INTERVAL_MS = 1000L
