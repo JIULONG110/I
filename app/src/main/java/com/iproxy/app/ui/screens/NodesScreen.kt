@@ -394,30 +394,55 @@ fun NodesScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassSelectableChip(
-                label = "全部 (${nodes.size})",
-                selected = activeGroupFilter == "ALL",
-                seedOffsetSec = 0.2f,
-                onClick = { activeGroupFilter = "ALL" }
-            )
-            GlassSelectableChip(
-                label = "手动导入",
-                selected = activeGroupFilter == "LOCAL",
-                seedOffsetSec = 1.0f,
-                onClick = { activeGroupFilter = "LOCAL" }
-            )
-            subscriptions.forEachIndexed { idx, sub ->
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 GlassSelectableChip(
-                    label = "${sub.name} (${sub.nodeCount})",
-                    selected = activeGroupFilter == sub.id,
-                    seedOffsetSec = 1.8f + idx * 0.7f,
-                    onClick = { activeGroupFilter = sub.id }
+                    label = "全部 (${nodes.size})",
+                    selected = activeGroupFilter == "ALL",
+                    seedOffsetSec = 0.2f,
+                    onClick = { activeGroupFilter = "ALL" }
+                )
+                GlassSelectableChip(
+                    label = "手动导入",
+                    selected = activeGroupFilter == "LOCAL",
+                    seedOffsetSec = 1.0f,
+                    onClick = { activeGroupFilter = "LOCAL" }
+                )
+                subscriptions.forEachIndexed { idx, sub ->
+                    GlassSelectableChip(
+                        label = "${sub.name} (${sub.nodeCount})",
+                        selected = activeGroupFilter == sub.id,
+                        seedOffsetSec = 1.8f + idx * 0.7f,
+                        onClick = { activeGroupFilter = sub.id }
+                    )
+                }
+            }
+            // 分组行右侧空白处：当前分组订阅的到期时间 + 剩余流量，随订阅数据自动刷新
+            val summarySubs = when (activeGroupFilter) {
+                "LOCAL" -> emptyList()
+                "ALL" -> subscriptions
+                else -> subscriptions.filter { it.id == activeGroupFilter }
+            }
+            val summaryText = subscriptionSummaryText(
+                subs = summarySubs,
+                includeName = activeGroupFilter == "ALL" && subscriptions.size > 1
+            )
+            if (summaryText != null) {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ProtoTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp)
                 )
             }
         }
@@ -780,6 +805,26 @@ private fun LatencyProgressBanner(
             )
         }
     }
+}
+
+/**
+ * 节点页分组行右侧的订阅摘要：到期时间 + 剩余流量，随订阅数据自动刷新。
+ * 未知（-1）的项不显示；没有任何已知信息时返回 null（不占位）。
+ */
+internal fun subscriptionSummaryText(subs: List<Subscription>, includeName: Boolean): String? {
+    val parts = subs.mapNotNull { sub ->
+        val expirePart = if (sub.expireTimestampSec > 0) {
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            "到期 ${df.format(Date(sub.expireTimestampSec * 1000L))}"
+        } else null
+        val remainingPart = if (sub.remainingBytes >= 0) {
+            "剩余 ${FormatUtils.formatBytes(sub.remainingBytes)}"
+        } else null
+        val info = listOfNotNull(expirePart, remainingPart).joinToString(" · ")
+        if (info.isBlank()) null
+        else if (includeName) "${sub.name}：$info" else info
+    }
+    return parts.joinToString(" | ").takeIf { it.isNotBlank() }
 }
 
 @Composable
