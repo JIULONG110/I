@@ -16,8 +16,10 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.Process
 import android.os.StrictMode
 import android.os.SystemClock
+import android.net.TrafficStats
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -28,9 +30,12 @@ import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.core.util.ReconnectPolicy
 import com.iproxy.app.core.xray.XrayConfigGenerator
+import com.iproxy.app.core.singbox.SingBoxConfigGenerator
+import com.iproxy.app.core.singbox.SingBoxEngine
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.PerAppMode
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
@@ -80,6 +85,7 @@ class IVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
+    private var singBoxEngine: SingBoxEngine? = null
 
     @Volatile private var activeCoreGeneration: Long = 0L
     @Volatile private var hevRunning = false
@@ -251,26 +257,31 @@ class IVpnService : VpnService() {
                 activeNodeName = node.name,
                 activeNodeProtocol = node.badgeText(),
                 reconnectAttempt = if (retry) _runtimeState.value.reconnectAttempt else 0,
-                coreVersion = runCatching { Libv2ray.checkVersionX() }.getOrDefault("")
+                coreVersion = if (settings.proxyCore == ProxyCore.SING_BOX) {
+                    runCatching { "sing-box ${SingBoxEngine.version}" }.getOrDefault("sing-box")
+                } else {
+                    runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray")
+                }
             )
         )
         proxyOnlyMode = settings.proxyOnlyMode
         refreshTubeNotification(_runtimeState.value)
 
         try {
-            val assetDir = ensureXrayAssetsDirectory(applicationContext)
-            Libv2ray.initCoreEnv(assetDir.absolutePath, "")
-
             val generation = coreGenerationCounter.incrementAndGet()
             activeCoreGeneration = generation
-            val controller = Libv2ray.newCoreController(createCoreCallback(generation))
-            coreController = controller
-
             val allNodes = storage.readNodesSync()
             val resolvedHosts = resolveProxyServerHosts(node, settings, allNodes)
-            val xrayConfig = XrayConfigGenerator.generateConfig(node, settings, resolvedHosts, allNodes)
-            CoreLogBuffer.i(TAG, "启动节点 [${node.name}] (${node.badgeText()})，模式: ${settings.routingMode.title}")
-            logProxyTuning(xrayConfig)
+            val coreConfig = if (settings.proxyCore == ProxyCore.SING_BOX) {
+                SingBoxConfigGenerator.generate(
+                    node, settings, resolvedHosts, ensureSingBoxRuleDirectory()
+                )
+            } else {
+                val assetDir = ensureXrayAssetsDirectory(applicationContext)
+                Libv2ray.initCoreEnv(assetDir.absolutePath, "")
+                XrayConfigGenerator.generateConfig(node, settings, resolvedHosts, allNodes).also(::logProxyTuning)
+            }
+            CoreLogBuffer.i(TAG, "启动节点 [${node.name}] (${node.badgeText()})，内核: ${settings.proxyCore.title}，模式: ${settings.routingMode.title}")
 
             // 建立 Android VPN TUN（纯本地代理模式则跳过）。
             // 网络锁重连复用已保存的 TUN fd，只有 fd 无效时才重建。
@@ -296,8 +307,22 @@ class IVpnService : VpnService() {
                 syncUnderlyingNetworkToVpn()
             }
 
-            // 先启动 Xray 本地入站监听（tunFd = 0 表示使用 hev-socks5-tunnel 转发 TUN 流量）
-            controller.startLoop(xrayConfig, 0)
+            // 先启动本地 SOCKS 入站，再将 Android TUN 数据包交给 hev-socks5-tunnel。
+            if (settings.proxyCore == ProxyCore.SING_BOX) {
+                SingBoxEngine(this, { activeUnderlyingNetwork }) {
+                    if (generation == activeCoreGeneration && !userRequestedStop && !plannedSwitch) {
+                        serviceScope.launch { lifecycleMutex.withLock { handleUnexpectedDisconnect("sing-box 内核已停止") } }
+                    }
+                }.also { engine ->
+                    singBoxEngine = engine
+                    engine.start(coreConfig)
+                }
+            } else {
+                Libv2ray.newCoreController(createCoreCallback(generation)).also { controller ->
+                    coreController = controller
+                    controller.startLoop(coreConfig, 0)
+                }
+            }
             verifySocksInboundReady(settings.socksPort)
 
             // 再启动 hev-socks5-tunnel 将 TUN 数据包喂给本地 SOCKS5
@@ -677,6 +702,16 @@ class IVpnService : VpnService() {
         return hevRunning
     }
 
+    private fun ensureSingBoxRuleDirectory(): File {
+        val directory = File(filesDir, "sing-box/rules").apply { mkdirs() }
+        listOf("geoip-cn.srs", "geosite-cn.srs", "geosite-category-ads-all.srs").forEach { name ->
+            assets.open("singbox/$name").use { input ->
+                File(directory, name).outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        return directory
+    }
+
     /**
      * 在 VPN 接口启动前通过当前底层物理网卡 DNS 预解析代理节点域名（避免已连接 TUN/锁定态下走入环路或读取陈旧缓存）
      */
@@ -717,6 +752,9 @@ class IVpnService : VpnService() {
         statsJob = serviceScope.launch {
             var totalUp = 0L
             var totalDown = 0L
+            var previousTx = TrafficStats.getUidTxBytes(Process.myUid())
+            var previousRx = TrafficStats.getUidRxBytes(Process.myUid())
+            val generation = activeCoreGeneration
             var lastWatchdogMs = SystemClock.elapsedRealtime()
             val powerManager = getSystemService(PowerManager::class.java)
 
@@ -724,8 +762,9 @@ class IVpnService : VpnService() {
                 val isInteractive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
                 delay(if (isInteractive) STATS_POLL_INTERVAL_MS else IDLE_STATS_POLL_INTERVAL_MS)
 
-                val controller = coreController ?: break
-                val rawStats = runCatching { controller.queryAllOutboundTrafficStats() }.getOrNull().orEmpty()
+                val controller = coreController
+                if (generation != activeCoreGeneration || (controller == null && singBoxEngine == null)) break
+                val rawStats = controller?.let { runCatching { it.queryAllOutboundTrafficStats() }.getOrNull() }.orEmpty()
                 var sampleUp = 0L
                 var sampleDown = 0L
                 if (rawStats.isNotEmpty()) {
@@ -741,6 +780,14 @@ class IVpnService : VpnService() {
                             }
                         }
                     }
+                }
+                if (controller == null) {
+                    val tx = TrafficStats.getUidTxBytes(Process.myUid())
+                    val rx = TrafficStats.getUidRxBytes(Process.myUid())
+                    sampleUp = if (tx >= 0 && previousTx >= 0) (tx - previousTx).coerceAtLeast(0) else 0
+                    sampleDown = if (rx >= 0 && previousRx >= 0) (rx - previousRx).coerceAtLeast(0) else 0
+                    previousTx = tx
+                    previousRx = rx
                 }
                 totalUp += sampleUp
                 totalDown += sampleDown
@@ -770,7 +817,7 @@ class IVpnService : VpnService() {
                     if (!healthy) {
                         CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, hev=$hevOk)")
                         lifecycleMutex.withLock {
-                            if (coreController === controller && isActive) {
+                            if (generation == activeCoreGeneration && isActive) {
                                 handleUnexpectedDisconnect("隧道存活探测失败")
                             }
                         }
@@ -811,6 +858,8 @@ class IVpnService : VpnService() {
 
         runCatching { coreController?.stopLoop() }
         coreController = null
+        runCatching { singBoxEngine?.stop() }
+        singBoxEngine = null
     }
 
     /** 只关闭 TUN。 */
@@ -898,6 +947,7 @@ class IVpnService : VpnService() {
             CoreLogBuffer.i(TAG, if (preferred == null) "底层网络断开" else "底层网络连接或切换")
         }
         syncUnderlyingNetworkToVpn()
+        singBoxEngine?.updateDefaultNetwork()
         if (preferred != null && shouldRecover && !userRequestedStop) {
             scheduleRoamingRecovery(preferred)
         }

@@ -18,10 +18,17 @@ enum class PerAppMode(val title: String) {
     ONLY_PROXY_SELECTED("仅代理选中的应用")
 }
 
+/** 运行连接使用的代理内核。旧备份缺失该字段时仍使用 Xray。 */
+enum class ProxyCore(val title: String) {
+    XRAY("Xray"),
+    SING_BOX("sing-box")
+}
+
 /**
  * 全局应用设置
  */
 data class AppSettings(
+    val proxyCore: ProxyCore = ProxyCore.XRAY,
     val routingMode: RoutingMode = RoutingMode.RULE_BYPASS_CN,
     val blockAds: Boolean = true,
     val remoteDns: String = "1.1.1.1",
@@ -54,6 +61,7 @@ data class AppSettings(
      */
     @Suppress("USELESS_ELVIS")
     fun sanitized(): AppSettings = copy(
+        proxyCore = (proxyCore as ProxyCore?) ?: ProxyCore.XRAY,
         routingMode = (routingMode as RoutingMode?) ?: RoutingMode.RULE_BYPASS_CN,
         remoteDns = (remoteDns as String?)?.ifBlank { null } ?: "1.1.1.1",
         directDns = (directDns as String?)?.ifBlank { null } ?: "223.5.5.5",
@@ -78,6 +86,7 @@ data class AppSettings(
         val perAppPackagesChanged = (perAppMode != PerAppMode.DISABLED || other.perAppMode != PerAppMode.DISABLED) &&
             selectedAppPackages != other.selectedAppPackages
         return routingMode != other.routingMode ||
+            proxyCore != other.proxyCore ||
             blockAds != other.blockAds ||
             remoteDns != other.remoteDns ||
             directDns != other.directDns ||

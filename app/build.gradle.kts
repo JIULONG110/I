@@ -1,6 +1,7 @@
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Properties
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.android.application)
@@ -19,8 +20,8 @@ android {
         applicationId = "com.iproxy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 142
-        versionName = "1.0.42"
+        versionCode = 143
+        versionName = "1.0.43"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -144,14 +145,22 @@ android {
 /**
  * 下载核心运行所需二进制资产：
  * 1. Xray-core Android AAR (2dust/AndroidLibXrayLite v26.11.26)
- * 2. Loyalsoldier GeoIP / GeoSite 路由规则数据库
+ * 2. 从仓库分块重组官方 sing-box libbox Android AAR
+ * 3. Loyalsoldier GeoIP / GeoSite 与 MetaCubeX sing-box SRS 规则数据库
  */
 val downloadCoreAssets = tasks.register("downloadCoreAssets") {
     group = "setup"
-    description = "自动下载 libv2ray.aar 与 geoip.dat / geosite.dat"
+    description = "下载 Xray 与规则资产，并重组 sing-box AAR"
 
     val libsDir = layout.projectDirectory.dir("libs").asFile
+    val libBoxAar = File(libsDir, "libbox.aar")
+    val libBoxParts = listOf(
+        File(libsDir, "parts/libbox.aar.part-00"),
+        File(libsDir, "parts/libbox.aar.part-01")
+    )
     val assetsDir = layout.projectDirectory.dir("src/main/assets").asFile
+    val singBoxRulesDir = File(assetsDir, "singbox")
+    val singBoxRulesRevision = "7b9e1a337e03bd83af470c044c72521ff0be6076"
 
     val targets = listOf(
         Triple(
@@ -168,12 +177,47 @@ val downloadCoreAssets = tasks.register("downloadCoreAssets") {
             "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
             File(assetsDir, "geosite.dat"),
             1_000_000L
+        ),
+        Triple(
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$singBoxRulesRevision/geo/geoip/cn.srs",
+            File(singBoxRulesDir, "geoip-cn.srs"),
+            10_000L
+        ),
+        Triple(
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$singBoxRulesRevision/geo/geosite/cn.srs",
+            File(singBoxRulesDir, "geosite-cn.srs"),
+            100_000L
+        ),
+        Triple(
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$singBoxRulesRevision/geo/geosite/category-ads-all.srs",
+            File(singBoxRulesDir, "geosite-category-ads-all.srs"),
+            1_000L
         )
     )
+    val assetHashes = mapOf(
+        "libbox.aar" to "617b72d2e11aace3f8f1bea562f41b2175a4619badaf2c4a61da338a0eb46de6",
+        "geoip-cn.srs" to "251cacb42ff29fa37b554760dedc2ca82fe782310e799c2304b55caaabfe389a",
+        "geosite-cn.srs" to "0e8a3bf62266fedd8b4dd7c11bb0bfb16ae34e86728b747179411e0dfbdcf1cb",
+        "geosite-category-ads-all.srs" to "26ae2c23782ad32245a8b9c401de69cb88a4c2f6750e3032e38aed88fb15ffaa"
+    )
 
-    outputs.files(targets.map { it.second })
+    inputs.files(libBoxParts)
+    outputs.files(targets.map { it.second } + libBoxAar)
 
     doLast {
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val size = stream.read(buffer)
+                    if (size < 0) break
+                    digest.update(buffer, 0, size)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
         fun downloadWithRedirect(urlStr: String, dest: File, minBytes: Long) {
             if (dest.exists() && dest.length() >= minBytes) {
                 logger.lifecycle("已存在有效资产，跳过下载: ${dest.name} (${dest.length()} bytes)")
@@ -226,7 +270,23 @@ val downloadCoreAssets = tasks.register("downloadCoreAssets") {
 
         targets.forEach { (url, file, minBytes) ->
             downloadWithRedirect(url, file, minBytes)
+            assetHashes[file.name]?.let { expected ->
+                check(sha256(file) == expected) { "规则文件校验失败: ${file.name}" }
+            }
         }
+        val expectedLibBoxHash = assetHashes.getValue("libbox.aar")
+        if (!libBoxAar.isFile || sha256(libBoxAar) != expectedLibBoxHash) {
+            check(libBoxParts.all(File::isFile)) { "缺少 sing-box AAR 分块" }
+            libBoxAar.parentFile.mkdirs()
+            val partial = File(libsDir, "libbox.aar.part")
+            partial.outputStream().use { output ->
+                libBoxParts.forEach { part -> part.inputStream().use { it.copyTo(output) } }
+            }
+            check(sha256(partial) == expectedLibBoxHash) { "sing-box AAR 分块 SHA-256 校验失败" }
+            if (libBoxAar.exists()) libBoxAar.delete()
+            check(partial.renameTo(libBoxAar)) { "无法写入 libbox.aar" }
+        }
+        logger.lifecycle("已验证 libbox.aar (${libBoxAar.length()} bytes)")
     }
 }
 

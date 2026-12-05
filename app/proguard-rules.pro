@@ -28,3 +28,5 @@
 -keep class com.iproxy.app.data.local.AppStorage$BackupPayload { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keepclassmembers class * extends com.google.gson.reflect.TypeToken { *; }
+-keep class boxgo.** { *; }
+-keep class io.nekohasekai.libbox.** { *; }

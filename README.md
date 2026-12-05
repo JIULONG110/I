@@ -1,6 +1,6 @@
 # I (Android)
 
-一款界面极简、功能全面的开源 Android 科学上网（多协议加密代理 / VPN）客户端，基于 **Kotlin + Jetpack Compose (Material 3)** 构建，底层采用 **Xray-core (`AndroidLibXrayLite`) + `hev-socks5-tunnel`** 双引擎驱动。
+一款界面极简、功能全面的开源 Android 科学上网（多协议加密代理 / VPN）客户端，基于 **Kotlin + Jetpack Compose (Material 3)** 构建，支持 **Xray-core** 与 **sing-box** 代理内核，通过 `hev-socks5-tunnel` 接入 Android VPN。
 
 ---
 
@@ -25,6 +25,8 @@
   - 广告域名屏蔽（`geosite:category-ads-all`）、自定义直连/代理/屏蔽规则、在线更新 `geoip.dat` / `geosite.dat`
   - **分应用代理**：支持「绕过所选应用」或「仅代理所选应用」
 - **系统集成与高级网络增强**：
+  - 设置页可切换 Xray / sing-box 内核；sing-box 支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria2、SOCKS、HTTP 节点，其他节点和传输请使用 Xray
+  - sing-box 当前不接管 FakeDNS 与自定义分流规则；开启这些选项时会在连接前提示切回 Xray
   - Android **下拉快捷开关磁贴（Quick Settings Tile）**
   - 常驻通知栏实时显示网速并支持一键断开
   - 自定义远程/直连 DNS、FakeDNS、IPv6 开关、Mux 多路复用、TLS Fragment 分片防阻断
@@ -45,7 +47,7 @@
 ## 零基础 3 步使用教程
 
 1. **下载安装 APK**：
-   - 打开本仓库右侧 [**Releases**](../../releases)（或顶部 **Actions** 最新构建产物），下载 **`app-arm64-v8a-debug.apk`**（现代主流安卓手机推荐，体积约 47 MB）或通用版 **`app-universal-debug.apk`**，直接在手机上点击安装即可使用（`*-release-unsigned.apk` 为未签名构建，供自行签名发布使用）。
+   - 打开本仓库右侧 [**Releases**](../../releases)，下载已签名的 **`app-arm64-v8a-release.apk`**（现代主流安卓手机推荐，约 55 MB）或通用版 **`app-universal-release.apk`**，直接在手机上点击安装即可使用。
 2. **导入节点或订阅**：
    - 打开 **I**，首页或「节点」页点击 **从剪贴板一键导入**、**扫码导入** 或 **添加订阅链接**。
 3. **点击「I」连接**：
@@ -55,7 +57,7 @@
 
 ## 本地编译构建指南
 
-本工程已在 Gradle 中内置 `downloadCoreAssets` 任务，克隆代码后会自动下载 `libv2ray.aar`、`geoip.dat` 和 `geosite.dat`，无需本地配置 Go 或 NDK 环境。
+本工程已在 Gradle 中内置 `downloadCoreAssets` 任务，克隆代码后会自动下载 Xray AAR 与 Geo 规则数据库，并从仓库分块重组、校验 sing-box AAR。若要自行重建 sing-box AAR，请按 [`scripts/build-libbox.sh`](scripts/build-libbox.sh) 使用 Go 1.26、Android NDK r28 和 JDK 17+。对应的 sing-box 源码归档位于 [`third_party`](third_party)。
 
 ### 环境要求
 - JDK 17+
@@ -79,8 +81,9 @@
 
 ## 开源许可
 
-本项目基于 [MIT License](LICENSE) 开源。核心组件致谢：
+原有应用源码基于 [MIT License](LICENSE) 开源。含 sing-box 的 APK 分发遵循 GPLv3 或更新版本以及上游附加声明，详见 [第三方许可说明](THIRD_PARTY_NOTICES.md)。核心组件致谢：
 - [XTLS/Xray-core](https://github.com/XTLS/Xray-core)
 - [2dust/AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite)
+- [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
 - [heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) / [wgtunnel/hevtunnel](https://github.com/wgtunnel/core)
 - [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat)

@@ -55,6 +55,7 @@ import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.ui.components.BlackBrandLogo
@@ -76,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import libv2ray.Libv2ray
+import io.nekohasekai.libbox.Libbox
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -116,7 +118,13 @@ fun SettingsScreen(
     var isExportingBackup by remember { mutableStateOf(false) }
     var isImportingBackup by remember { mutableStateOf(false) }
     val isBackupBusy = isExportingBackup || isImportingBackup
-    val xrayVersion = remember { runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray-core") }
+    val coreVersion = remember(settings.proxyCore) {
+        if (settings.proxyCore == ProxyCore.SING_BOX) {
+            runCatching { "sing-box ${Libbox.version()}" }.getOrDefault("sing-box")
+        } else {
+            runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray-core")
+        }
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupFileCodec.MIME_TYPE_JSON)
@@ -199,6 +207,20 @@ fun SettingsScreen(
         LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 28, seedOffsetSec = 0.2f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingToggleRow(
+                    title = "sing-box 内核",
+                    subtitle = "使用 sing-box 处理代理连接；关闭时使用 Xray",
+                    checked = settings.proxyCore == ProxyCore.SING_BOX,
+                    onCheckedChange = { enabled ->
+                        if (enabled && (settings.enableFakeDns || settings.customDirectRules.isNotBlank() ||
+                                settings.customProxyRules.isNotBlank() || settings.customBlockRules.isNotBlank())) {
+                            onShowMessage("请先关闭 FakeDNS 并清空自定义规则，再切换 sing-box")
+                        } else {
+                            onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
+                        }
+                    }
+                )
+                GlassDivider()
+                SettingToggleRow(
                     title = "断线后自动重连",
                     subtitle = "网络波动恢复时自动重新建立加密通道",
                     checked = settings.autoReconnect,
@@ -244,7 +266,13 @@ fun SettingsScreen(
                     title = "FakeDNS 加速",
                     subtitle = "减少 DNS 查询延迟，提升网页首包速度",
                     checked = settings.enableFakeDns,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableFakeDns = v) } }
+                    onCheckedChange = { enabled ->
+                        if (enabled && settings.proxyCore == ProxyCore.SING_BOX) {
+                            onShowMessage("FakeDNS 暂需 Xray 内核")
+                        } else {
+                            onUpdateSettings { it.copy(enableFakeDns = enabled) }
+                        }
+                    }
                 )
                 GlassDivider()
                 SettingToggleRow(
@@ -483,7 +511,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "提示：填写纯 IP（如 1.1.1.1）同时接管系统 TUN DNS；填写 https:// 或 tls:// 加密地址则交由 Xray 核心解析。",
+                    text = "提示：支持纯 IP、https:// 或 tls:// DNS 地址；代理内核会处理 TUN DNS 查询。",
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = ProtoTextSubtle
@@ -680,7 +708,7 @@ fun SettingsScreen(
                             color = ProtoTextPrimary
                         )
                         Text(
-                            text = "核心引擎: $xrayVersion + hev-socks5-tunnel",
+                            text = "核心引擎: $coreVersion + hev-socks5-tunnel",
                             style = MaterialTheme.typography.bodySmall,
                             color = ProtoTextMuted
                         )
