@@ -347,9 +347,11 @@ jobs:
                       break
               tr = [l for l in lines if any(k in l for k in ("TestRunner", "iproxy", "Compose", "AndroidRuntime", "ActivityManager", "DEBUG"))]
               if tr:
-                  errs.append("LOGCAT_FILTER:\n" + "\n".join(tr[-30:]))
+                  errs.append("LOGCAT_FILTER:\n" + "\n".join(tr[-20:]))
           except Exception as ex:
               errs.append(f"LOGCAT_READ_ERR: {ex}")
+          priority = ("CRASH_BLOCK:", "LOGCAT_FILTER:", "XML ", "GRADLE_TASK:", "LOGCAT_TAIL:")
+          errs.sort(key=lambda item: next((i for i, prefix in enumerate(priority) if item.startswith(prefix)), len(priority)))
           msg = "\n".join(errs)[:7500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
           print(f"::error::ANDROID_TEST_FAILED:%0A{msg}")
           PYEOF
