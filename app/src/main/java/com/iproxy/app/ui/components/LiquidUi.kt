@@ -1512,6 +1512,34 @@ fun BlackBrandLogo(
     }
 }
 
+/**
+ * 实体试管 Logo（设置页关于卡片专用）：竖版玻璃试管实拍帧，与 BlackBrandLogo 同款圆角容器
+ */
+@Composable
+fun TubeBrandLogo(
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp
+) {
+    val shape = RoundedCornerShape(size * 0.26f)
+    val borderBrush = Brush.linearGradient(
+        colors = listOf(Color(0x889F90EE), Color(0x554BE8FF))
+    )
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .border(width = (size * 0.028f).coerceAtLeast(1.dp), brush = borderBrush, shape = shape)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.tube_logo),
+            contentDescription = "实体试管 Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
 @Preview(showBackground = true, backgroundColor = 0xFF050A14, widthDp = 412)
 @Composable
 private fun LiquidBottomNavBarDarkPreview() {
