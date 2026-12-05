@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,8 +71,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -425,7 +436,7 @@ fun NodesScreen(
                     )
                 }
             }
-            // 分组行右侧空白处：当前分组订阅的到期时间 + 剩余流量，随订阅数据自动刷新
+            // 分组行右侧空白处：实体试管——管内液面 = 剩余流量占比，管内文字为到期时间 + 剩余流量，随订阅数据自动刷新
             val summarySubs = when (activeGroupFilter) {
                 "LOCAL" -> emptyList()
                 "ALL" -> subscriptions
@@ -436,13 +447,9 @@ fun NodesScreen(
                 includeName = activeGroupFilter == "ALL" && subscriptions.size > 1
             )
             if (summaryText != null) {
-                Text(
+                SubscriptionTube(
                     text = summaryText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ProtoTextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp)
+                    fillFraction = subscriptionFillFraction(summarySubs)
                 )
             }
         }
@@ -825,6 +832,91 @@ internal fun subscriptionSummaryText(subs: List<Subscription>, includeName: Bool
         else if (includeName) "${sub.name}：$info" else info
     }
     return parts.joinToString(" | ").takeIf { it.isNotBlank() }
+}
+
+/**
+ * 订阅剩余流量占比（0..1）：取首个有流量数据的订阅；都没有则返回 null（试管不显示液面）。
+ */
+internal fun subscriptionFillFraction(subs: List<Subscription>): Float? {
+    val sub = subs.firstOrNull { it.totalBytes > 0 && it.remainingBytes >= 0 } ?: return null
+    return (sub.remainingBytes.toFloat() / sub.totalBytes.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * 实体试管（横置）：玻璃管身 + 管内液面宽度 = 剩余流量占比，管内文字为到期时间与剩余流量。
+ * 多订阅时液面取首个有流量数据的订阅，文字仍为各订阅摘要拼接。
+ */
+@Composable
+private fun SubscriptionTube(
+    text: String,
+    fillFraction: Float?,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .padding(start = 8.dp)
+            .defaultMinSize(minWidth = 140.dp)
+            .height(36.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val radius = CornerRadius(h / 2f, h / 2f)
+            // 玻璃管身
+            drawRoundRect(
+                color = Color(0xFF0A1226),
+                cornerRadius = radius
+            )
+            // 管内液体（clip 到管身形状内）
+            clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), radius, radius, radius, radius)) }) {
+                val fraction = fillFraction?.coerceIn(0f, 1f)
+                if (fraction != null) {
+                    val fillW = fraction * w
+                    if (fillW > 0f) {
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(Color(0xFF9F5EFF), Color(0xFF4BE8FF)),
+                                start = Offset(0f, 0f),
+                                end = Offset(fillW, h)
+                            ),
+                            size = Size(fillW, h)
+                        )
+                        // 液面高光
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.22f),
+                            topLeft = Offset(0f, 0f),
+                            size = Size(fillW, h * 0.28f)
+                        )
+                    }
+                } else {
+                    // 无流量数据：整管淡淡的底色，不表示液面
+                    drawRect(
+                        color = Color(0xFF2A3550),
+                        size = size
+                    )
+                }
+            }
+            // 玻璃管壁
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xCCFFFFFF), Color(0x554BE8FF)),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h)
+                ),
+                cornerRadius = radius,
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+    }
 }
 
 @Composable

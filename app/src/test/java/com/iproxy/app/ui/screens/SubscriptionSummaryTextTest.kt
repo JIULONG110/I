@@ -71,4 +71,29 @@ class SubscriptionSummaryTextTest {
             subscriptionSummaryText(listOf(a, b), true)
         )
     }
+
+    @Test
+    fun `剩余流量占比等于剩余除以总量`() {
+        val sub = Subscription(
+            name = "开心", url = "https://example.com/sub",
+            totalBytes = 10 * gb, uploadBytes = 3 * gb, downloadBytes = 2 * gb
+        )
+        assertEquals(0.5f, subscriptionFillFraction(listOf(sub))!!, 0.001f)
+    }
+
+    @Test
+    fun `流量用完时占比为 0`() {
+        val sub = Subscription(
+            name = "开心", url = "https://example.com/sub",
+            totalBytes = 1000, uploadBytes = 600, downloadBytes = 400
+        )
+        assertEquals(0f, subscriptionFillFraction(listOf(sub))!!, 0.001f)
+    }
+
+    @Test
+    fun `无流量数据时占比为 null`() {
+        val sub = Subscription(name = "开心", url = "https://example.com/sub")
+        assertNull(subscriptionFillFraction(listOf(sub)))
+        assertNull(subscriptionFillFraction(emptyList()))
+    }
 }
