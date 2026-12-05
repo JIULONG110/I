@@ -19,8 +19,8 @@ android {
         applicationId = "com.iproxy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 141
-        versionName = "1.0.41"
+        versionCode = 142
+        versionName = "1.0.42"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

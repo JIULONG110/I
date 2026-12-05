@@ -71,6 +71,8 @@ data class InstalledAppInfo(
     val isSystemApp: Boolean
 )
 
+data class ImportOutcome(val count: Int, val warnings: List<String> = emptyList())
+
 /**
  * 泄漏自检结果
  *
@@ -218,7 +220,7 @@ class AppRepository(
      * 若检测到 http(s):// 订阅链接（非代理节点），自动作为订阅导入并拉取；
      * 节点列表自动去重，避免重复导入堆砌。
      */
-    suspend fun importFromText(rawText: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun importFromText(rawText: String): Result<ImportOutcome> = withContext(Dispatchers.IO) {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("导入内容为空"))
@@ -234,7 +236,7 @@ class AppRepository(
                 name = "订阅 ${storage.readSubscriptionsSync().size + 1}",
                 url = trimmed
             )
-            return@withContext addAndRefreshSubscription(sub)
+            return@withContext addAndRefreshSubscription(sub).map { ImportOutcome(it) }
         }
 
         val parsed = SubscriptionParser.parseContent(trimmed)
@@ -267,7 +269,8 @@ class AppRepository(
         }
 
         CoreLogBuffer.i("Import", "导入识别 ${dedupedIncoming.size} 个节点，新增去重后 $importedCount 个（总计 ${merged.size}）")
-        Result.success(importedCount)
+        parsed.warnings.forEach { CoreLogBuffer.w("Import", it) }
+        Result.success(ImportOutcome(importedCount, parsed.warnings))
     }
 
     suspend fun addAndRefreshSubscription(sub: Subscription): Result<Int> {
@@ -411,6 +414,7 @@ class AppRepository(
             if (parsed.nodes.isEmpty()) {
                 error("订阅响应中未包含任何可解析的节点")
             }
+            parsed.warnings.forEach { CoreLogBuffer.w("Subscription", it) }
 
             // 无损替换该订阅下节点：保留稳定 ID（保护选中项 / 策略组 / 链式代理）与未变更节点的延迟缓存，并自动去重
             val (existingAll, merged, mergeResult) = synchronized(nodeWriteLock) {

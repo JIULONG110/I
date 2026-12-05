@@ -874,6 +874,7 @@ class IVpnService : VpnService() {
     private fun updatePhysicalNetworkState(cm: ConnectivityManager, network: Network, removed: Boolean) {
         val preferred: Network?
         val shouldRecover: Boolean
+        val previousNetwork: Network?
         synchronized(networkMonitorLock) {
             if (removed) {
                 physicalNetworks.remove(network.networkHandle)
@@ -888,10 +889,14 @@ class IVpnService : VpnService() {
                 }.getOrDefault(false)
             } ?: physicalNetworks.values.lastOrNull()
 
+            previousNetwork = activeUnderlyingNetwork
             activeUnderlyingNetwork = preferred
             shouldRecover = networkHistory.update(preferred?.networkHandle)
         }
 
+        if (previousNetwork != preferred) {
+            CoreLogBuffer.i(TAG, if (preferred == null) "底层网络断开" else "底层网络连接或切换")
+        }
         syncUnderlyingNetworkToVpn()
         if (preferred != null && shouldRecover && !userRequestedStop) {
             scheduleRoamingRecovery(preferred)

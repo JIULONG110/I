@@ -35,6 +35,18 @@ class SubscriptionParserTest {
     }
 
     @Test
+    fun `reports skipped links without logging subscription credentials`() {
+        val result = SubscriptionParser.parseContent(
+            "vless://uuid-1@us.example.com:443?security=tls#Node1\n" +
+                "tuic://secret@unsupported.example.com:443#Private"
+        )
+
+        assertEquals(1, result.nodes.size)
+        assertTrue(result.warnings.any { it.contains("1 条 tuic 链接") })
+        assertTrue(result.warnings.none { it.contains("secret") || it.contains("Private") })
+    }
+
+    @Test
     fun `parses Clash YAML proxies block including inline and nested items`() {
         val yaml = """
             port: 7890
@@ -59,12 +71,15 @@ class SubscriptionParserTest {
                 sni: sg.example.com
                 obfs: salamander
                 obfs-password: obfsp
+              - { name: "Unsupported", type: tuic, server: unsupported.example.com, port: 443 }
             proxy-groups:
               - name: Proxy
         """.trimIndent()
 
         val result = SubscriptionParser.parseContent(yaml, subscriptionId = "sub-clash")
         assertEquals(3, result.nodes.size)
+        assertTrue(result.warnings.any { it.contains("1 个 Clash 节点") })
+        assertTrue(result.warnings.any { it.contains("策略组") })
         assertEquals(ProtocolType.SHADOWSOCKS, result.nodes[0].protocol)
         assertEquals("HK SS", result.nodes[0].name)
 

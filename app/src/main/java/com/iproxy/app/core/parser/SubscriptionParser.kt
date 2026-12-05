@@ -11,6 +11,7 @@ import com.iproxy.app.data.model.TransportNetwork
  */
 data class SubscriptionParseResult(
     val nodes: List<ServerNode>,
+    val warnings: List<String> = emptyList(),
     val uploadBytes: Long = -1L,
     val downloadBytes: Long = -1L,
     val totalBytes: Long = -1L,
@@ -49,6 +50,7 @@ object SubscriptionParser {
         }
 
         val parsedNodes = mutableListOf<ServerNode>()
+        val warnings = mutableListOf<String>()
 
         // 1. 尝试直接作为 JSON 节点解析
         if (trimmed.startsWith("{")) {
@@ -57,14 +59,17 @@ object SubscriptionParser {
 
         // 2. 尝试识别 Clash YAML 格式（包含 proxies:）
         if (parsedNodes.isEmpty() && containsClashProxies(trimmed)) {
-            parsedNodes.addAll(parseClashYamlProxies(trimmed, subscriptionId))
+            val clash = parseClashYamlProxies(trimmed, subscriptionId)
+            parsedNodes.addAll(clash.first)
+            warnings.addAll(clash.second)
         }
 
         // 3. 尝试逐行解析明文链接
         if (parsedNodes.isEmpty()) {
             val directLines = parseLines(trimmed, subscriptionId)
-            if (directLines.isNotEmpty()) {
-                parsedNodes.addAll(directLines)
+            if (directLines.first.isNotEmpty()) {
+                parsedNodes.addAll(directLines.first)
+                warnings.addAll(directLines.second)
             }
         }
 
@@ -73,15 +78,20 @@ object SubscriptionParser {
             val decoded = FormatUtils.decodeBase64Safe(trimmed)
             if (!decoded.isNullOrBlank()) {
                 if (containsClashProxies(decoded)) {
-                    parsedNodes.addAll(parseClashYamlProxies(decoded, subscriptionId))
+                    val clash = parseClashYamlProxies(decoded, subscriptionId)
+                    parsedNodes.addAll(clash.first)
+                    warnings.addAll(clash.second)
                 } else {
-                    parsedNodes.addAll(parseLines(decoded, subscriptionId))
+                    val decodedLines = parseLines(decoded, subscriptionId)
+                    parsedNodes.addAll(decodedLines.first)
+                    warnings.addAll(decodedLines.second)
                 }
             }
         }
 
         return SubscriptionParseResult(
             nodes = parsedNodes,
+            warnings = warnings,
             uploadBytes = headerStats.upload,
             downloadBytes = headerStats.download,
             totalBytes = headerStats.total,
@@ -121,11 +131,26 @@ object SubscriptionParser {
         val expire: Long = -1L
     )
 
-    private fun parseLines(text: String, subscriptionId: String?): List<ServerNode> {
-        return text.lines()
+    private fun parseLines(text: String, subscriptionId: String?): Pair<List<ServerNode>, List<String>> {
+        val lines = text.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
-            .mapNotNull { line -> ShareLinkParser.parse(line, subscriptionId) }
+        val nodes = mutableListOf<ServerNode>()
+        val skippedByScheme = sortedMapOf<String, Int>()
+        lines.forEach { line ->
+            val node = ShareLinkParser.parse(line, subscriptionId)
+            if (node != null) {
+                nodes.add(node)
+            } else if (line.contains("://")) {
+                val scheme = line.substringBefore("://").lowercase()
+                    .takeIf { it.matches(Regex("[a-z][a-z0-9+.-]{0,30}")) } ?: "未知"
+                skippedByScheme[scheme] = (skippedByScheme[scheme] ?: 0) + 1
+            }
+        }
+        val warnings = skippedByScheme.map { (scheme, count) ->
+            "$count 条 $scheme 链接因格式、协议或参数不兼容而跳过"
+        }
+        return nodes to warnings
     }
 
     private fun containsClashProxies(text: String): Boolean {
@@ -135,7 +160,7 @@ object SubscriptionParser {
     /**
      * 轻量级 Clash / Mihomo YAML `proxies:` 段解析器（兼容块状 YAML 与单行 `{...}` 流式对象）
      */
-    private fun parseClashYamlProxies(yaml: String, subscriptionId: String?): List<ServerNode> {
+    private fun parseClashYamlProxies(yaml: String, subscriptionId: String?): Pair<List<ServerNode>, List<String>> {
         val result = mutableListOf<ServerNode>()
         val lines = yaml.lines()
         var inProxies = false
@@ -198,7 +223,14 @@ object SubscriptionParser {
         for (map in itemMaps) {
             convertClashMapToNode(map, subscriptionId)?.let { result.add(it) }
         }
-        return result
+        val warnings = mutableListOf<String>()
+        val skipped = itemMaps.size - result.size
+        if (skipped > 0) warnings.add("$skipped 个 Clash 节点因协议或参数不兼容而跳过")
+        val topLevel = yaml.lines().map { it.trim() }
+        if (topLevel.any { it == "proxy-groups:" || it == "rules:" }) {
+            warnings.add("Clash 策略组与分流规则尚未导入，请单独检查当前分流设置")
+        }
+        return result to warnings
     }
 
     private fun parseInlineYamlMap(inline: String): MutableMap<String, String> {

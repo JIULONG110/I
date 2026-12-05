@@ -426,12 +426,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isRefreshingSubs.value = true
             repository.importFromText(raw)
-                .onSuccess { count ->
+                .onSuccess { outcome ->
+                    val count = outcome.count
                     if (count == 0) {
                         emitToast("节点已存在，已自动去重")
                     } else {
                         emitToast("已导入 $count 个节点，后台自动测速优选")
                         scheduleAutoOptimizeNodes()
+                    }
+                    if (outcome.warnings.isNotEmpty()) {
+                        emitToast(outcome.warnings.joinToString("；"))
                     }
                 }
                 .onFailure { err ->

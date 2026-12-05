@@ -30,6 +30,16 @@
   - 自定义远程/直连 DNS、FakeDNS、IPv6 开关、Mux 多路复用、TLS Fragment 分片防阻断
   - 局域网共享代理（`0.0.0.0:10808/10809`）、纯本地代理模式、实时彩色运行日志与全量配置 JSON 备份恢复
 
+### 订阅导入兼容范围
+
+| 输入 | 当前处理方式 |
+| --- | --- |
+| 分享链接及 Base64 链接列表 | 导入可识别的 VLESS、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、MASQUE、SOCKS5 和 HTTP(S) 节点。无法解析的链接按协议计数提示。 |
+| Clash / Mihomo YAML | 提取 `proxies:` 中可识别的节点。未导入的节点会计数提示。`proxy-groups:` 和 `rules:` 需在应用内单独配置。 |
+| 完整 Xray JSON | 作为自定义配置节点导入。 |
+
+导入提示和运行日志只报告协议与数量，不记录订阅链接中的凭据。
+
 ---
 
 ## 零基础 3 步使用教程
@@ -60,6 +70,10 @@
 # 构建完整 Debug APK（输出位于 app/build/outputs/apk/debug/）
 ./gradlew assembleDebug
 ```
+
+### 全局代理播放回归
+
+使用同一 Android 设备、节点和片源，在 Wi-Fi、蜂窝网络及两者切换时分别记录首帧时间、缓冲次数和时长，以及断网恢复时间。对比版本时保持其余设置一致。「分流规则」页可复制带 UTC 时间戳的运行日志，用来核对底层网络切换与隧道重连。分享日志前检查其中的个人信息。
 
 ---
 
