@@ -433,6 +433,41 @@ class AppRepository(
         }
     }
 
+    /**
+     * 订阅到期 / 流量耗尽清理：任一订阅到期（expireTimestampSec 已过）或流量用完
+     * （remainingBytes == 0），直接清除全部节点与全部订阅 URL，并断开当前连接。
+     * 在每次订阅刷新后与启动时各检查一次；刷新失败时也按已存数据检查
+     * （过期订阅可能直接返回错误）。
+     *
+     * @return true 表示执行了清理
+     */
+    fun clearAllIfAnySubscriptionExhaustedOrExpired(): Boolean {
+        val subs = synchronized(subWriteLock) { storage.readSubscriptionsSync() }
+        if (subs.isEmpty()) return false
+        val nowSec = System.currentTimeMillis() / 1000
+        val triggered = subs.any { sub ->
+            (sub.expireTimestampSec > 0 && nowSec >= sub.expireTimestampSec) ||
+                sub.remainingBytes == 0L
+        }
+        if (!triggered) return false
+        synchronized(nodeWriteLock) {
+            storage.saveNodesSync(emptyList())
+            storage.setSelectedNodeIdSync(null)
+        }
+        synchronized(subWriteLock) {
+            storage.saveSubscriptionsSync(emptyList())
+        }
+        val runtime = IVpnService.runtimeState.value
+        if (runtime.status == VpnStatus.CONNECTED ||
+            runtime.status == VpnStatus.CONNECTING ||
+            runtime.status == VpnStatus.LOCKED
+        ) {
+            runCatching { IVpnService.stop(context.applicationContext) }
+        }
+        CoreLogBuffer.i("Subscription", "订阅已到期或流量用完，已清除全部节点与订阅 URL")
+        return true
+    }
+
     suspend fun refreshSubscription(subId: String): Result<Int> = withContext(Dispatchers.IO) {
         val initialSub = synchronized(subWriteLock) {
             storage.readSubscriptionsSync().firstOrNull { it.id == subId }
@@ -536,6 +571,9 @@ class AppRepository(
                 }
             }
             CoreLogBuffer.e("Subscription", "订阅 [${initialSub.name}] 更新失败: $safeErrorMsg")
+        }.also {
+            // 刷新后按最新数据检查：到期或流量用完则清除全部节点与订阅 URL
+            clearAllIfAnySubscriptionExhaustedOrExpired()
         }
     }
 

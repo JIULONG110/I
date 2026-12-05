@@ -576,6 +576,73 @@ class AppRepositoryFeaturesTest {
         assertEquals(priorMbps, harness.readNodes().first { it.id == "bw-node" }.bandwidthMbps)
     }
 
+    @Test
+    fun `订阅到期时清除全部节点与订阅 URL`() = runBlocking {
+        val past = System.currentTimeMillis() / 1000 - 60
+        val sub = Subscription(
+            name = "机场A", url = "https://example.com/sub",
+            totalBytes = 10000, uploadBytes = 100, downloadBytes = 200,
+            expireTimestampSec = past
+        )
+        val harness = FakeStorageHarness(
+            initialNodes = listOf(testNode("n1", "节点1"), testNode("n2", "节点2")),
+            initialSubs = listOf(sub)
+        )
+        val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+        assertTrue(repo.clearAllIfAnySubscriptionExhaustedOrExpired())
+        assertTrue(harness.readNodes().isEmpty())
+        assertTrue(harness.readSubs().isEmpty())
+    }
+
+    @Test
+    fun `订阅流量用完时清除全部节点与订阅 URL`() = runBlocking {
+        val future = System.currentTimeMillis() / 1000 + 86400
+        val sub = Subscription(
+            name = "机场A", url = "https://example.com/sub",
+            totalBytes = 1000, uploadBytes = 600, downloadBytes = 400,
+            expireTimestampSec = future
+        )
+        val harness = FakeStorageHarness(
+            initialNodes = listOf(testNode("n1", "节点1")),
+            initialSubs = listOf(sub)
+        )
+        val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+        assertTrue(repo.clearAllIfAnySubscriptionExhaustedOrExpired())
+        assertTrue(harness.readNodes().isEmpty())
+        assertTrue(harness.readSubs().isEmpty())
+    }
+
+    @Test
+    fun `订阅未到期且流量未用完时不清理`() = runBlocking {
+        val future = System.currentTimeMillis() / 1000 + 86400
+        val sub = Subscription(
+            name = "机场A", url = "https://example.com/sub",
+            totalBytes = 10000, uploadBytes = 100, downloadBytes = 200,
+            expireTimestampSec = future
+        )
+        val harness = FakeStorageHarness(
+            initialNodes = listOf(testNode("n1", "节点1")),
+            initialSubs = listOf(sub)
+        )
+        val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+        assertFalse(repo.clearAllIfAnySubscriptionExhaustedOrExpired())
+        assertEquals(1, harness.readNodes().size)
+        assertEquals(1, harness.readSubs().size)
+    }
+
+    @Test
+    fun `订阅无到期与流量信息时不清理`() = runBlocking {
+        val sub = Subscription(name = "机场A", url = "https://example.com/sub")
+        val harness = FakeStorageHarness(
+            initialNodes = listOf(testNode("n1", "节点1")),
+            initialSubs = listOf(sub)
+        )
+        val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+        assertFalse(repo.clearAllIfAnySubscriptionExhaustedOrExpired())
+        assertEquals(1, harness.readNodes().size)
+        assertEquals(1, harness.readSubs().size)
+    }
+
     private fun testNode(id: String, name: String): ServerNode = ServerNode(
         id = id,
         name = name,
