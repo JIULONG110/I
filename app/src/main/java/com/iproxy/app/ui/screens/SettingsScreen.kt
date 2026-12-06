@@ -58,7 +58,6 @@ import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.ui.MainViewModel
-import com.iproxy.app.ui.components.TubeBrandLogo
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassDialog
 import com.iproxy.app.ui.components.GlassDivider
@@ -768,22 +767,18 @@ fun SettingsScreen(
         // 6. 关于与检查更新
         LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 2.8f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TubeBrandLogo(size = 44.dp)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("关于软件 I", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
-                        Text(
-                            text = "版本: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ProtoTextPrimary
-                        )
-                        Text(
-                            text = "核心引擎: $coreVersion + hev-socks5-tunnel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ProtoTextMuted
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text("关于软件 I", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
+                    Text(
+                        text = "版本: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ProtoTextPrimary
+                    )
+                    Text(
+                        text = "核心引擎: $coreVersion + hev-socks5-tunnel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ProtoTextMuted
+                    )
                 }
 
                 GlassSecondaryButton(

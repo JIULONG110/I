@@ -148,6 +148,9 @@ class NavigationRegressionTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("暗黑界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
         }
+        // 先滚动到下方开关，使「FakeDNS 加速」高出悬浮底栏，避免点击落入底部导航栏
+        composeRule.onNode(hasText("TLS Fragment 分片防阻断", substring = true)).performScrollTo()
+        composeRule.waitForIdle()
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
@@ -174,6 +177,7 @@ class NavigationRegressionTest {
 
         composeRule.onNode(hasText("关于软件 I")).performScrollTo()
         composeRule.waitForIdle()
+        composeRule.onNode(hasContentDescription("实体试管 Logo")).assertDoesNotExist()
 
         // 5. 反复切换四个 Tab 3 轮，回归状态保持与重组稳定性
         repeat(3) {
