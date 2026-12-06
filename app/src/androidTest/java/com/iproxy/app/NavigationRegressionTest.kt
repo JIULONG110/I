@@ -10,11 +10,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -151,12 +148,9 @@ class NavigationRegressionTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("暗黑界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
         }
-        repeat(3) {
-            if (composeRule.onAllNodesWithText("FakeDNS 加速").fetchSemanticsNodes().isEmpty()) {
-                composeRule.onRoot().performTouchInput { swipeUp() }
-                composeRule.waitForIdle()
-            }
-        }
+        // 先滚动到下方开关，使「FakeDNS 加速」高出悬浮底栏，避免点击落入底部导航栏
+        composeRule.onNode(hasText("TLS Fragment 分片防阻断", substring = true)).performScrollTo()
+        composeRule.waitForIdle()
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
@@ -183,6 +177,7 @@ class NavigationRegressionTest {
 
         composeRule.onNode(hasText("关于软件 I")).performScrollTo()
         composeRule.waitForIdle()
+        composeRule.onNode(hasContentDescription("实体试管 Logo")).assertDoesNotExist()
 
         // 5. 反复切换四个 Tab 3 轮，回归状态保持与重组稳定性
         repeat(3) {
