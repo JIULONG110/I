@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -80,14 +81,19 @@ internal fun HorizontalGlassTube(
                     accentBorder = accentBorder,
                     innerBevelInsetDp = bevelInset
                 )
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f)),
-                        0.5f to Color(0xFF040919).copy(alpha = (0.196f * darkness).coerceAtMost(0.65f)),
-                        1f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f))
-                    )
+                drawRoundRect(
+                    color = Color(0xFF030615).copy(alpha = (0.36f * darkness).coerceAtMost(0.72f)),
+                    cornerRadius = CornerRadius(size.height / 2f)
                 )
-
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color(0xFF05091C).copy(alpha = (0.34f * darkness).coerceAtMost(0.78f)),
+                        0.5f to Color(0xFF040919).copy(alpha = (0.24f * darkness).coerceAtMost(0.68f)),
+                        1f to Color(0xFF05091C).copy(alpha = (0.34f * darkness).coerceAtMost(0.78f))
+                    ),
+                    cornerRadius = CornerRadius(size.height / 2f),
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
             }
             .then(clickModifier)
     ) {
@@ -99,7 +105,10 @@ internal fun HorizontalGlassTube(
             timeOffsetSec = timeOffsetSec,
             intensity = intensity,
             radiusScale = radiusScale,
-            modifier = Modifier.matchParentSize()
+            modifier = Modifier
+                .matchParentSize()
+                .padding(bevelInset)
+                .clip(CircleShape)
         )
 
         // 端部弧光和双层管壁叠在粒子上方，管腔遮光留在粒子下方。
@@ -132,6 +141,13 @@ internal fun HorizontalGlassTube(
                 ),
                 cornerRadius = CornerRadius(radius),
                 style = Stroke(width = 1.3.dp.toPx())
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    listOf(Color(0xCCFFFFFF), Color(0x514BE8FF), Color(0xB06E52E8))
+                ),
+                cornerRadius = CornerRadius(radius),
+                style = Stroke(width = 2.dp.toPx())
             )
             val inset = 4.dp.toPx()
             if (w > inset * 2f && h > inset * 2f) {

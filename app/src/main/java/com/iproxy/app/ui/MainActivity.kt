@@ -319,7 +319,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onMeasureAll = { viewModel.measureAllNodes() },
                                     onMeasureNodeBandwidth = { viewModel.measureNodeBandwidth(it) },
                                     onCancelBandwidthTest = { viewModel.cancelBandwidthTest() },
-                                    onSortByLatency = { viewModel.sortByLatency() },
                                     onClearUnreachable = { viewModel.clearUnreachableNodes() },
                                     onImportClipboard = { importFromClipboard() },
                                     onImportRawText = { viewModel.importFromText(it) },

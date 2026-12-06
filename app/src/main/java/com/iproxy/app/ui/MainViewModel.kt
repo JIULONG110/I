@@ -791,11 +791,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sortByLatency() {
-        repository.sortNodesByLatency()
-        emitToast("已按延迟从快到慢排序")
-    }
-
     fun clearUnreachableNodes() {
         val testingId = _bandwidthTestingNodeId.value
         if (testingId != null && nodes.value.any { it.id == testingId && it.latencyMs != null && it.latencyMs <= 0L }) {

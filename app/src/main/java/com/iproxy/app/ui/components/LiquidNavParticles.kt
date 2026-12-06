@@ -961,7 +961,7 @@ internal fun DarkParticleDockBackdrop(
 
         // 2. 选中 Tab 的紫/洋红/电蓝高饱和立体玻璃滑块（置于粒子之下、文本之下，保证选中项饱满透亮）
         if (tabCount > 0) {
-            val innerPad = 5.dp.toPx()
+            val innerPad = 4.dp.toPx()
             val rowWidth = (w - innerPad * 2f).coerceAtLeast(1f)
             val slotWidth = rowWidth / tabCount.toFloat()
             val pillHeight = (h - innerPad * 2f).coerceAtLeast(1f)

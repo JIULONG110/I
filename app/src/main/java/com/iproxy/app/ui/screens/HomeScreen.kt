@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iproxy.app.core.util.FormatUtils
@@ -95,6 +98,7 @@ import com.iproxy.app.ui.components.ProtoDividerBlue
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
 import com.iproxy.app.ui.components.ProtoTextSecondary
+import com.iproxy.app.ui.components.ParticleFlowAxis
 import com.iproxy.app.ui.components.PrototypeRoutingModeCard
 import com.iproxy.app.ui.components.ProvideParticleAnimationClock
 import com.iproxy.app.ui.components.drawGlassCapsule3D
@@ -377,7 +381,7 @@ private fun TrafficSummaryCard(
     HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compactHeight) 86.dp else 94.dp),
+            .height(71.dp),
         active = isConnected || isTransitioning,
         densityMultiplier = 0.38f,
         timeOffsetSec = 0.3f,
@@ -387,22 +391,22 @@ private fun TrafficSummaryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 10.dp)
+                .padding(horizontal = 24.dp, vertical = 6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                modifier = Modifier.padding(start = 0.dp, bottom = 3.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
                         .background(statusDotColor)
                 )
                 Text(
                     text = statusHeadline,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (isConnected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isConnected) Color(0xFFBFF5FF) else Color(0xFFB5A9D8),
                     maxLines = 1
@@ -423,7 +427,7 @@ private fun TrafficSummaryCard(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(48.dp)
+                        .height(36.dp)
                         .background(ProtoDividerBlue)
                 )
                 TrafficColumn(
@@ -518,7 +522,7 @@ private fun CurrentNodeCard(
     HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compactHeight) 88.dp else 96.dp),
+            .height(73.dp),
         active = false,
         densityMultiplier = 0.38f,
         timeOffsetSec = 1.4f,
@@ -529,30 +533,30 @@ private fun CurrentNodeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = 34.dp,
-                    end = 28.dp,
-                    top = 14.dp,
-                    bottom = 14.dp
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = 7.dp,
+                    bottom = 7.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "当前节点（共 $nodeCount 个）",
-                    fontSize = 13.sp,
+                    fontSize = 11.sp,
                     color = ProtoTextSecondary
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = selectedNode?.name ?: "暂无节点 · 点击导入",
-                    fontSize = 18.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = ProtoTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(7.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -567,11 +571,11 @@ private fun CurrentNodeCard(
                                     innerBevelInsetDp = 1.5.dp
                                 )
                             }
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = selectedNode?.badgeText() ?: "导入配置",
-                            fontSize = 11.sp,
+                            fontSize = 9.5.sp,
                             color = Color(0xFFD8D0FF),
                             maxLines = 1
                         )
@@ -590,7 +594,7 @@ private fun CurrentNodeCard(
                         }
                         Text(
                             text = latencyText,
-                            fontSize = 11.sp,
+                            fontSize = 9.5.sp,
                             color = latencyColor,
                             maxLines = 1
                         )
@@ -627,7 +631,7 @@ private fun SpeedPillButton(
         active = isLoading,
         modifier = Modifier
             .widthIn(min = if (narrowWidth) 82.dp else 94.dp)
-            .height(42.dp),
+            .height(29.dp),
         densityMultiplier = 0.95f,
         timeOffsetSec = 2.2f,
         intensity = if (isLoading) 1.15f else 0.88f,
@@ -642,7 +646,7 @@ private fun SpeedPillButton(
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = if (narrowWidth) 9.dp else 13.dp),
+                .padding(horizontal = if (narrowWidth) 7.dp else 9.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -659,7 +663,7 @@ private fun SpeedPillButton(
                 )
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .graphicsLayer { alpha = dotAlpha }
                         .clip(CircleShape)
                         .background(Color(0xFF4BE8FF))
@@ -698,7 +702,7 @@ private fun SpeedPillButton(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = ProtoTextPrimary,
                 maxLines = 1
@@ -726,6 +730,12 @@ private fun NodeSelectorBottomSheet(
     ) {
         ProvideParticleAnimationClock {
             val reduceMotion = rememberReduceMotionState()
+            val nodeListState = rememberLazyListState()
+            LaunchedEffect(selectedNodeId, nodes) {
+                if (selectedNodeId != null && nodes.any { it.id == selectedNodeId }) {
+                    nodeListState.animateScrollToItem(0)
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -830,13 +840,16 @@ private fun NodeSelectorBottomSheet(
                                     }
                                 }
                                 GlassLoadingBar(
-                                    progress = if (total > 0) completed.toFloat() / total else null
+                                    progress = if (total > 0) completed.toFloat() / total else null,
+                                    height = 25.dp,
+                                    denseParticles = true
                                 )
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                         }
 
                         LazyColumn(
+                            state = nodeListState,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -870,6 +883,7 @@ private fun NodeSelectorBottomSheet(
                             } else {
                                 items(nodes, key = { it.id }) { node ->
                                     SelectorNodeTube(
+                                        modifier = Modifier.animateItem(),
                                         node = node,
                                         selected = node.id == selectedNodeId,
                                         reduceMotion = reduceMotion,
@@ -882,11 +896,15 @@ private fun NodeSelectorBottomSheet(
                         Spacer(modifier = Modifier.height(12.dp))
                         GlassSecondaryButton(
                             onClick = onOpenNodesTab,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 10.dp,
+                            minHeight = 29.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            denseParticles = true
                         ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("管理全部节点与订阅", fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("管理全部节点与订阅", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -897,6 +915,7 @@ private fun NodeSelectorBottomSheet(
 
 @Composable
 private fun SelectorNodeTube(
+    modifier: Modifier = Modifier,
     node: ServerNode,
     selected: Boolean,
     reduceMotion: Boolean,
@@ -905,28 +924,28 @@ private fun SelectorNodeTube(
     HorizontalNodeTube(
         nodeId = node.id,
         selected = selected,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 82.dp),
+            .height(53.dp),
         onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = 17.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name,
-                    fontSize = 16.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = ProtoTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 val latency = when {
                     node.latencyMs == null -> "未测速"
                     node.latencyMs <= 0L -> "超时"
@@ -934,7 +953,7 @@ private fun SelectorNodeTube(
                 }
                 Text(
                     text = "${node.badgeText()} · ${node.displayAddressSummary()} · $latency",
-                    fontSize = 12.sp,
+                    fontSize = 9.5.sp,
                     color = Color(0xFFC2B7E8),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -943,11 +962,11 @@ private fun SelectorNodeTube(
             Spacer(modifier = Modifier.width(12.dp))
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(18.dp)
                     .clip(CircleShape)
                     .drawBehind {
                         drawGlassCapsule3D(
-                            cornerRadiusDp = 11.dp,
+                            cornerRadiusDp = 9.dp,
                             active = selected,
                             innerBevelInsetDp = 1.5.dp
                         )
@@ -955,18 +974,20 @@ private fun SelectorNodeTube(
                 contentAlignment = Alignment.Center
             ) {
                 BlueConstellationParticlesCanvas(
+                    flowAxis = ParticleFlowAxis.HORIZONTAL,
+                    denseParticles = true,
                     reduceMotion = reduceMotion,
                     densityMultiplier = 0.95f,
                     intensity = if (selected) 1.12f else 0.78f,
                     radiusScale = 0.62f,
-                    modifier = Modifier.matchParentSize()
+                    modifier = Modifier.matchParentSize().padding(2.dp).clip(CircleShape)
                 )
                 if (selected) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "已选中",
                         tint = Color.White,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                 }
             }
@@ -975,7 +996,7 @@ private fun SelectorNodeTube(
 }
 
 @Composable
-fun LatencyBadge(latencyMs: Long?) {
+fun LatencyBadge(latencyMs: Long?, fontSize: TextUnit = 14.sp) {
     val (text, color) = when {
         latencyMs == null -> "未测速" to ProtoTextMuted
         latencyMs <= 0 -> "超时" to ErrorRed
@@ -985,7 +1006,7 @@ fun LatencyBadge(latencyMs: Long?) {
     }
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
+        fontSize = fontSize,
         fontWeight = FontWeight.SemiBold,
         color = color
     )

@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ButtonColors
@@ -48,6 +49,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -81,6 +83,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -225,17 +228,17 @@ fun PrototypeRoutingModeCard(
                 .padding(
                     start = if (horizontalTubeStyle) 34.dp else 13.dp,
                     end = if (horizontalTubeStyle) 34.dp else 13.dp,
-                    top = 14.dp,
-                    bottom = 13.dp
+                    top = if (horizontalTubeStyle) 7.dp else 14.dp,
+                    bottom = if (horizontalTubeStyle) 6.dp else 13.dp
                 )
         ) {
             Text(
                 text = title,
-                fontSize = 15.sp,
+                fontSize = if (horizontalTubeStyle) 13.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.3.sp,
                 color = ProtoTextPrimary,
-                modifier = Modifier.padding(start = 2.dp, bottom = 13.dp)
+                modifier = Modifier.padding(start = 0.dp, bottom = if (horizontalTubeStyle) 4.dp else 13.dp)
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -258,11 +261,11 @@ fun PrototypeRoutingModeCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (horizontalTubeStyle) 3.dp else 10.dp))
             Text(
                 text = description,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+                fontSize = if (horizontalTubeStyle) 9.5.sp else 11.sp,
+                lineHeight = if (horizontalTubeStyle) 12.sp else 16.sp,
                 color = ProtoTextMuted,
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
@@ -274,7 +277,7 @@ fun PrototypeRoutingModeCard(
     if (horizontalTubeStyle) {
         HorizontalGlassTube(
             active = false,
-            modifier = modifier.fillMaxWidth().heightIn(min = 145.dp),
+            modifier = modifier.fillMaxWidth().height(83.dp),
             densityMultiplier = 0.38f,
             timeOffsetSec = 0.9f,
             darkness = 1.4f
@@ -312,20 +315,20 @@ private fun PrototypeModeButton(
     val labelContent: @Composable () -> Unit = {
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = if (horizontalTubeStyle) 11.sp else 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = textColor,
             maxLines = 1,
             modifier = Modifier.padding(
                 horizontal = if (horizontalTubeStyle) 5.dp else 8.dp,
-                vertical = 10.dp
+                vertical = if (horizontalTubeStyle) 5.dp else 10.dp
             )
         )
     }
     if (horizontalTubeStyle) {
         HorizontalGlassTube(
             active = selected,
-            modifier = modifier.heightIn(min = 43.dp),
+            modifier = modifier.height(31.dp),
             densityMultiplier = 0.95f,
             timeOffsetSec = seedOffsetSec,
             intensity = if (selected) 1.05f else 0.72f,
@@ -335,7 +338,7 @@ private fun PrototypeModeButton(
             onClick = onClick,
             clickRole = Role.Button
         ) {
-            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 43.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxWidth().height(31.dp), contentAlignment = Alignment.Center) {
                 labelContent()
             }
         }
@@ -543,13 +546,15 @@ fun GlassSecondaryButton(
     cornerRadius: Dp = 14.dp,
     seedOffsetSec: Float = 1.2f,
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+    minHeight: Dp = 42.dp,
+    denseParticles: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = minHeight)
             .clip(shape)
             .drawBehind {
                 drawGlassCapsule3D(
@@ -565,6 +570,8 @@ fun GlassSecondaryButton(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+            flowAxis = if (denseParticles) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
+            denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.62f,
             timeOffsetSec = seedOffsetSec,
@@ -669,6 +676,7 @@ fun GlassSmallIconButton(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+            flowAxis = if (denseParticles) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
             denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.90f,
@@ -703,6 +711,7 @@ fun GlassSelectableChip(
 ) {
     val reduceMotion = rememberReduceMotionState()
     val shape = RoundedCornerShape(cornerRadius)
+    val effectiveVerticalPadding = if (denseParticles) verticalPadding.coerceAtMost(5.dp) else verticalPadding
     Box(
         modifier = modifier
             .clip(shape)
@@ -717,6 +726,7 @@ fun GlassSelectableChip(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+            flowAxis = if (denseParticles) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
             denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.72f,
@@ -727,11 +737,11 @@ fun GlassSelectableChip(
         )
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = if (denseParticles) 10.5.sp else 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) Color.White else Color(0xFFD6CEFA),
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding)
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = effectiveVerticalPadding)
         )
     }
 }
@@ -752,9 +762,67 @@ fun GlassTextField(
     maxLines: Int = if (singleLine) 1 else 6,
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    denseParticles: Boolean = false
+    denseParticles: Boolean = false,
+    capsuleHeight: Dp? = null
 ) {
     val reduceMotion = rememberReduceMotionState()
+    if (capsuleHeight != null) {
+        Box(
+            modifier = modifier
+                .height(capsuleHeight)
+                .clip(CircleShape)
+                .drawBehind {
+                    drawGlassCapsule3D(
+                        cornerRadiusDp = capsuleHeight / 2f,
+                        active = false,
+                        accentBorder = if (isError) Color(0xCCF87171) else null,
+                        innerBevelInsetDp = 2.dp
+                    )
+                }
+        ) {
+            BlueConstellationParticlesCanvas(
+                reduceMotion = reduceMotion,
+                flowAxis = ParticleFlowAxis.HORIZONTAL,
+                denseParticles = true,
+                densityMultiplier = 0.95f,
+                intensity = 0.82f,
+                radiusScale = 0.7f,
+                modifier = Modifier.matchParentSize().padding(3.dp).clip(CircleShape)
+            )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                keyboardOptions = keyboardOptions,
+                textStyle = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.sp,
+                    color = ProtoTextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(horizontal = 10.dp),
+                decorationBox = { innerTextField ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        leadingIcon?.let { icon ->
+                            Icon(icon, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                        }
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty() && placeholder != null) {
+                                Text(placeholder, fontSize = 11.sp, color = ProtoTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            innerTextField()
+                        }
+                    }
+                }
+            )
+        }
+        return
+    }
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
@@ -769,6 +837,7 @@ fun GlassTextField(
             }
     ) {
         BlueConstellationParticlesCanvas(
+            flowAxis = if (denseParticles) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
             denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.34f,
@@ -802,7 +871,9 @@ fun GlassTextField(
 @Composable
 fun GlassLoadingBar(
     modifier: Modifier = Modifier,
-    progress: Float? = null
+    progress: Float? = null,
+    height: Dp = 10.dp,
+    denseParticles: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
     val transition = rememberInfiniteTransition(label = "glassLoadingBar")
@@ -819,13 +890,15 @@ fun GlassLoadingBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(10.dp)
+            .height(height)
             .clip(CircleShape)
             .drawBehind {
-                drawGlassCapsule3D(cornerRadiusDp = 5.dp, active = false, innerBevelInsetDp = 1.5.dp)
+                drawGlassCapsule3D(cornerRadiusDp = height / 2f, active = false, innerBevelInsetDp = 1.5.dp)
             }
     ) {
         BlueConstellationParticlesCanvas(
+            flowAxis = if (denseParticles) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
+            denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.72f,
             intensity = 0.95f,
@@ -1334,7 +1407,7 @@ fun LiquidBottomNavBar(
             modifier = Modifier
                 .widthIn(max = 428.dp)
                 .fillMaxWidth()
-                .height(74.dp)
+                .height(51.dp)
                 .clip(dockShape),
             shape = dockShape,
             color = Color.Transparent,
@@ -1351,7 +1424,7 @@ fun LiquidBottomNavBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(5.dp),
+                        .padding(4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1391,7 +1464,7 @@ private fun LiquidDockItem(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 43.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1401,19 +1474,19 @@ private fun LiquidDockItem(
                 ),
                 onClick = onClick
             )
-            .padding(top = 5.dp, bottom = 4.dp, start = 2.dp, end = 2.dp),
+            .padding(top = 2.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         NavStrokeIcon(
             tabIndex = tabIndex,
             tint = contentColor,
-            modifier = Modifier.size(23.dp)
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = contentColor,
             maxLines = 1

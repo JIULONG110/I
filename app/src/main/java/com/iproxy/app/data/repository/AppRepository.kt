@@ -170,7 +170,19 @@ class AppRepository(
     val settingsFlow: Flow<AppSettings> = storage.settingsFlow
 
     fun selectNode(nodeId: String) {
-        storage.setSelectedNodeIdSync(nodeId)
+        synchronized(nodeWriteLock) {
+            val current = storage.readNodesSync()
+            val index = current.indexOfFirst { it.id == nodeId }
+            if (index > 0) {
+                val reordered = buildList(current.size) {
+                    add(current[index])
+                    addAll(current.subList(0, index))
+                    addAll(current.subList(index + 1, current.size))
+                }
+                storage.saveNodesSync(reordered)
+            }
+            storage.setSelectedNodeIdSync(nodeId)
+        }
     }
 
     fun upsertNode(node: ServerNode) {

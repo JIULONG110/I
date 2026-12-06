@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -15,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,12 +35,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.Check
@@ -90,6 +93,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.DarkNavPalette
+import com.iproxy.app.ui.components.ParticleFlowAxis
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -121,6 +125,7 @@ import com.iproxy.app.ui.components.GlassSelectableChip
 import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.GlassTextField
 import com.iproxy.app.ui.components.HorizontalNodeTube
+import com.iproxy.app.ui.components.HorizontalGlassTube
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
@@ -160,7 +165,6 @@ fun NodesScreen(
     onMeasureAll: () -> Unit,
     onMeasureNodeBandwidth: (String) -> Unit,
     onCancelBandwidthTest: () -> Unit,
-    onSortByLatency: () -> Unit,
     onClearUnreachable: () -> Unit,
     onImportClipboard: () -> Unit,
     onImportRawText: (String) -> Unit,
@@ -182,6 +186,7 @@ fun NodesScreen(
     var editingSubscription by remember { mutableStateOf<Subscription?>(null) }
     var activeEditor by remember { mutableStateOf<ActiveNodeEditor?>(null) }
     var qrPreviewNode by remember { mutableStateOf<ServerNode?>(null) }
+    val nodeListState = rememberLazyListState()
 
     val qrImagePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -204,6 +209,12 @@ fun NodesScreen(
                 node.server.contains(searchQuery, ignoreCase = true) ||
                 node.protocol.displayName.contains(searchQuery, ignoreCase = true)
             matchGroup && matchSearch
+        }
+    }
+
+    LaunchedEffect(selectedNodeId, searchQuery, activeGroupFilter) {
+        if (selectedNodeId != null && filteredNodes.any { it.id == selectedNodeId }) {
+            nodeListState.animateScrollToItem(0)
         }
     }
 
@@ -232,7 +243,7 @@ fun NodesScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -250,43 +261,47 @@ fun NodesScreen(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            HorizontalGlassTube(
+                active = false,
+                modifier = Modifier
+                    .width(176.dp)
+                    .height(36.dp),
+                densityMultiplier = 0.95f,
+                timeOffsetSec = 0.2f,
+                intensity = 0.78f,
+                radiusScale = 0.72f
             ) {
-                DockActionIconButton(
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DockActionIconButton(
                     icon = Icons.Rounded.Speed,
                     contentDescription = "全部测速",
                     enabled = !isTestingLatency,
-                    seedOffsetSec = 0.2f,
                     onClick = onMeasureAll
-                )
-                DockActionIconButton(
+                    )
+                    DockActionIconButton(
                     icon = Icons.Rounded.Refresh,
                     contentDescription = "更新订阅",
                     enabled = !isRefreshingSubs,
-                    seedOffsetSec = 0.9f,
                     onClick = onRefreshAllSubscriptions
-                )
-                DockActionIconButton(
-                    icon = Icons.AutoMirrored.Rounded.Sort,
-                    contentDescription = "按延迟排序",
-                    seedOffsetSec = 1.6f,
-                    onClick = onSortByLatency
-                )
-                DockActionIconButton(
+                    )
+                    DockActionIconButton(
                     icon = Icons.Rounded.CleaningServices,
                     contentDescription = "清理超时节点",
-                    seedOffsetSec = 2.3f,
                     onClick = onClearUnreachable
-                )
-                Box {
-                    DockActionIconButton(
+                    )
+                    Box {
+                        DockActionIconButton(
                         icon = Icons.Rounded.Add,
                         contentDescription = "添加节点或订阅",
-                        seedOffsetSec = 3.0f,
+                        isPrimary = true,
                         onClick = { showAddMenu = true }
-                    )
+                        )
                     GlassDropdownMenu(
                         expanded = showAddMenu,
                         onDismissRequest = { showAddMenu = false }
@@ -378,6 +393,7 @@ fun NodesScreen(
                                 }
                             )
                         }
+                        }
                     }
                 }
             }
@@ -387,6 +403,8 @@ fun NodesScreen(
 
         if (isRefreshingSubs) {
             GlassLoadingBar(
+                height = 25.dp,
+                denseParticles = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
@@ -406,6 +424,7 @@ fun NodesScreen(
             placeholder = "搜索节点名称、地址或协议...",
             leadingIcon = Icons.Rounded.Search,
             singleLine = true,
+            capsuleHeight = 29.dp,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -518,35 +537,25 @@ fun NodesScreen(
             }
         } else {
             LazyColumn(
+                state = nodeListState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 126.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredNodes, key = { node -> node.id }) { node ->
                     val isSelected = node.id == selectedNodeId
                     val isTestingBw = node.id == bandwidthTestingNodeId
                     NodeItemCard(
+                        modifier = Modifier.animateItem(),
                         node = node,
                         isSelected = isSelected,
                         isTestingBandwidth = isTestingBw,
                         liveBandwidthMbps = if (isTestingBw) liveBandwidthMbps else null,
                         onSelect = { onSelectNode(node.id) },
-                        onMeasure = { onMeasureSingle(node.id) },
                         onMeasureBandwidth = { onMeasureNodeBandwidth(node.id) },
                         onCancelBandwidth = onCancelBandwidthTest,
-                        onEdit = {
-                            activeEditor = when (node.protocol) {
-                                ProtocolType.CUSTOM_JSON -> ActiveNodeEditor.CustomJson(isOutbound = false, node = node)
-                                ProtocolType.CUSTOM_OUTBOUND -> ActiveNodeEditor.CustomJson(isOutbound = true, node = node)
-                                ProtocolType.POLICY_GROUP -> ActiveNodeEditor.PolicyGroup(node = node)
-                                ProtocolType.PROXY_CHAIN -> ActiveNodeEditor.ProxyChain(node = node)
-                                else -> ActiveNodeEditor.StandardProtocol(protocol = node.protocol, node = node)
-                            }
-                        },
-                        onShareQr = { qrPreviewNode = node },
-                        onDelete = { onDeleteNode(node.id) }
                     )
                 }
             }
@@ -687,50 +696,55 @@ fun NodesScreen(
     }
 }
 
-/**
- * 节点顶栏 5 枚实体玻璃功能按钮：保持原尺寸 (36dp)、圆角 (12dp)、间距 (6dp) 与统一高饱和紫洋红电蓝立体发光样式及等比例上冲粒子。
- */
+/** 节点顶栏胶囊工具栏内的轻量操作按钮；点击区域保持至少 40dp。 */
 @Composable
 private fun DockActionIconButton(
     icon: ImageVector,
     contentDescription: String,
     enabled: Boolean = true,
-    seedOffsetSec: Float = 0f,
+    isPrimary: Boolean = false,
     onClick: () -> Unit
 ) {
-    val reduceMotion = rememberReduceMotionState()
-    val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.9f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "nodeToolbarPress"
+    )
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(shape)
-            .drawBehind {
-                drawGlassCapsule3D(
-                    cornerRadiusDp = 12.dp,
-                    active = true,
-                    elevated = true,
-                    accentBorder = Color(0xDB9E8CFF),
-                    innerBevelInsetDp = 2.dp
-                )
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.48f
             }
-            .alpha(if (enabled) 1f else 0.72f)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        BlueConstellationParticlesCanvas(
-                denseParticles = true,
-            reduceMotion = reduceMotion,
-            densityMultiplier = 0.90f,
-            timeOffsetSec = seedOffsetSec,
-            intensity = 1.05f,
-            radiusScale = 0.72f,
-            modifier = Modifier.matchParentSize()
-        )
+        if (isPrimary) {
+            Box(
+                modifier = Modifier
+                    .size(27.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF8B5CFF), Color(0xFFB34BDF), Color(0xFF6C4BDB))
+                        )
+                    )
+            )
+        }
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -791,6 +805,8 @@ private fun LatencyProgressBanner(
             }
             GlassLoadingBar(
                 progress = progressFraction,
+                height = 25.dp,
+                denseParticles = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -841,7 +857,7 @@ private fun SubscriptionTube(
         modifier = modifier
             .padding(start = 8.dp)
             .defaultMinSize(minWidth = 140.dp)
-            .height(36.dp),
+            .height(25.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -903,6 +919,7 @@ private fun SubscriptionTube(
         // 管内蓝色粒子流（开关同款），只出现在液体区域
         if (fraction != null && fraction > 0f) {
             BlueConstellationParticlesCanvas(
+                flowAxis = ParticleFlowAxis.HORIZONTAL,
                 denseParticles = true,
                 reduceMotion = reduceMotion,
                 densityMultiplier = 0.95f,
@@ -915,7 +932,7 @@ private fun SubscriptionTube(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1021,149 +1038,111 @@ private fun SubscriptionInfoBanner(
 
 @Composable
 private fun NodeItemCard(
+    modifier: Modifier = Modifier,
     node: ServerNode,
     isSelected: Boolean,
     isTestingBandwidth: Boolean,
     liveBandwidthMbps: Double?,
     onSelect: () -> Unit,
-    onMeasure: () -> Unit,
     onMeasureBandwidth: () -> Unit,
-    onCancelBandwidth: () -> Unit,
-    onEdit: () -> Unit,
-    onShareQr: () -> Unit,
-    onDelete: () -> Unit
+    onCancelBandwidth: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
     HorizontalNodeTube(
         nodeId = node.id,
         selected = isSelected,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(53.dp),
         onClick = onSelect
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 430.dp
-            Column(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 17.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 36.dp, vertical = 13.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        drawGlassCapsule3D(
+                            cornerRadiusDp = 9.dp,
+                            active = isSelected,
+                            innerBevelInsetDp = 1.dp
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                BlueConstellationParticlesCanvas(
+                    flowAxis = ParticleFlowAxis.HORIZONTAL,
+                    denseParticles = true,
+                    reduceMotion = reduceMotion,
+                    densityMultiplier = 0.95f,
+                    intensity = if (isSelected) 1.12f else 0.78f,
+                    radiusScale = 0.62f,
+                    modifier = Modifier.matchParentSize().padding(2.dp).clip(CircleShape)
+                )
+                if (isSelected) {
+                    Icon(Icons.Rounded.Check, "已选中", tint = Color.White, modifier = Modifier.size(11.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .drawBehind {
-                                drawGlassCapsule3D(
-                                    cornerRadiusDp = 11.dp,
-                                    active = isSelected,
-                                    innerBevelInsetDp = 1.5.dp
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BlueConstellationParticlesCanvas(
-                denseParticles = true,
-                            reduceMotion = reduceMotion,
-                            densityMultiplier = 0.95f,
-                            intensity = if (isSelected) 1.12f else 0.78f,
-                            radiusScale = 0.62f,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "已选中",
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = node.name,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ProtoTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .drawBehind {
-                                        drawGlassCapsule3D(
-                                            cornerRadiusDp = 8.dp,
-                                            active = false,
-                                            innerBevelInsetDp = 1.dp
-                                        )
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = node.badgeText(),
-                                    fontSize = 11.sp,
-                                    color = Color(0xFFD9CFFF)
-                                )
-                            }
-                            Text(
-                                text = node.displayAddressSummary(),
-                                fontSize = 11.sp,
-                                color = Color(0xFFA99FD2),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            LatencyBadge(latencyMs = node.latencyMs)
-                        }
-                    }
-                    if (!compact) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
-                    }
+                    Text(
+                        text = node.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ProtoTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = node.badgeText(),
+                        fontSize = 9.5.sp,
+                        color = Color(0xFFD9CFFF),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    LatencyBadge(latencyMs = node.latencyMs, fontSize = 9.5.sp)
                 }
-                if (compact) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(modifier = Modifier.padding(start = 32.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = node.displayAddressSummary(),
+                        fontSize = 9.5.sp,
+                        color = Color(0xFFA99FD2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     BandwidthActionPill(
                         bandwidthMbps = node.bandwidthMbps,
                         bandwidthTestedAt = node.bandwidthTestedAt,
                         isTesting = isTestingBandwidth,
                         liveMbps = liveBandwidthMbps,
                         onStartTest = onMeasureBandwidth,
-                        onCancelTest = onCancelBandwidth
+                        onCancelTest = onCancelBandwidth,
+                        compact = true
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun NodeCardActions(
-    onMeasure: () -> Unit,
-    onShareQr: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onMeasure, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onShareQr, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onEdit, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onDelete, denseParticles = true)
     }
 }
 
@@ -1174,10 +1153,11 @@ private fun BandwidthActionPill(
     isTesting: Boolean,
     liveMbps: Double?,
     onStartTest: () -> Unit,
-    onCancelTest: () -> Unit
+    onCancelTest: () -> Unit,
+    compact: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
     val accentBorder = when {
         isTesting -> Color(0xD64BE8FF)
         bandwidthMbps != null -> Color(0x944BE8FF)
@@ -1193,7 +1173,7 @@ private fun BandwidthActionPill(
                 .clip(shape)
                 .drawBehind {
                     drawGlassCapsule3D(
-                        cornerRadiusDp = 10.dp,
+                        cornerRadiusDp = if (compact) 8.dp else 10.dp,
                         active = isTesting,
                         elevated = isTesting,
                         accentBorder = accentBorder,
@@ -1215,7 +1195,7 @@ private fun BandwidthActionPill(
                 modifier = Modifier.matchParentSize()
             )
             Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = if (compact) 6.dp else 9.dp, vertical = if (compact) 1.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -1237,7 +1217,7 @@ private fun BandwidthActionPill(
                     }
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(if (compact) 4.dp else 6.dp)
                             .graphicsLayer { alpha = dotAlpha }
                             .clip(CircleShape)
                             .background(Color(0xFF4BE8FF))
@@ -1249,7 +1229,7 @@ private fun BandwidthActionPill(
                     }
                     Text(
                         text = speedText,
-                        fontSize = 11.sp,
+                        fontSize = if (compact) 8.5.sp else 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFBFF5FF),
                         maxLines = 1
@@ -1258,14 +1238,14 @@ private fun BandwidthActionPill(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "取消带宽测速",
                         tint = Color(0xFFBFF5FF),
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(if (compact) 9.dp else 12.dp)
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = null,
                         tint = if (bandwidthMbps != null) Color(0xFF4BE8FF) else Color(0xFFD9CFFF),
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(if (compact) 10.dp else 13.dp)
                     )
                     val labelText = if (bandwidthMbps != null && bandwidthMbps.isFinite() && bandwidthMbps >= 0.0) {
                         String.format(Locale.US, "%.1f Mbps", bandwidthMbps)
@@ -1274,7 +1254,7 @@ private fun BandwidthActionPill(
                     }
                     Text(
                         text = labelText,
-                        fontSize = 11.sp,
+                        fontSize = if (compact) 8.5.sp else 11.sp,
                         fontWeight = if (bandwidthMbps != null) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (bandwidthMbps != null) Color(0xFFBFF5FF) else Color(0xFFD9CFFF),
                         maxLines = 1
@@ -1289,7 +1269,7 @@ private fun BandwidthActionPill(
             }
             Text(
                 text = "测于 $testedTimeText",
-                fontSize = 10.sp,
+                fontSize = if (compact) 8.sp else 10.sp,
                 color = ProtoTextSubtle,
                 maxLines = 1
             )
