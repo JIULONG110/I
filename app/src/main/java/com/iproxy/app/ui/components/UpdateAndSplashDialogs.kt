@@ -23,7 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
@@ -58,7 +58,7 @@ fun AppUpdateDialog(
     onRetryInstall: () -> Unit,
     onExportBackup: () -> Unit,
     onSaveApkAndUninstall: () -> Unit,
-    onOpenReleasePage: () -> Unit,
+    onRetryCheck: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AnimatedVisibility(
@@ -117,7 +117,11 @@ fun AppUpdateDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF79D1FF)
                             )
-                        }
+                        } ?: Text(
+                            text = "新版安装包正在准备中，请稍后在 App 内重试检查。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ProtoTextMuted
+                        )
                     }
                 }
 
@@ -218,13 +222,12 @@ fun AppUpdateDialog(
                 }
             },
             buttons = {
-                GlassSecondaryButton(
-                    onClick = onOpenReleasePage,
-                    enabled = !isDownloading
-                ) {
-                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("浏览器下载")
+                if (updateInfo.apkAsset == null) {
+                    GlassSecondaryButton(onClick = onRetryCheck, enabled = !isDownloading) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("在 App 内重新检查")
+                    }
                 }
                 GlassGhostButton(
                     onClick = onDismiss,

@@ -451,7 +451,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                             }
                         },
                         onSaveApkAndUninstall = { viewModel.savePendingApkAndUninstall() },
-                        onOpenReleasePage = { openExternalUrl(update.releasePageUrl) },
+                        onRetryCheck = { viewModel.checkForAppUpdate() },
                         onDismiss = { viewModel.dismissUpdateDialog() }
                     )
                 }
