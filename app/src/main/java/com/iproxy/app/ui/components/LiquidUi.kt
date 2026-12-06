@@ -204,7 +204,8 @@ fun PrototypeRoutingModeCard(
     onSelectMode: (RoutingMode) -> Unit,
     modifier: Modifier = Modifier,
     title: String = "智能分流模式",
-    useCompactDescriptions: Boolean = true
+    useCompactDescriptions: Boolean = true,
+    horizontalTubeStyle: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
     val description = if (useCompactDescriptions) {
@@ -217,18 +218,16 @@ fun PrototypeRoutingModeCard(
         routingMode.subtitle
     }
 
-    LiquidGlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 145.dp),
-        cornerRadius = 24.dp,
-        particleCount = 24,
-        seedOffsetSec = 0.9f
-    ) {
+    val cardContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 13.dp, end = 13.dp, top = 14.dp, bottom = 13.dp)
+                .padding(
+                    start = if (horizontalTubeStyle) 34.dp else 13.dp,
+                    end = if (horizontalTubeStyle) 34.dp else 13.dp,
+                    top = 14.dp,
+                    bottom = 13.dp
+                )
         ) {
             Text(
                 text = title,
@@ -252,6 +251,7 @@ fun PrototypeRoutingModeCard(
                         label = label,
                         selected = routingMode == mode,
                         reduceMotion = reduceMotion,
+                        horizontalTubeStyle = horizontalTubeStyle,
                         seedOffsetSec = idx * 1.15f,
                         onClick = { onSelectMode(mode) },
                         modifier = Modifier.weight(1f)
@@ -270,6 +270,27 @@ fun PrototypeRoutingModeCard(
             )
         }
     }
+
+    if (horizontalTubeStyle) {
+        HorizontalGlassTube(
+            active = false,
+            modifier = modifier.fillMaxWidth().heightIn(min = 145.dp),
+            densityMultiplier = 0.38f,
+            timeOffsetSec = 0.9f,
+            darkness = 1.4f
+        ) {
+            cardContent()
+        }
+    } else {
+        LiquidGlassCard(
+            modifier = modifier.fillMaxWidth().heightIn(min = 145.dp),
+            cornerRadius = 24.dp,
+            particleCount = 24,
+            seedOffsetSec = 0.9f
+        ) {
+            cardContent()
+        }
+    }
 }
 
 @Composable
@@ -277,48 +298,73 @@ private fun PrototypeModeButton(
     label: String,
     selected: Boolean,
     reduceMotion: Boolean,
+    horizontalTubeStyle: Boolean,
     seedOffsetSec: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(13.dp)
     val textColor by animateColorAsState(
         targetValue = if (selected) Color(0xFFFFFFFF) else Color(0xFFD6CEFA),
         animationSpec = tween(180),
         label = "modeBtnText"
     )
 
-    Box(
-        modifier = modifier
-            .heightIn(min = 43.dp)
-            .clip(shape)
-            .drawBehind {
-                drawGlassCapsule3D(
-                    cornerRadiusDp = 13.dp,
-                    active = selected,
-                    innerBevelInsetDp = 2.5.dp
-                )
-            }
-            .semantics { role = Role.Button }
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        BlueConstellationParticlesCanvas(
-            reduceMotion = reduceMotion,
-            densityMultiplier = 0.72f,
-            timeOffsetSec = seedOffsetSec,
-            intensity = if (selected) 1.05f else 0.72f,
-            radiusScale = 0.88f,
-            modifier = Modifier.matchParentSize()
-        )
+    val labelContent: @Composable () -> Unit = {
         Text(
             text = label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = textColor,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+            modifier = Modifier.padding(
+                horizontal = if (horizontalTubeStyle) 5.dp else 8.dp,
+                vertical = 10.dp
+            )
         )
+    }
+    if (horizontalTubeStyle) {
+        HorizontalGlassTube(
+            active = selected,
+            modifier = modifier.heightIn(min = 43.dp),
+            densityMultiplier = 0.95f,
+            timeOffsetSec = seedOffsetSec,
+            intensity = if (selected) 1.05f else 0.72f,
+            radiusScale = 0.88f,
+            darkness = 1.4f,
+            bevelInset = 2.5.dp,
+            onClick = onClick,
+            clickRole = Role.Button
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 43.dp), contentAlignment = Alignment.Center) {
+                labelContent()
+            }
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .heightIn(min = 43.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .drawBehind {
+                    drawGlassCapsule3D(
+                        cornerRadiusDp = 13.dp,
+                        active = selected,
+                        innerBevelInsetDp = 2.5.dp
+                    )
+                }
+                .semantics { role = Role.Button }
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            BlueConstellationParticlesCanvas(
+                reduceMotion = reduceMotion,
+                densityMultiplier = 0.72f,
+                timeOffsetSec = seedOffsetSec,
+                intensity = if (selected) 1.05f else 0.72f,
+                radiusScale = 0.88f,
+                modifier = Modifier.matchParentSize()
+            )
+            labelContent()
+        }
     }
 }
 

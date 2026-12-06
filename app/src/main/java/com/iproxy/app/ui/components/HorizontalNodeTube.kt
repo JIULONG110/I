@@ -3,6 +3,7 @@ package com.iproxy.app.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** 节点选择与管理共用的横向实体玻璃试管；内容与点击操作留在上层。 */
@@ -28,8 +31,43 @@ internal fun HorizontalNodeTube(
     onClick: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val reduceMotion = rememberReduceMotionState()
     val seedOffsetSec = ((nodeId.hashCode() and Int.MAX_VALUE) % 600) / 100f
+    HorizontalGlassTube(
+        active = selected,
+        modifier = modifier,
+        densityMultiplier = 0.13f,
+        timeOffsetSec = seedOffsetSec,
+        intensity = if (selected) 0.95f else 0.76f,
+        radiusScale = 0.78f,
+        onClick = onClick
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** 半圆封口、双层管壁及左向右粒子流；密度和管腔暗度按使用场景配置。 */
+@Composable
+internal fun HorizontalGlassTube(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    densityMultiplier: Float = 0.38f,
+    timeOffsetSec: Float = 0f,
+    intensity: Float = 0.82f,
+    radiusScale: Float = 0.78f,
+    darkness: Float = 1f,
+    bevelInset: Dp = 4.dp,
+    accentBorder: Color? = if (active) Color(0xEB9F5EFF) else null,
+    onClick: (() -> Unit)? = null,
+    clickEnabled: Boolean = true,
+    clickRole: Role? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val reduceMotion = rememberReduceMotionState()
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(enabled = clickEnabled, role = clickRole, onClick = onClick)
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -37,21 +75,21 @@ internal fun HorizontalNodeTube(
             .drawBehind {
                 drawGlassCapsule3D(
                     cornerRadiusDp = 999.dp,
-                    active = selected,
-                    elevated = selected,
-                    accentBorder = if (selected) Color(0xEB9F5EFF) else null,
-                    innerBevelInsetDp = 4.dp
+                    active = active,
+                    elevated = active,
+                    accentBorder = accentBorder,
+                    innerBevelInsetDp = bevelInset
                 )
             }
-            .clickable(onClick = onClick)
+            .then(clickModifier)
     ) {
         BlueConstellationParticlesCanvas(
             reduceMotion = reduceMotion,
             flowAxis = ParticleFlowAxis.HORIZONTAL,
-            densityMultiplier = 0.13f,
-            timeOffsetSec = seedOffsetSec,
-            intensity = if (selected) 0.95f else 0.76f,
-            radiusScale = 0.78f,
+            densityMultiplier = densityMultiplier,
+            timeOffsetSec = timeOffsetSec,
+            intensity = intensity,
+            radiusScale = radiusScale,
             modifier = Modifier.matchParentSize()
         )
 
@@ -63,9 +101,9 @@ internal fun HorizontalNodeTube(
             val radius = h * 0.5f
             drawRect(
                 brush = Brush.horizontalGradient(
-                    0f to Color(0x4405091C),
-                    0.5f to Color(0x32040919),
-                    1f to Color(0x4405091C)
+                    0f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f)),
+                    0.5f to Color(0xFF040919).copy(alpha = (0.196f * darkness).coerceAtMost(0.65f)),
+                    1f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f))
                 )
             )
             drawCircle(
@@ -107,6 +145,6 @@ internal fun HorizontalNodeTube(
             }
         }
 
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        content()
     }
 }

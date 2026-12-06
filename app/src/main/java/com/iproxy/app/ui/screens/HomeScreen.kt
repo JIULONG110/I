@@ -87,6 +87,7 @@ import com.iproxy.app.ui.components.GlassEmptyStateCard
 import com.iproxy.app.ui.components.GlassLoadingBar
 import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassSmallIconButton
+import com.iproxy.app.ui.components.HorizontalGlassTube
 import com.iproxy.app.ui.components.HorizontalNodeTube
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoAccentSky
@@ -221,7 +222,8 @@ fun HomeScreen(
                 // 智能分流模式卡（选中与未选中均保持立体玻璃与快速流动蓝色星链粒子，清晰辨识当前模式）
                 PrototypeRoutingModeCard(
                     routingMode = settings.routingMode,
-                    onSelectMode = onChangeRoutingMode
+                    onSelectMode = onChangeRoutingMode,
+                    horizontalTubeStyle = true
                 )
 
                 if (!runtimeState.lastError.isNullOrBlank()) {
@@ -372,19 +374,20 @@ private fun TrafficSummaryCard(
         VpnStatus.DISCONNECTED -> "待命中 · 未连接"
     }
 
-    LiquidGlassCard(
+    HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compactHeight) 86.dp else 94.dp),
-        cornerRadius = 24.dp,
-        isActive = isConnected || isTransitioning,
-        seedOffsetSec = 0.3f,
+        active = isConnected || isTransitioning,
+        densityMultiplier = 0.38f,
+        timeOffsetSec = 0.3f,
+        darkness = 1.4f,
         onClick = onClick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 28.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -512,21 +515,22 @@ private fun CurrentNodeCard(
     onCardClick: () -> Unit,
     onSpeedTestClick: () -> Unit
 ) {
-    LiquidGlassCard(
+    HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compactHeight) 88.dp else 96.dp),
-        cornerRadius = 24.dp,
-        particleCount = 26,
-        seedOffsetSec = 1.4f,
+        active = false,
+        densityMultiplier = 0.38f,
+        timeOffsetSec = 1.4f,
+        darkness = 1.4f,
         onClick = onCardClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (narrowWidth) 13.dp else 16.dp,
-                    end = if (narrowWidth) 10.dp else 14.dp,
+                    start = 34.dp,
+                    end = 28.dp,
                     top = 14.dp,
                     bottom = 14.dp
                 ),
@@ -619,36 +623,26 @@ private fun SpeedPillButton(
     narrowWidth: Boolean,
     onClick: () -> Unit
 ) {
-    val reduceMotion = rememberReduceMotionState()
-    val shape = CircleShape
-
-    Box(
+    HorizontalGlassTube(
+        active = isLoading,
         modifier = Modifier
             .widthIn(min = if (narrowWidth) 82.dp else 94.dp)
-            .height(42.dp)
-            .clip(shape)
-            .drawBehind {
-                drawGlassCapsule3D(
-                    cornerRadiusDp = 21.dp,
-                    active = isLoading,
-                    elevated = true,
-                    accentBorder = Color(0xD69D8CFF),
-                    innerBevelInsetDp = 2.dp
-                )
-            }
-            .clickable(enabled = !isLoading, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center
+            .height(42.dp),
+        densityMultiplier = 0.95f,
+        timeOffsetSec = 2.2f,
+        intensity = if (isLoading) 1.15f else 0.88f,
+        radiusScale = 0.85f,
+        darkness = 1.4f,
+        bevelInset = 2.dp,
+        accentBorder = Color(0xD69D8CFF),
+        onClick = onClick,
+        clickEnabled = !isLoading,
+        clickRole = Role.Button
     ) {
-        BlueConstellationParticlesCanvas(
-            reduceMotion = reduceMotion,
-            densityMultiplier = 0.72f,
-            timeOffsetSec = 2.2f,
-            intensity = if (isLoading) 1.15f else 0.88f,
-            radiusScale = 0.85f,
-            modifier = Modifier.matchParentSize()
-        )
         Row(
-            modifier = Modifier.padding(horizontal = if (narrowWidth) 9.dp else 13.dp),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = if (narrowWidth) 9.dp else 13.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
