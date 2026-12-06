@@ -90,7 +90,6 @@ import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.HorizontalGlassTube
 import com.iproxy.app.ui.components.HorizontalNodeTube
 import com.iproxy.app.ui.components.LiquidGlassCard
-import com.iproxy.app.ui.components.ParticleFlowAxis
 import com.iproxy.app.ui.components.ProtoAccentSky
 import com.iproxy.app.ui.components.ProtoDividerBlue
 import com.iproxy.app.ui.components.ProtoTextMuted
@@ -99,9 +98,6 @@ import com.iproxy.app.ui.components.ProtoTextSecondary
 import com.iproxy.app.ui.components.PrototypeRoutingModeCard
 import com.iproxy.app.ui.components.ProvideParticleAnimationClock
 import com.iproxy.app.ui.components.drawGlassCapsule3D
-import com.iproxy.app.ui.components.drawGlassCapsuleBorder
-import com.iproxy.app.ui.components.drawGlassCapsuleFill
-import com.iproxy.app.ui.components.insetCapsuleShape
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.theme.ConnectedGreen
 import com.iproxy.app.ui.theme.ErrorRed
@@ -148,8 +144,8 @@ fun HomeScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 780.dp
         val narrowWidth = maxWidth < 360.dp
-        val sidePadding = if (narrowWidth) 18.dp else 22.dp
-        val heroSidePadding = if (narrowWidth) 2.dp else 4.dp
+        val sidePadding = if (narrowWidth) 13.dp else 18.dp
+        val heroSidePadding = (sidePadding - 14.dp).coerceAtLeast(2.dp)
         val heroHeight = (maxHeight * 0.345f).coerceIn(
             if (compactHeight) 224.dp else 250.dp,
             306.dp
@@ -181,7 +177,6 @@ fun HomeScreen(
 
             Column(
                 modifier = Modifier
-                    .widthIn(max = 396.dp)
                     .fillMaxWidth()
                     .padding(horizontal = sidePadding)
             ) {
@@ -266,7 +261,7 @@ fun HomeScreen(
                 }
 
                 Spacer(modifier = Modifier.navigationBarsPadding())
-                Spacer(modifier = Modifier.height(96.dp))
+                Spacer(modifier = Modifier.height(112.dp))
             }
         }
     }
@@ -382,7 +377,7 @@ private fun TrafficSummaryCard(
     HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compactHeight) 72.dp else 76.dp),
+            .heightIn(min = if (compactHeight) 86.dp else 94.dp),
         active = isConnected || isTransitioning,
         densityMultiplier = 0.38f,
         timeOffsetSec = 0.3f,
@@ -392,13 +387,12 @@ private fun TrafficSummaryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 11.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 28.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 5.dp)
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -411,8 +405,7 @@ private fun TrafficSummaryCard(
                     fontSize = 11.sp,
                     fontWeight = if (isConnected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isConnected) Color(0xFFBFF5FF) else Color(0xFFB5A9D8),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1
                 )
             }
 
@@ -430,7 +423,7 @@ private fun TrafficSummaryCard(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(38.dp)
+                        .height(48.dp)
                         .background(ProtoDividerBlue)
                 )
                 TrafficColumn(
@@ -454,15 +447,15 @@ private fun TrafficColumn(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.padding(horizontal = 4.dp),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Canvas(modifier = Modifier.size(14.dp)) {
+            Canvas(modifier = Modifier.size(15.dp)) {
                 val sx = size.width / 16f
                 val sy = size.height / 16f
                 val stroke = Stroke(width = 2.1f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -488,29 +481,25 @@ private fun TrafficColumn(
             }
             Text(
                 text = label,
-                fontSize = 12.sp,
-                color = Color(0xFFD5CEFA),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 13.sp,
+                color = Color(0xFFD5CEFA)
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = rate,
-            fontSize = 16.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.3.sp,
+            letterSpacing = 0.35.sp,
             color = ProtoTextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1
         )
-        Spacer(modifier = Modifier.height(1.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = "总计 $total",
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
             color = Color(0xFFA89ED2),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1
         )
     }
 }
@@ -529,7 +518,7 @@ private fun CurrentNodeCard(
     HorizontalGlassTube(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compactHeight) 72.dp else 76.dp),
+            .heightIn(min = if (compactHeight) 88.dp else 96.dp),
         active = false,
         densityMultiplier = 0.38f,
         timeOffsetSec = 1.4f,
@@ -539,51 +528,52 @@ private fun CurrentNodeCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(
+                    start = 34.dp,
+                    end = 28.dp,
+                    top = 14.dp,
+                    bottom = 14.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "当前节点（共 $nodeCount 个）",
-                    fontSize = 12.sp,
-                    color = ProtoTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 13.sp,
+                    color = ProtoTextSecondary
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = selectedNode?.name ?: "暂无节点 · 点击导入",
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = ProtoTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(7.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .drawBehind {
                                 drawGlassCapsule3D(
-                                    cornerRadiusDp = 8.dp,
+                                    cornerRadiusDp = 10.dp,
                                     active = false,
-                                    innerBevelInsetDp = 1.dp
+                                    innerBevelInsetDp = 1.5.dp
                                 )
                             }
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = selectedNode?.badgeText() ?: "导入配置",
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             color = Color(0xFFD8D0FF),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
                     }
                     if (selectedNode != null) {
@@ -600,10 +590,9 @@ private fun CurrentNodeCard(
                         }
                         Text(
                             text = latencyText,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             color = latencyColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
                     }
                 }
@@ -637,14 +626,14 @@ private fun SpeedPillButton(
     HorizontalGlassTube(
         active = isLoading,
         modifier = Modifier
-            .widthIn(min = if (narrowWidth) 78.dp else 86.dp)
-            .height(36.dp),
+            .widthIn(min = if (narrowWidth) 82.dp else 94.dp)
+            .height(42.dp),
         densityMultiplier = 0.95f,
         timeOffsetSec = 2.2f,
         intensity = if (isLoading) 1.15f else 0.88f,
         radiusScale = 0.85f,
         darkness = 1.4f,
-        bevelInset = 1.25.dp,
+        bevelInset = 2.dp,
         accentBorder = Color(0xD69D8CFF),
         onClick = onClick,
         clickEnabled = !isLoading,
@@ -653,7 +642,7 @@ private fun SpeedPillButton(
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = if (narrowWidth) 11.dp else 13.dp),
+                .padding(horizontal = if (narrowWidth) 9.dp else 13.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -676,7 +665,7 @@ private fun SpeedPillButton(
                         .background(Color(0xFF4BE8FF))
                 )
             } else {
-                Canvas(modifier = Modifier.size(14.dp)) {
+                Canvas(modifier = Modifier.size(16.dp)) {
                     val sx = size.width / 20f
                     val sy = size.height / 20f
                     val stroke = Stroke(width = 1.75f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -706,14 +695,13 @@ private fun SpeedPillButton(
                     drawCircle(color = Color(0xFFFFDDF6), radius = 1.15f * sx, center = Offset(10f * sx, 10f * sy))
                 }
             }
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = ProtoTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1
             )
         }
     }
@@ -891,24 +879,14 @@ private fun NodeSelectorBottomSheet(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         GlassSecondaryButton(
                             onClick = onOpenNodesTab,
-                            cornerRadius = 20.dp,
-                            denseParticles = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(7.dp))
-                            Text(
-                                text = "管理全部节点与订阅",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("管理全部节点与订阅", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -929,26 +907,26 @@ private fun SelectorNodeTube(
         selected = selected,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp),
+            .heightIn(min = 82.dp),
         onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 11.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name,
-                    fontSize = 14.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = ProtoTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 val latency = when {
                     node.latencyMs == null -> "未测速"
                     node.latencyMs <= 0L -> "超时"
@@ -956,56 +934,39 @@ private fun SelectorNodeTube(
                 }
                 Text(
                     text = "${node.badgeText()} · ${node.displayAddressSummary()} · $latency",
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = Color(0xFFC2B7E8),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            val checkBorder = 1.15.dp
+            Spacer(modifier = Modifier.width(12.dp))
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
                     .drawBehind {
-                        drawGlassCapsuleFill(
-                            cornerRadiusDp = 10.dp,
+                        drawGlassCapsule3D(
+                            cornerRadiusDp = 11.dp,
                             active = selected,
-                            borderWidthDp = checkBorder
+                            innerBevelInsetDp = 1.5.dp
                         )
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clip(insetCapsuleShape(10.dp, checkBorder))
-                ) {
-                    BlueConstellationParticlesCanvas(
-                        denseParticles = true,
-                        fullEdgeFill = true,
-                        flowAxis = ParticleFlowAxis.HORIZONTAL,
-                        reduceMotion = reduceMotion,
-                        densityMultiplier = 0.95f,
-                        intensity = if (selected) 1.12f else 0.78f,
-                        radiusScale = 0.62f,
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    drawGlassCapsuleBorder(
-                        cornerRadiusDp = 10.dp,
-                        active = selected,
-                        borderWidthDp = checkBorder
-                    )
-                }
+                BlueConstellationParticlesCanvas(
+                    reduceMotion = reduceMotion,
+                    densityMultiplier = 0.95f,
+                    intensity = if (selected) 1.12f else 0.78f,
+                    radiusScale = 0.62f,
+                    modifier = Modifier.matchParentSize()
+                )
                 if (selected) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "已选中",
                         tint = Color.White,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -1026,8 +987,6 @@ fun LatencyBadge(latencyMs: Long?) {
         text = text,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        color = color
     )
 }

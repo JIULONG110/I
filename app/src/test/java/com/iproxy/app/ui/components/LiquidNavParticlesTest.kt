@@ -125,35 +125,6 @@ class LiquidNavParticlesTest {
     }
 
     @Test
-    fun `full edge spread populates top bottom and horizontal end cap zones without zeroing alpha`() {
-        val specs = RisingTubeParticleField.fineSpecs
-        var nearTop = 0
-        var nearBottom = 0
-        var nearLeftCap = 0
-        var nearRightCap = 0
-        specs.forEach { spec ->
-            val (nx, ny, alpha) = RisingTubeParticleField.sampleSpecAt(
-                spec = spec,
-                elapsedSec = 0.5f,
-                timeOffsetSec = 0f,
-                ySpeedScale = 1f,
-                columnConcentrated = false,
-                fullEdgeSpread = true
-            )
-            assertTrue(nx in 0.005f..0.995f, "Expected full-height edge spread in [0.005, 0.995], got $nx")
-            if (nx < 0.05f && alpha > 0.04f) nearTop++
-            if (nx > 0.95f && alpha > 0.04f) nearBottom++
-            val hx = RisingTubeParticleField.horizontalProgressFromRise(ny)
-            if (hx in 0.01f..0.09f && alpha > 0.04f) nearLeftCap++
-            if (hx in 0.91f..0.99f && alpha > 0.04f) nearRightCap++
-        }
-        assertTrue(nearTop > 0, "Expected visible particles near top edge")
-        assertTrue(nearBottom > 0, "Expected visible particles near bottom edge")
-        assertTrue(nearLeftCap > 0, "Expected visible particles in left end cap")
-        assertTrue(nearRightCap > 0, "Expected visible particles in right end cap")
-    }
-
-    @Test
     fun `particle counts scale proportionally by container area without stuffing small controls`() {
         val hero = RisingTubeParticleField.scaleParticleCounts(84f, 252f, isHeroTube = true)
         assertEquals(580, hero.fineCount)

@@ -391,7 +391,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 88.dp, start = 20.dp, end = 20.dp)
+                                    .padding(bottom = 98.dp, start = 20.dp, end = 20.dp)
                             ) { data ->
                                 val reduceMotion = rememberReduceMotionState()
                                 val toastShape = RoundedCornerShape(20.dp)
