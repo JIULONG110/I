@@ -480,12 +480,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             var changedRequiresReapply = false
+            var coreChanged = false
             repository.storage.updateSettings { cur ->
                 val next = transform(cur).sanitized()
                 if (next.requiresTunnelReapplyComparedTo(cur)) {
                     changedRequiresReapply = true
                 }
+                coreChanged = next.proxyCore != cur.proxyCore
                 next
+            }
+            if (coreChanged) {
+                settingsReapplyJob?.cancel()
+                val app = getApplication<Application>()
+                if (isTunnelActive()) IVpnService.stop(app)
+                runCatching { CoreSwitchRestartActivity.restart(app) }
+                    .onFailure { emitToast("内核已切换，请重新打开应用后连接") }
+                return@launch
             }
             if (changedRequiresReapply && isTunnelActive()) {
                 settingsReapplyJob?.cancel()

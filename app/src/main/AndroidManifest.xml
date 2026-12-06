@@ -43,6 +43,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.CoreSwitchRestartActivity"
+            android:exported="false"
+            android:process=":core_switch"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- 核心 VPN 服务 -->
         <service
             android:name=".service.IVpnService"
