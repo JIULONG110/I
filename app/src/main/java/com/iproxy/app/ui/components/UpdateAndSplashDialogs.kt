@@ -70,9 +70,6 @@ fun AppUpdateDialog(
             title = "发现新版本 ${updateInfo.tagName}",
             dismissOnBackPress = !isDownloading,
             dismissOnClickOutside = !isDownloading,
-            headerExtra = {
-                TubeBrandLogo(size = 34.dp)
-            },
             content = {
                 Text(
                     text = "v${BuildConfig.VERSION_NAME} → ${updateInfo.tagName}",
