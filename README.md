@@ -40,7 +40,6 @@
       <img src="docs/screenshots/7-notification.png" width="220" alt="通知栏"><br>
       <sub>通知栏</sub>
     </td>
-    <td></td>
   </tr>
 </table>
 
