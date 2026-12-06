@@ -3,7 +3,6 @@ package com.iproxy.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,6 +66,7 @@ import com.iproxy.app.ui.components.GlassGhostButton
 import com.iproxy.app.ui.components.GlassLoadingIndicator
 import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassTextField
+import com.iproxy.app.ui.components.GlassTubeRow
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
@@ -205,111 +204,101 @@ fun SettingsScreen(
             color = ProtoTextMuted,
             modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
         )
+        Text("连接与内核", fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            color = ProtoTextPrimary, modifier = Modifier.padding(start = 4.dp))
 
         // 1. 核心连接与协议开关（每行开关在 ON/OFF 态均有实体玻璃与粒子流）
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 28, seedOffsetSec = 0.2f) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingToggleRow(
-                    title = "sing-box 内核",
-                    subtitle = "使用 sing-box 处理代理连接；关闭时使用 Xray",
-                    checked = settings.proxyCore == ProxyCore.SING_BOX,
-                    onCheckedChange = { enabled ->
-                        if (enabled && (settings.enableFakeDns || settings.customDirectRules.isNotBlank() ||
-                                settings.customProxyRules.isNotBlank() || settings.customBlockRules.isNotBlank())) {
-                            onShowMessage("请先关闭 FakeDNS 并清空自定义规则，再切换 sing-box")
-                        } else {
-                            onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
-                        }
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingToggleRow(
+                title = "sing-box 内核",
+                subtitle = "使用 sing-box 处理代理连接；关闭时使用 Xray",
+                checked = settings.proxyCore == ProxyCore.SING_BOX,
+                onCheckedChange = { enabled ->
+                    if (enabled && (settings.enableFakeDns || settings.customDirectRules.isNotBlank() ||
+                            settings.customProxyRules.isNotBlank() || settings.customBlockRules.isNotBlank())) {
+                        onShowMessage("请先关闭 FakeDNS 并清空自定义规则，再切换 sing-box")
+                    } else {
+                        onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
                     }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "断线后自动重连",
-                    subtitle = "网络波动恢复时自动重新建立加密通道",
-                    checked = settings.autoReconnect,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoReconnect = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "网络锁",
-                    subtitle = "意外断开时保持拦截流量、只走加密通道重连",
-                    checked = settings.killSwitch,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(killSwitch = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "开机自动连接",
-                    subtitle = "开机后自动用上次的节点建立加密通道",
-                    checked = settings.autoBootConnect,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoBootConnect = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "局域网共享代理",
-                    subtitle = "监听 0.0.0.0:${settings.socksPort}/${settings.httpPort}，允许同 Wi-Fi 设备共享连接",
-                    checked = settings.allowLanShare,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(allowLanShare = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "仅本地代理模式（不开 VPN）",
-                    subtitle = "仅开启本地 SOCKS5/HTTP 端口，适合配合其他系统代理使用",
-                    checked = settings.proxyOnlyMode,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(proxyOnlyMode = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "启用 IPv6 路由",
-                    subtitle = "若当地网络和节点均支持 IPv6 可开启",
-                    checked = settings.enableIpv6,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableIpv6 = v) } }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "FakeDNS 加速",
-                    subtitle = "减少 DNS 查询延迟，提升网页首包速度",
-                    checked = settings.enableFakeDns,
-                    onCheckedChange = { enabled ->
-                        if (enabled && settings.proxyCore == ProxyCore.SING_BOX) {
-                            onShowMessage("FakeDNS 暂需 Xray 内核")
-                        } else {
-                            onUpdateSettings { it.copy(enableFakeDns = enabled) }
-                        }
-                    }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "Mux 多路复用",
-                    subtitle = "多条流复用一条连接，减少握手开销；不适用于 XTLS Vision 与 XHTTP",
-                    checked = settings.enableMux,
-                    onCheckedChange = { v -> onSetMuxEnabled(v) }
-                )
-                if (settings.enableMux) {
-                    MuxConcurrencyRow(
-                        value = settings.muxConcurrency,
-                        enabled = true,
-                        onValueChange = { v -> onSetMuxConcurrency(v) }
-                    )
                 }
-                GlassDivider()
-                SettingToggleRow(
-                    title = "TCP Fast Open",
-                    subtitle = "握手时携带数据，减少一次往返延迟；部分网络/运营商支持不好，开启后连接异常请关闭",
-                    checked = settings.tcpFastOpen,
-                    onCheckedChange = { v -> onSetTcpFastOpen(v) }
-                )
-                GlassDivider()
-                SettingToggleRow(
-                    title = "TLS Fragment 分片防阻断",
-                    subtitle = "将 TLS 握手分片发送以降低特定网络干扰",
-                    checked = settings.enableFragment,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableFragment = v) } }
+            )
+            SettingToggleRow(
+                title = "断线后自动重连",
+                subtitle = "网络波动恢复时自动重新建立加密通道",
+                checked = settings.autoReconnect,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoReconnect = v) } }
+            )
+            SettingToggleRow(
+                title = "网络锁",
+                subtitle = "意外断开时保持拦截流量、只走加密通道重连",
+                checked = settings.killSwitch,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(killSwitch = v) } }
+            )
+            SettingToggleRow(
+                title = "开机自动连接",
+                subtitle = "开机后自动用上次的节点建立加密通道",
+                checked = settings.autoBootConnect,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoBootConnect = v) } }
+            )
+            SettingToggleRow(
+                title = "局域网共享代理",
+                subtitle = "监听 0.0.0.0:${settings.socksPort}/${settings.httpPort}，允许同 Wi-Fi 设备共享连接",
+                checked = settings.allowLanShare,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(allowLanShare = v) } }
+            )
+            SettingToggleRow(
+                title = "仅本地代理模式（不开 VPN）",
+                subtitle = "仅开启本地 SOCKS5/HTTP 端口，适合配合其他系统代理使用",
+                checked = settings.proxyOnlyMode,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(proxyOnlyMode = v) } }
+            )
+            SettingToggleRow(
+                title = "启用 IPv6 路由",
+                subtitle = "若当地网络和节点均支持 IPv6 可开启",
+                checked = settings.enableIpv6,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(enableIpv6 = v) } }
+            )
+            SettingToggleRow(
+                title = "FakeDNS 加速",
+                subtitle = "减少 DNS 查询延迟，提升网页首包速度",
+                checked = settings.enableFakeDns,
+                onCheckedChange = { enabled ->
+                    if (enabled && settings.proxyCore == ProxyCore.SING_BOX) {
+                        onShowMessage("FakeDNS 暂需 Xray 内核")
+                    } else {
+                        onUpdateSettings { it.copy(enableFakeDns = enabled) }
+                    }
+                }
+            )
+            SettingToggleRow(
+                title = "Mux 多路复用",
+                subtitle = "多条流复用一条连接，减少握手开销；不适用于 XTLS Vision 与 XHTTP",
+                checked = settings.enableMux,
+                onCheckedChange = { v -> onSetMuxEnabled(v) }
+            )
+            if (settings.enableMux) {
+                MuxConcurrencyRow(
+                    value = settings.muxConcurrency,
+                    enabled = true,
+                    onValueChange = { v -> onSetMuxConcurrency(v) }
                 )
             }
+            SettingToggleRow(
+                title = "TCP Fast Open",
+                subtitle = "握手时携带数据，减少一次往返延迟；部分网络/运营商支持不好，开启后连接异常请关闭",
+                checked = settings.tcpFastOpen,
+                onCheckedChange = { v -> onSetTcpFastOpen(v) }
+            )
+            SettingToggleRow(
+                title = "TLS Fragment 分片防阻断",
+                subtitle = "将 TLS 握手分片发送以降低特定网络干扰",
+                checked = settings.enableFragment,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(enableFragment = v) } }
+            )
         }
 
         // 2. 电池优化与自启动
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 0.6f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 0.6f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 StatusValueRow(
                     title = "忽略电池优化",
@@ -345,7 +334,7 @@ fun SettingsScreen(
         }
 
         // 3. 连接自检（检测请求经本地 SOCKS5 入站，与 TUN 转发同一条路）
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 1.5f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 22, seedOffsetSec = 1.5f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("连接自检", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
                 GlassActionButton(
@@ -503,11 +492,12 @@ fun SettingsScreen(
         }
 
         // 4. DNS 与本地端口
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 26, seedOffsetSec = 1.1f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 26, seedOffsetSec = 1.1f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("DNS 与本地端口", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
 
                 GlassTextField(
+                    denseParticles = true,
                     value = remoteDns,
                     onValueChange = { remoteDns = it },
                     label = "境外代理 DNS (支持 IP 如 1.1.1.1 或 DoH/DoT URL)",
@@ -520,6 +510,7 @@ fun SettingsScreen(
                     color = ProtoTextSubtle
                 )
                 GlassTextField(
+                    denseParticles = true,
                     value = directDns,
                     onValueChange = { directDns = it },
                     label = "国内直连 DNS (例如 223.5.5.5)",
@@ -527,18 +518,21 @@ fun SettingsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassTextField(
+                        denseParticles = true,
                         value = socksPortStr,
                         onValueChange = { socksPortStr = it.filter { c -> c.isDigit() } },
                         label = "SOCKS5",
                         modifier = Modifier.weight(1f)
                     )
                     GlassTextField(
+                        denseParticles = true,
                         value = httpPortStr,
                         onValueChange = { httpPortStr = it.filter { c -> c.isDigit() } },
                         label = "HTTP",
                         modifier = Modifier.weight(1f)
                     )
                     GlassTextField(
+                        denseParticles = true,
                         value = mtuStr,
                         onValueChange = { mtuStr = it.filter { c -> c.isDigit() } },
                         label = "MTU",
@@ -546,6 +540,7 @@ fun SettingsScreen(
                     )
                 }
                 GlassTextField(
+                    denseParticles = true,
                     value = speedUrl,
                     onValueChange = { speedUrl = it },
                     label = "真连接测速目标 URL",
@@ -556,6 +551,8 @@ fun SettingsScreen(
                         val parsedSocks = socksPortStr.toIntOrNull()?.takeIn(1024, 65535)
                         val parsedHttp = httpPortStr.toIntOrNull()?.takeIn(1024, 65535)
                         val parsedMtu = mtuStr.toIntOrNull()?.takeIn(1200, 9000)
+                        val validatedSpeedUrl = speedUrl.trim().ifBlank { "https://www.gstatic.com/generate_204" }
+                        val speedUri = Uri.parse(validatedSpeedUrl)
                         when {
                             parsedSocks == null || parsedHttp == null -> {
                                 onShowMessage("端口号需在 1024 - 65535 之间")
@@ -566,6 +563,9 @@ fun SettingsScreen(
                             parsedMtu == null -> {
                                 onShowMessage("MTU 需在 1200 - 9000 之间")
                             }
+                            speedUri.scheme?.lowercase() !in setOf("http", "https") || speedUri.host.isNullOrBlank() -> {
+                                onShowMessage("测速目标需填写有效的 HTTP 或 HTTPS 链接")
+                            }
                             else -> {
                                 onUpdateSettings {
                                     it.copy(
@@ -574,7 +574,7 @@ fun SettingsScreen(
                                         socksPort = parsedSocks,
                                         httpPort = parsedHttp,
                                         vpnMtu = parsedMtu,
-                                        speedTestUrl = speedUrl.trim().ifBlank { "https://www.gstatic.com/generate_204" }
+                                        speedTestUrl = validatedSpeedUrl
                                     )
                                 }
                                 onShowMessage("已保存网络参数")
@@ -589,7 +589,7 @@ fun SettingsScreen(
         }
 
         // 播放体验记录只使用用户标记和 VPN 汇总数据，不读取流媒体应用内容。
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.4f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.4f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     "播放体验与节点优选",
@@ -657,7 +657,7 @@ fun SettingsScreen(
         }
 
         // 5. 备份与工具操作行
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.0f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.0f) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -766,7 +766,7 @@ fun SettingsScreen(
         }
 
         // 6. 关于与检查更新
-        LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 2.8f) {
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 2.8f) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TubeBrandLogo(size = 44.dp)
@@ -830,6 +830,7 @@ fun SettingsScreen(
             title = "恢复备份 JSON",
             content = {
                 GlassTextField(
+                    denseParticles = true,
                     value = jsonInput,
                     onValueChange = {
                         jsonInput = it
@@ -882,22 +883,20 @@ private fun SettingToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 65.dp)
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 15.dp, vertical = 13.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(subtitle, fontSize = 11.sp, color = ProtoTextMuted)
+    GlassTubeRow(minHeight = 65.dp, active = checked, onClick = { onCheckedChange(!checked) }) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(subtitle, fontSize = 11.sp, color = ProtoTextMuted, lineHeight = 15.sp)
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        PrototypeSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -910,46 +909,39 @@ private fun MuxConcurrencyRow(
     enabled: Boolean,
     onValueChange: (Int) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 15.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("并发流数", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) ProtoTextPrimary else ProtoTextMuted)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("多条流复用一条连接，减少握手开销；范围 1-128，默认 8", fontSize = 11.sp, color = ProtoTextMuted)
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+    GlassTubeRow(minHeight = 72.dp, active = enabled) {
         Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GlassSecondaryButton(
-                onClick = { onValueChange(value - 1) },
-                enabled = enabled && value > 1,
-                modifier = Modifier.width(44.dp),
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
-            ) {
-                Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("并发流数", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) ProtoTextPrimary else ProtoTextMuted)
+                Spacer(modifier = Modifier.height(3.dp))
+                Text("范围 1–128，默认 8", fontSize = 11.sp, color = ProtoTextMuted)
             }
-            Text(
-                text = value.toString(),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
-                modifier = Modifier.widthIn(min = 32.dp),
-                textAlign = TextAlign.Center
-            )
-            GlassSecondaryButton(
-                onClick = { onValueChange(value + 1) },
-                enabled = enabled && value < 128,
-                modifier = Modifier.width(44.dp),
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
-            ) {
-                Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                GlassSecondaryButton(
+                    onClick = { onValueChange(value - 1) },
+                    enabled = enabled && value > 1,
+                    modifier = Modifier.width(34.dp),
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
+                ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                Text(
+                    text = value.toString(),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
+                    modifier = Modifier.widthIn(min = 26.dp),
+                    textAlign = TextAlign.Center
+                )
+                GlassSecondaryButton(
+                    onClick = { onValueChange(value + 1) },
+                    enabled = enabled && value < 128,
+                    modifier = Modifier.width(34.dp),
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp)
+                ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -961,37 +953,31 @@ private fun StatusValueRow(
     value: String,
     positive: Boolean
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 15.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, fontSize = 14.sp, color = ProtoTextPrimary, fontWeight = FontWeight.Medium)
-        Text(
-            value,
-            fontSize = 13.sp,
-            color = if (positive) Color(0xFF4BE8FF) else ProtoTextMuted,
-            fontWeight = FontWeight.SemiBold
-        )
+    GlassTubeRow(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        minHeight = 52.dp, active = positive) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, fontSize = 14.sp, color = ProtoTextPrimary, fontWeight = FontWeight.Medium)
+            Text(value, fontSize = 13.sp, color = if (positive) Color(0xFF4BE8FF) else ProtoTextMuted,
+                fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
 private fun LeakCheckRow(label: String, value: String) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(label, fontSize = 11.sp, color = ProtoTextMuted)
-        Text(
-            value.ifBlank { "未知" },
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = ProtoTextPrimary
-        )
+    GlassTubeRow(minHeight = 58.dp) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(label, fontSize = 11.sp, color = ProtoTextMuted)
+            Text(value.ifBlank { "未知" }, fontSize = 13.sp,
+                fontWeight = FontWeight.Medium, color = ProtoTextPrimary)
+        }
     }
 }
 
@@ -1002,47 +988,37 @@ private fun UtilityActionRow(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = if (subtitle != null) 10.dp else 0.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
-                fontWeight = FontWeight.Medium
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 11.sp,
-                    color = ProtoTextMuted
-                )
+    GlassTubeRow(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        minHeight = if (subtitle != null) 64.dp else 52.dp,
+        onClick = if (enabled) onClick else null) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, fontSize = 14.sp,
+                    color = if (enabled) ProtoTextPrimary else ProtoTextMuted,
+                    fontWeight = FontWeight.Medium)
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(text = subtitle, fontSize = 11.sp, color = ProtoTextMuted)
+                }
             }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .drawBehind {
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier.size(25.dp).clip(RoundedCornerShape(9.dp)).drawBehind {
                     drawGlassCapsule3D(cornerRadiusDp = 9.dp, active = false, innerBevelInsetDp = 1.5.dp)
                 },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = if (enabled) Color(0xFF4BE8FF) else ProtoTextMuted,
-                modifier = Modifier.size(16.dp)
-            )
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = if (enabled) Color(0xFF4BE8FF) else ProtoTextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

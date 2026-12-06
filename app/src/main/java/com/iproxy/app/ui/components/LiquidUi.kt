@@ -145,6 +145,7 @@ fun LiquidBackdrop(
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 24.dp,
+    nodeTubeStyle: Boolean = false,
     elevated: Boolean = false,
     isActive: Boolean = false,
     accentBorder: Color? = null,
@@ -154,7 +155,8 @@ fun LiquidGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
-    val shape = RoundedCornerShape(cornerRadius)
+    val effectiveCornerRadius = if (nodeTubeStyle) 28.dp else cornerRadius
+    val shape = RoundedCornerShape(effectiveCornerRadius)
     val effectiveActive = isActive || accentBorder != null
     val effectiveIntensity = if (effectiveActive) 0.72f else 0.45f
 
@@ -169,11 +171,11 @@ fun LiquidGlassCard(
             .clip(shape)
             .drawBehind {
                 drawGlassCapsule3D(
-                    cornerRadiusDp = cornerRadius,
+                    cornerRadiusDp = effectiveCornerRadius,
                     active = effectiveActive,
                     elevated = elevated,
                     accentBorder = accentBorder,
-                    innerBevelInsetDp = 3.dp
+                    innerBevelInsetDp = if (nodeTubeStyle) 4.dp else 3.dp
                 )
             }
             .then(clickableModifier)
@@ -182,12 +184,27 @@ fun LiquidGlassCard(
             BlueConstellationParticlesCanvas(
                 particleCount = particleCount,
                 reduceMotion = reduceMotion,
-                densityMultiplier = 0.28f,
+                densityMultiplier = if (nodeTubeStyle) 0.13f else 0.28f,
                 timeOffsetSec = seedOffsetSec,
-                intensity = effectiveIntensity,
-                radiusScale = 0.76f,
-                modifier = Modifier.matchParentSize()
+                intensity = if (nodeTubeStyle) {
+                    if (effectiveActive) 0.95f else 0.76f
+                } else effectiveIntensity,
+                radiusScale = if (nodeTubeStyle) 0.78f else 0.76f,
+                flowAxis = if (nodeTubeStyle) ParticleFlowAxis.HORIZONTAL else ParticleFlowAxis.VERTICAL,
+                denseParticles = nodeTubeStyle,
+                modifier = Modifier.matchParentSize().clip(shape)
             )
+        }
+        if (nodeTubeStyle) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0xCCFFFFFF), Color(0x514BE8FF), Color(0xB06E52E8))
+                    ),
+                    cornerRadius = CornerRadius(effectiveCornerRadius.toPx()),
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
         }
         Column(modifier = Modifier.fillMaxWidth()) {
             CompositionLocalProvider(LocalContentColor provides ProtoTextPrimary) {

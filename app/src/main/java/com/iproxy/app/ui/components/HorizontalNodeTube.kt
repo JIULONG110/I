@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -45,6 +46,28 @@ internal fun HorizontalNodeTube(
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
+}
+
+/** 设置与分流页的单项操作，复用节点试管的半圆管壁和横向粒子。 */
+@Composable
+internal fun GlassTubeRow(
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 58.dp,
+    active: Boolean = false,
+    seedOffsetSec: Float = 0f,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    HorizontalGlassTube(
+        active = active,
+        modifier = modifier.fillMaxWidth().heightIn(min = minHeight),
+        densityMultiplier = 0.13f,
+        timeOffsetSec = seedOffsetSec,
+        intensity = if (active) 0.95f else 0.76f,
+        radiusScale = 0.78f,
+        onClick = onClick,
+        content = content
+    )
 }
 
 /** 半圆封口、双层管壁及左向右粒子流；密度和管腔暗度按使用场景配置。 */

@@ -61,6 +61,7 @@ import com.iproxy.app.core.xray.RoutingRuleMatcher
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.PerAppMode
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
@@ -74,6 +75,7 @@ import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassSelectableChip
 import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.GlassTextField
+import com.iproxy.app.ui.components.GlassTubeRow
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
@@ -82,7 +84,10 @@ import com.iproxy.app.ui.components.PrototypeRoutingModeCard
 import com.iproxy.app.ui.components.PrototypeSwitch
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,6 +110,9 @@ fun RulesAndLogsScreen(
     onClearLogs: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var directRules by remember(settings.customDirectRules) { mutableStateOf(settings.customDirectRules) }
+    var proxyRules by remember(settings.customProxyRules) { mutableStateOf(settings.customProxyRules) }
+    var blockRules by remember(settings.customBlockRules) { mutableStateOf(settings.customBlockRules) }
     val reduceMotion = rememberReduceMotionState()
 
     Column(
@@ -132,17 +140,9 @@ fun RulesAndLogsScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         // 3D 玻璃分栏切换（选中与未选中均保持流动蓝色星链粒子）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(17.dp))
-                .drawBehind {
-                    drawGlassCapsule3D(cornerRadiusDp = 17.dp, active = false, innerBevelInsetDp = 2.dp)
-                }
-                .padding(5.dp)
-        ) {
+        GlassTubeRow(minHeight = 45.dp) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf("分流规则", "运行日志 (${logs.size})").forEachIndexed { index, title ->
@@ -187,6 +187,12 @@ fun RulesAndLogsScreen(
         if (selectedTab == 0) {
             RulesConfigTab(
                 settings = settings,
+                directRules = directRules,
+                onDirectRulesChange = { directRules = it },
+                proxyRules = proxyRules,
+                onProxyRulesChange = { proxyRules = it },
+                blockRules = blockRules,
+                onBlockRulesChange = { blockRules = it },
                 isUpdatingGeo = isUpdatingGeo,
                 onUpdateSettings = onUpdateSettings,
                 onSetRoutingMode = onSetRoutingMode,
@@ -209,6 +215,12 @@ fun RulesAndLogsScreen(
 @Composable
 private fun RulesConfigTab(
     settings: AppSettings,
+    directRules: String,
+    onDirectRulesChange: (String) -> Unit,
+    proxyRules: String,
+    onProxyRulesChange: (String) -> Unit,
+    blockRules: String,
+    onBlockRulesChange: (String) -> Unit,
     isUpdatingGeo: Boolean,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
@@ -217,15 +229,15 @@ private fun RulesConfigTab(
     onOpenPerAppSelector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var directRules by remember(settings.customDirectRules) { mutableStateOf(settings.customDirectRules) }
-    var proxyRules by remember(settings.customProxyRules) { mutableStateOf(settings.customProxyRules) }
-    var blockRules by remember(settings.customBlockRules) { mutableStateOf(settings.customBlockRules) }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ruleMatcher = remember(context) { RoutingRuleMatcher(context) }
     val effectiveSettings = remember(settings, directRules, proxyRules, blockRules) {
-        settings.copy(
+        if (settings.proxyCore == ProxyCore.SING_BOX) settings.copy(
+            customDirectRules = "",
+            customProxyRules = "",
+            customBlockRules = ""
+        ) else settings.copy(
             customDirectRules = directRules,
             customProxyRules = proxyRules,
             customBlockRules = blockRules
@@ -234,6 +246,8 @@ private fun RulesConfigTab(
     val hasUnsavedDrafts = directRules != settings.customDirectRules ||
         proxyRules != settings.customProxyRules ||
         blockRules != settings.customBlockRules
+    val unsupportedSingBoxRules = settings.proxyCore == ProxyCore.SING_BOX &&
+        (directRules.isNotBlank() || proxyRules.isNotBlank() || blockRules.isNotBlank())
 
     var testInput by remember { mutableStateOf("") }
     var lastTestedInput by remember { mutableStateOf("") }
@@ -254,14 +268,17 @@ private fun RulesConfigTab(
         isTestingRule = true
         testError = null
         scope.launch {
-            runCatching {
-                ruleMatcher.evaluate(trimmed, effectiveSettings)
-            }.onSuccess { result ->
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    ruleMatcher.evaluate(trimmed, effectiveSettings)
+                }
                 if (seq == testRunSeq.get()) {
                     testResult = result
                     isTestingRule = false
                 }
-            }.onFailure { err ->
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
                 if (seq == testRunSeq.get()) {
                     testError = err.message ?: "规则匹配失败"
                     testResult = null
@@ -272,13 +289,25 @@ private fun RulesConfigTab(
     }
 
     LaunchedEffect(effectiveSettings) {
-        if (lastTestedInput.isNotEmpty() && testResult != null) {
+        if (lastTestedInput.isNotEmpty()) {
             val seq = testRunSeq.incrementAndGet()
-            runCatching {
-                ruleMatcher.evaluate(lastTestedInput, effectiveSettings)
-            }.onSuccess { updated ->
+            isTestingRule = true
+            try {
+                val updated = withContext(Dispatchers.Default) {
+                    ruleMatcher.evaluate(lastTestedInput, effectiveSettings)
+                }
                 if (seq == testRunSeq.get()) {
                     testResult = updated
+                    testError = null
+                    isTestingRule = false
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (seq == testRunSeq.get()) {
+                    testResult = null
+                    testError = error.message ?: "规则匹配失败"
+                    isTestingRule = false
                 }
             }
         }
@@ -303,11 +332,13 @@ private fun RulesConfigTab(
         // 与首页一致的粒子分流卡（三枚按钮均流光）
         PrototypeRoutingModeCard(
             routingMode = settings.routingMode,
-            onSelectMode = onSetRoutingMode
+            onSelectMode = onSetRoutingMode,
+            horizontalTubeStyle = true
         )
 
         // 当前规则预览卡
         LiquidGlassCard(
+            nodeTubeStyle = true,
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 24.dp,
             particleCount = 20,
@@ -332,33 +363,31 @@ private fun RulesConfigTab(
 
         // 广告拦截 & Geo 数据库更新
         LiquidGlassCard(
+            nodeTubeStyle = true,
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 24.dp,
             particleCount = 22,
             seedOffsetSec = 1.4f
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSetBlockAds(!settings.blockAds) },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Block, null, tint = Color(0xFF4BE8FF))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("拦截常见广告域名", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
-                        Text(
-                            "基于 geosite:category-ads-all 自动过滤广告请求",
-                            fontSize = 11.sp,
-                            color = ProtoTextMuted
+                GlassTubeRow(minHeight = 68.dp, active = settings.blockAds,
+                    onClick = { onSetBlockAds(!settings.blockAds) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Block, null, tint = Color(0xFF4BE8FF))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("拦截常见广告域名", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ProtoTextPrimary)
+                            Text("基于 GeoSite 过滤广告请求", fontSize = 11.sp, color = ProtoTextMuted)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        PrototypeSwitch(
+                            checked = settings.blockAds,
+                            onCheckedChange = { enabled -> onSetBlockAds(enabled) }
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PrototypeSwitch(
-                        checked = settings.blockAds,
-                        onCheckedChange = { enabled -> onSetBlockAds(enabled) }
-                    )
                 }
 
                 GlassSecondaryButton(
@@ -385,6 +414,7 @@ private fun RulesConfigTab(
 
         // 分应用代理卡片（分应用模式按钮均具流动粒子）
         LiquidGlassCard(
+            nodeTubeStyle = true,
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 24.dp,
             isActive = settings.perAppMode != PerAppMode.DISABLED,
@@ -412,6 +442,7 @@ private fun RulesConfigTab(
                             PerAppMode.ONLY_PROXY_SELECTED -> "仅代理所选"
                         }
                         GlassSelectableChip(
+                            denseParticles = true,
                             label = label,
                             selected = active,
                             seedOffsetSec = idx * 0.9f,
@@ -442,6 +473,7 @@ private fun RulesConfigTab(
 
         // 自定义域名/IP 规则
         LiquidGlassCard(
+            nodeTubeStyle = true,
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 24.dp,
             particleCount = 26,
@@ -449,9 +481,14 @@ private fun RulesConfigTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("自定义规则（每行一个域名或 IP/CIDR）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
+                if (settings.proxyCore == ProxyCore.SING_BOX) {
+                    Text("sing-box 暂不支持自定义规则；切换到 Xray 后才能保存。",
+                        fontSize = 11.sp, color = Color(0xFFFFD180))
+                }
                 GlassTextField(
+                    denseParticles = true,
                     value = proxyRules,
-                    onValueChange = { proxyRules = it },
+                    onValueChange = onProxyRulesChange,
                     label = "强制走代理规则 (例如 openai.com, google.com)",
                     singleLine = false,
                     minLines = 2,
@@ -459,8 +496,9 @@ private fun RulesConfigTab(
                     modifier = Modifier.fillMaxWidth()
                 )
                 GlassTextField(
+                    denseParticles = true,
                     value = directRules,
-                    onValueChange = { directRules = it },
+                    onValueChange = onDirectRulesChange,
                     label = "强制直连规则 (例如 baidu.com, 192.168.0.0/16)",
                     singleLine = false,
                     minLines = 2,
@@ -468,27 +506,43 @@ private fun RulesConfigTab(
                     modifier = Modifier.fillMaxWidth()
                 )
                 GlassTextField(
+                    denseParticles = true,
                     value = blockRules,
-                    onValueChange = { blockRules = it },
+                    onValueChange = onBlockRulesChange,
                     label = "屏蔽拦截规则",
                     singleLine = false,
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
-                GlassActionButton(
-                    onClick = {
-                        onUpdateSettings {
-                            it.copy(
-                                customProxyRules = proxyRules,
-                                customDirectRules = directRules,
-                                customBlockRules = blockRules
-                            )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassActionButton(
+                        enabled = !unsupportedSingBoxRules,
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    customProxyRules = proxyRules,
+                                    customDirectRules = directRules,
+                                    customBlockRules = blockRules
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("保存自定义规则", fontWeight = FontWeight.SemiBold)
+                    }
+                    if (hasUnsavedDrafts) {
+                        GlassSecondaryButton(
+                            onClick = {
+                                onProxyRulesChange(settings.customProxyRules)
+                                onDirectRulesChange(settings.customDirectRules)
+                                onBlockRulesChange(settings.customBlockRules)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("撤销草稿", fontWeight = FontWeight.SemiBold)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("保存自定义规则", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -510,6 +564,7 @@ private fun RulesConfigTab(
             },
             isTesting = isTestingRule,
             hasUnsavedDrafts = hasUnsavedDrafts,
+            draftsAppliedToTest = settings.proxyCore == ProxyCore.XRAY,
             result = testResult,
             error = testError
         )
@@ -527,12 +582,14 @@ private fun DomainRouteTesterCard(
     onRunTest: (String) -> Unit,
     isTesting: Boolean,
     hasUnsavedDrafts: Boolean,
+    draftsAppliedToTest: Boolean,
     result: RouteMatchResult?,
     error: String?
 ) {
     val exampleDomains = remember { listOf("google.com", "baidu.com", "doubleclick.net") }
 
     LiquidGlassCard(
+        nodeTubeStyle = true,
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 24.dp,
         particleCount = 24,
@@ -557,6 +614,7 @@ private fun DomainRouteTesterCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 GlassTextField(
+                    denseParticles = true,
                     value = testInput,
                     onValueChange = onInputChange,
                     placeholder = "例如 google.com / 223.5.5.5 / ::1",
@@ -584,6 +642,7 @@ private fun DomainRouteTesterCard(
             ) {
                 exampleDomains.forEachIndexed { idx, domain ->
                     GlassSelectableChip(
+                        denseParticles = true,
                         label = domain,
                         selected = result?.normalizedTarget == domain,
                         cornerRadius = 10.dp,
@@ -597,7 +656,11 @@ private fun DomainRouteTesterCard(
 
             if (hasUnsavedDrafts) {
                 Text(
-                    text = "当前测试已纳入上方未保存的规则草稿，正式生效请点击「保存自定义规则」。",
+                    text = if (draftsAppliedToTest) {
+                        "当前测试已纳入上方未保存的规则草稿，正式生效请点击「保存自定义规则」。"
+                    } else {
+                        "sing-box 不支持自定义规则，本次测试未纳入上方草稿。"
+                    },
                     fontSize = 11.sp,
                     color = Color(0xFFFFD180)
                 )
@@ -740,37 +803,42 @@ private fun LogsConsoleTab(
             .navigationBarsPadding()
             .padding(bottom = 104.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ALL", "INFO", "WARN", "ERROR").forEachIndexed { idx, lvl ->
-                    GlassSelectableChip(
-                        label = lvl,
-                        selected = levelFilter == lvl,
-                        cornerRadius = 10.dp,
-                        seedOffsetSec = idx * 0.7f,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 6.dp,
-                        onClick = { levelFilter = lvl }
+        GlassTubeRow(minHeight = 53.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf("ALL", "INFO", "WARN", "ERROR").forEachIndexed { idx, lvl ->
+                        GlassSelectableChip(
+                            denseParticles = true,
+                            label = lvl,
+                            selected = levelFilter == lvl,
+                            cornerRadius = 10.dp,
+                            seedOffsetSec = idx * 0.7f,
+                            horizontalPadding = 7.dp,
+                            verticalPadding = 6.dp,
+                            onClick = { levelFilter = lvl }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlassSmallIconButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = "复制日志",
+                        onClick = onCopyLogs
+                    )
+                    GlassSmallIconButton(
+                        icon = Icons.Rounded.DeleteSweep,
+                        contentDescription = "清空日志",
+                        onClick = onClearLogs
                     )
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassSmallIconButton(
-                    icon = Icons.Rounded.ContentCopy,
-                    contentDescription = "复制日志",
-                    onClick = onCopyLogs
-                )
-                GlassSmallIconButton(
-                    icon = Icons.Rounded.DeleteSweep,
-                    contentDescription = "清空日志",
-                    onClick = onClearLogs
-                )
             }
         }
 
@@ -782,6 +850,7 @@ private fun LogsConsoleTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             GlassTextField(
+                denseParticles = true,
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = "搜索日志标签、内容或级别...",
@@ -847,7 +916,7 @@ private fun LogsConsoleTab(
                 GlassEmptyStateCard(
                     title = if (logs.isEmpty()) "暂无运行日志" else "未找到匹配日志",
                     subtitle = if (logs.isEmpty()) {
-                        "连接节点后将在此实时输出 Xray 内核与 TUN 隧道诊断信息。"
+                        "连接节点后将在此实时输出代理内核与 TUN 隧道诊断信息。"
                     } else {
                         "请调整日志级别筛选或搜索关键词。"
                     }
@@ -855,6 +924,7 @@ private fun LogsConsoleTab(
             }
         } else {
             LiquidGlassCard(
+                nodeTubeStyle = true,
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 20.dp,
                 particleCount = 26
@@ -968,6 +1038,7 @@ fun PerAppSelectorScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             GlassTextField(
+                denseParticles = true,
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "搜索应用名称或包名...",
@@ -976,6 +1047,7 @@ fun PerAppSelectorScreen(
                 modifier = Modifier.weight(1f)
             )
             GlassSelectableChip(
+                denseParticles = true,
                 label = "系统应用",
                 selected = showSystemApps,
                 onClick = { showSystemApps = !showSystemApps }
@@ -1011,6 +1083,7 @@ fun PerAppSelectorScreen(
                 itemsIndexed(filtered, key = { _, app -> app.packageName }) { idx, app ->
                     val checked = app.packageName in selectedPackages
                     LiquidGlassCard(
+                        nodeTubeStyle = true,
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 16.dp,
                         isActive = checked,
