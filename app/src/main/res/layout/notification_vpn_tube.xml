@@ -1,10 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 通知栏展开态胶囊：保持原有尺寸，视觉换成节点列表同款朴素玻璃胶囊风格与字号。
-     粒子层为 10 秒稀疏微粒动画（notif_tube_00..79，125ms 一帧）。 -->
+<!-- 展开态只绘制居中的实体玻璃胶囊；外层透明，高度随胶囊收紧。
+     粒子层为 10 秒循环（notif_tube_00..79，125ms 一帧）。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="115dp"
-    android:background="@drawable/bg_notif_node_fill">
+    android:layout_height="82dp">
+
+    <FrameLayout
+        android:id="@+id/notif_tube_capsule"
+        android:layout_width="match_parent"
+        android:layout_height="68dp"
+        android:layout_gravity="center"
+        android:layout_marginStart="30dp"
+        android:layout_marginEnd="30dp"
+        android:background="@drawable/bg_notif_node_fill"
+        android:clipToOutline="true"
+        android:outlineProvider="background">
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.65"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/notif_tube_23" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.45"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/notif_tube_57" />
 
     <ViewFlipper
         android:id="@+id/vf_tube"
@@ -505,10 +531,10 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="34dp"
-        android:paddingEnd="34dp">
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp">
 
         <ImageView
             android:id="@+id/iv_tube_logo"
@@ -519,13 +545,14 @@
             android:src="@drawable/ic_notif_tube_logo" />
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:orientation="vertical">
 
         <TextView
             android:id="@+id/tv_tube_node"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:includeFontPadding="false"
@@ -540,7 +567,7 @@
 
         <TextView
             android:id="@+id/tv_tube_speed"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
             android:ellipsize="end"
@@ -554,4 +581,5 @@
             android:textSize="9.5sp" />
         </LinearLayout>
     </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

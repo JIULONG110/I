@@ -1,9 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 折叠态轻量通知布局（严格 <= 64dp，节点列表同款朴素玻璃胶囊风格与字号） -->
+<!-- Android 11 及更早折叠态：透明容器中只绘制实体胶囊。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="64dp"
-    android:background="@drawable/bg_notif_node_fill">
+    android:layout_height="64dp">
+
+    <FrameLayout
+        android:id="@+id/notif_tube_capsule"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_gravity="center"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_notif_node_fill"
+        android:clipToOutline="true"
+        android:outlineProvider="background">
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.6"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/notif_tube_compact_04" />
 
     <ImageView
         android:id="@+id/iv_tube_bg"
@@ -71,4 +89,5 @@
                 android:textSize="9.5sp" />
         </LinearLayout>
     </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

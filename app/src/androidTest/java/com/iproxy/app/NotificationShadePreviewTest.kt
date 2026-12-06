@@ -13,6 +13,8 @@ import com.iproxy.app.service.IVpnService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.math.roundToInt
@@ -32,11 +34,27 @@ class NotificationShadePreviewTest {
 
         val compactDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 48f else 64f
         val expectedCompactH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, compactDp, dm).roundToInt()
-        val expectedExpandedH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 115f, dm).roundToInt()
+        val expectedExpandedH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 82f, dm).roundToInt()
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, compactView.layoutParams.width)
         assertEquals(expectedCompactH, compactView.layoutParams.height)
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, expandedView.layoutParams.width)
         assertEquals(expectedExpandedH, expandedView.layoutParams.height)
+        assertNull(compactView.background)
+        assertNull(expandedView.background)
+
+        val compactCapsule = compactView.findViewById<FrameLayout>(R.id.notif_tube_capsule)
+        val expandedCapsule = expandedView.findViewById<FrameLayout>(R.id.notif_tube_capsule)
+        assertNotNull(compactCapsule.background)
+        assertNotNull(expandedCapsule.background)
+        assertTrue(compactCapsule.clipToOutline)
+        assertTrue(expandedCapsule.clipToOutline)
+        val expectedCompactTubeH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 44f else 54f
+        assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, expectedCompactTubeH, dm).roundToInt(),
+            compactCapsule.layoutParams.height)
+        assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 68f, dm).roundToInt(),
+            expandedCapsule.layoutParams.height)
+        assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 30f, dm).roundToInt(),
+            (expandedCapsule.layoutParams as FrameLayout.LayoutParams).marginStart)
 
         val expectedNodePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, dm)
         val expectedSpeedPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9.5f, dm)
