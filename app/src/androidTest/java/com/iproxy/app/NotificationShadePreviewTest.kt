@@ -12,6 +12,7 @@ import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -110,8 +111,9 @@ class NotificationShadePreviewTest {
 
         // 1. Verify inflated notification layouts match exact sizes and node-list typography
         val inflater = LayoutInflater.from(context)
-        val compactView = inflater.inflate(R.layout.notification_vpn_tube_compact, null, false)
-        val expandedView = inflater.inflate(R.layout.notification_vpn_tube, null, false)
+        val rootParent = FrameLayout(context)
+        val compactView = inflater.inflate(R.layout.notification_vpn_tube_compact, rootParent, false)
+        val expandedView = inflater.inflate(R.layout.notification_vpn_tube, rootParent, false)
 
         val expectedCompactH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 64f, dm).roundToInt()
         val expectedExpandedH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 115f, dm).roundToInt()
@@ -191,33 +193,39 @@ class NotificationShadePreviewTest {
             if (toggle1 != null && !togRect1.isEmpty) {
                 runShellSync("input tap ${togRect1.centerX()} ${togRect1.centerY()}")
                 SystemClock.sleep(1500L)
-                val (row2, toggle2) = findOurNotificationRootAndToggle()
-                val rowRect2 = Rect().also { row2?.getBoundsInScreen(it) }
-                val togRect2 = Rect().also { toggle2?.getBoundsInScreen(it) }
-                log.append("=== STATE 2 ===\n")
-                log.append("row2=").append(rowRect2.toShortString())
-                    .append(" height=").append(rowRect2.height())
-                    .append(" toggleDesc=").append(toggle2?.contentDescription ?: "-")
-                    .append(" toggleBounds=").append(togRect2.toShortString()).append('\n')
-                dumpSubtree(row2, 0, log)
-                runShellSync("screencap -p /data/local/tmp/notif_shots/02_shade_state2.png")
-
-                // Make sure expanded state is captured with dynamic speed update as state 3 too
-                val updated = IVpnService.buildTubeNotification(
-                    context = context,
-                    nodeText = "台湾Y01 | IEPL | x2 专线高速节点",
-                    speedText = "↑ 128 KB/s   ↓ 2.45 MB/s · VPN",
-                    frameIndex = 42
-                )
-                manager.notify(IVpnService.TUBE_NOTIFICATION_ID, updated)
-                SystemClock.sleep(900L)
-                // Expand if currently collapsed (shorter than state 1)
-                if (rowRect2.height() < rowRect1.height() && !togRect2.isEmpty) {
-                    runShellSync("input tap ${togRect2.centerX()} ${togRect2.centerY()}")
-                    SystemClock.sleep(1200L)
-                }
-                runShellSync("screencap -p /data/local/tmp/notif_shots/03_shade_expanded_speed.png")
+            } else {
+                log.append("toggle1 not found via AccessibilityNodeInfo, trying gesture expand swipe\n")
+                runShellSync("uiautomator dump /data/local/tmp/notif_shots/uidump_state1.xml")
+                val w = dm.widthPixels
+                runShellSync("input swipe ${w / 2} 260 ${w / 2} 620 250")
+                SystemClock.sleep(1500L)
             }
+            val (row2, toggle2) = findOurNotificationRootAndToggle()
+            val rowRect2 = Rect().also { row2?.getBoundsInScreen(it) }
+            val togRect2 = Rect().also { toggle2?.getBoundsInScreen(it) }
+            log.append("=== STATE 2 ===\n")
+            log.append("row2=").append(rowRect2.toShortString())
+                .append(" height=").append(rowRect2.height())
+                .append(" toggleDesc=").append(toggle2?.contentDescription ?: "-")
+                .append(" toggleBounds=").append(togRect2.toShortString()).append('\n')
+            dumpSubtree(row2, 0, log)
+            runShellSync("screencap -p /data/local/tmp/notif_shots/02_shade_state2.png")
+
+            // Make sure expanded state is captured with dynamic speed update as state 3 too
+            val updated = IVpnService.buildTubeNotification(
+                context = context,
+                nodeText = "台湾Y01 | IEPL | x2 专线高速节点",
+                speedText = "↑ 128 KB/s   ↓ 2.45 MB/s · VPN",
+                frameIndex = 42
+            )
+            manager.notify(IVpnService.TUBE_NOTIFICATION_ID, updated)
+            SystemClock.sleep(900L)
+            // Expand if currently collapsed (shorter than state 1)
+            if (rowRect2.height() < rowRect1.height() && !togRect2.isEmpty) {
+                runShellSync("input tap ${togRect2.centerX()} ${togRect2.centerY()}")
+                SystemClock.sleep(1200L)
+            }
+            runShellSync("screencap -p /data/local/tmp/notif_shots/03_shade_expanded_speed.png")
 
             // Persist diagnostics inside /data/local/tmp/notif_shots/shade_info.txt
             val encoded = android.util.Base64.encodeToString(log.toString().toByteArray(), android.util.Base64.NO_WRAP)
