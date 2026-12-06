@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,7 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -119,6 +120,7 @@ import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassSelectableChip
 import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.GlassTextField
+import com.iproxy.app.ui.components.HorizontalNodeTube
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
@@ -522,7 +524,7 @@ fun NodesScreen(
                 contentPadding = PaddingValues(top = 6.dp, bottom = 126.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(filteredNodes, key = { _, node -> node.id }) { idx, node ->
+                items(filteredNodes, key = { node -> node.id }) { node ->
                     val isSelected = node.id == selectedNodeId
                     val isTestingBw = node.id == bandwidthTestingNodeId
                     NodeItemCard(
@@ -530,7 +532,6 @@ fun NodesScreen(
                         isSelected = isSelected,
                         isTestingBandwidth = isTestingBw,
                         liveBandwidthMbps = if (isTestingBw) liveBandwidthMbps else null,
-                        seedOffsetSec = idx * 0.45f,
                         onSelect = { onSelectNode(node.id) },
                         onMeasure = { onMeasureSingle(node.id) },
                         onMeasureBandwidth = { onMeasureNodeBandwidth(node.id) },
@@ -1022,7 +1023,6 @@ private fun NodeItemCard(
     isSelected: Boolean,
     isTestingBandwidth: Boolean,
     liveBandwidthMbps: Double?,
-    seedOffsetSec: Float,
     onSelect: () -> Unit,
     onMeasure: () -> Unit,
     onMeasureBandwidth: () -> Unit,
@@ -1032,141 +1032,135 @@ private fun NodeItemCard(
     onDelete: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
-    LiquidGlassCard(
+    HorizontalNodeTube(
+        nodeId = node.id,
+        selected = isSelected,
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 21.dp,
-        elevated = isSelected,
-        isActive = isSelected,
-        accentBorder = if (isSelected) Color(0xEB9F5EFF) else null,
-        seedOffsetSec = seedOffsetSec,
         onClick = onSelect
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 430.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 36.dp, vertical = 13.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .drawBehind {
-                            drawGlassCapsule3D(
-                                cornerRadiusDp = 11.dp,
-                                active = isSelected,
-                                innerBevelInsetDp = 1.5.dp
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BlueConstellationParticlesCanvas(
-                        reduceMotion = reduceMotion,
-                        densityMultiplier = 0.95f,
-                        intensity = if (isSelected) 1.12f else 0.78f,
-                        radiusScale = 0.62f,
-                        modifier = Modifier.matchParentSize()
-                    )
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "已选中",
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = node.name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ProtoTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .drawBehind {
+                                drawGlassCapsule3D(
+                                    cornerRadiusDp = 11.dp,
+                                    active = isSelected,
+                                    innerBevelInsetDp = 1.5.dp
+                                )
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .drawBehind {
-                                    drawGlassCapsule3D(
-                                        cornerRadiusDp = 8.dp,
-                                        active = false,
-                                        innerBevelInsetDp = 1.dp
-                                    )
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = node.badgeText(),
-                                fontSize = 11.sp,
-                                color = Color(0xFFD9CFFF)
+                        BlueConstellationParticlesCanvas(
+                            reduceMotion = reduceMotion,
+                            densityMultiplier = 0.95f,
+                            intensity = if (isSelected) 1.12f else 0.78f,
+                            radiusScale = 0.62f,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "已选中",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = node.displayAddressSummary(),
-                            fontSize = 11.sp,
-                            color = Color(0xFFA99FD2),
+                            text = node.name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ProtoTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        LatencyBadge(latencyMs = node.latencyMs)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .drawBehind {
+                                        drawGlassCapsule3D(
+                                            cornerRadiusDp = 8.dp,
+                                            active = false,
+                                            innerBevelInsetDp = 1.dp
+                                        )
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = node.badgeText(),
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFD9CFFF)
+                                )
+                            }
+                            Text(
+                                text = node.displayAddressSummary(),
+                                fontSize = 11.sp,
+                                color = Color(0xFFA99FD2),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            LatencyBadge(latencyMs = node.latencyMs)
+                        }
+                    }
+                    if (!compact) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
                     }
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    GlassSmallIconButton(
-                        icon = Icons.Rounded.Speed,
-                        contentDescription = "测速",
-                        sizeDp = 30.dp,
-                        cornerRadius = 9.dp,
-                        onClick = onMeasure
-                    )
-                    GlassSmallIconButton(
-                        icon = Icons.Rounded.QrCode2,
-                        contentDescription = "分享 / 二维码",
-                        sizeDp = 30.dp,
-                        cornerRadius = 9.dp,
-                        onClick = onShareQr
-                    )
-                    GlassSmallIconButton(
-                        icon = Icons.Rounded.Edit,
-                        contentDescription = "编辑",
-                        sizeDp = 30.dp,
-                        cornerRadius = 9.dp,
-                        onClick = onEdit
-                    )
-                    GlassSmallIconButton(
-                        icon = Icons.Rounded.Delete,
-                        contentDescription = "删除",
-                        sizeDp = 30.dp,
-                        cornerRadius = 9.dp,
-                        onClick = onDelete
+                if (compact) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(modifier = Modifier.padding(start = 32.dp)) {
+                    BandwidthActionPill(
+                        bandwidthMbps = node.bandwidthMbps,
+                        bandwidthTestedAt = node.bandwidthTestedAt,
+                        isTesting = isTestingBandwidth,
+                        liveMbps = liveBandwidthMbps,
+                        onStartTest = onMeasureBandwidth,
+                        onCancelTest = onCancelBandwidth
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Box(modifier = Modifier.padding(start = 32.dp)) {
-                BandwidthActionPill(
-                    bandwidthMbps = node.bandwidthMbps,
-                    bandwidthTestedAt = node.bandwidthTestedAt,
-                    isTesting = isTestingBandwidth,
-                    liveMbps = liveBandwidthMbps,
-                    onStartTest = onMeasureBandwidth,
-                    onCancelTest = onCancelBandwidth
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun NodeCardActions(
+    onMeasure: () -> Unit,
+    onShareQr: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onMeasure)
+        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onShareQr)
+        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onEdit)
+        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onDelete)
     }
 }
 

@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,6 +87,7 @@ import com.iproxy.app.ui.components.GlassEmptyStateCard
 import com.iproxy.app.ui.components.GlassLoadingBar
 import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassSmallIconButton
+import com.iproxy.app.ui.components.HorizontalNodeTube
 import com.iproxy.app.ui.components.LiquidGlassCard
 import com.iproxy.app.ui.components.ProtoAccentSky
 import com.iproxy.app.ui.components.ProtoDividerBlue
@@ -839,123 +842,45 @@ private fun NodeSelectorBottomSheet(
                             Spacer(modifier = Modifier.height(12.dp))
                         }
 
-                        Column(
+                        LazyColumn(
                             modifier = Modifier
-                                .weight(1f, fill = false)
-                                .verticalScroll(rememberScrollState()),
+                                .fillMaxWidth()
+                                .weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (nodes.isEmpty()) {
-                                GlassEmptyStateCard(
-                                    title = "暂无可用节点",
-                                    subtitle = "您可以从剪贴板导入分享链接、扫描二维码或添加订阅链接。"
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            GlassSecondaryButton(
-                                            onClick = onImportClipboard,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(Icons.Rounded.ContentPasteGo, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("从剪贴板导入")
-                                        }
-                                        GlassSecondaryButton(
-                                            onClick = onOpenQrScan,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(Icons.Rounded.QrCodeScanner, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("扫描二维码导入")
-                                        }
-                                        GlassSecondaryButton(
-                                            onClick = onOpenAddSub,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(Icons.Rounded.AddLink, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("添加订阅链接")
+                                item {
+                                    GlassEmptyStateCard(
+                                        title = "暂无可用节点",
+                                        subtitle = "您可以从剪贴板导入分享链接、扫描二维码或添加订阅链接。"
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            GlassSecondaryButton(onClick = onImportClipboard, modifier = Modifier.fillMaxWidth()) {
+                                                Icon(Icons.Rounded.ContentPasteGo, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("从剪贴板导入")
+                                            }
+                                            GlassSecondaryButton(onClick = onOpenQrScan, modifier = Modifier.fillMaxWidth()) {
+                                                Icon(Icons.Rounded.QrCodeScanner, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("扫描二维码导入")
+                                            }
+                                            GlassSecondaryButton(onClick = onOpenAddSub, modifier = Modifier.fillMaxWidth()) {
+                                                Icon(Icons.Rounded.AddLink, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("添加订阅链接")
+                                            }
                                         }
                                     }
                                 }
                             } else {
-                                nodes.forEachIndexed { idx, node ->
-                                    val active = node.id == selectedNodeId
-                                    LiquidGlassCard(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        cornerRadius = 21.dp,
-                                        isActive = active,
-                                        accentBorder = if (active) Color(0xEB9F5EFF) else null,
-                                        seedOffsetSec = idx * 0.6f,
+                                items(nodes, key = { it.id }) { node ->
+                                    SelectorNodeTube(
+                                        node = node,
+                                        selected = node.id == selectedNodeId,
+                                        reduceMotion = reduceMotion,
                                         onClick = { onSelectNode(node.id) }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(15.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = node.name,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = ProtoTextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Spacer(modifier = Modifier.height(5.dp))
-                                                val pingText = when {
-                                                    node.latencyMs == null -> "未测速"
-                                                    node.latencyMs <= 0L -> "超时"
-                                                    else -> "${node.latencyMs} ms"
-                                                }
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "${node.badgeText()} · ${node.displayAddressSummary()} · $pingText",
-                                                        fontSize = 12.sp,
-                                                        color = Color(0xFFA99FD2),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .drawBehind {
-                                                        drawGlassCapsule3D(
-                                                            cornerRadiusDp = 11.dp,
-                                                            active = active,
-                                                            innerBevelInsetDp = 1.5.dp
-                                                        )
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                BlueConstellationParticlesCanvas(
-                                                    reduceMotion = reduceMotion,
-                                                    densityMultiplier = 0.95f,
-                                                    intensity = if (active) 1.12f else 0.78f,
-                                                    radiusScale = 0.62f,
-                                                    modifier = Modifier.matchParentSize()
-                                                )
-                                                if (active) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = "已选中",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
@@ -970,6 +895,85 @@ private fun NodeSelectorBottomSheet(
                             Text("管理全部节点与订阅", fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectorNodeTube(
+    node: ServerNode,
+    selected: Boolean,
+    reduceMotion: Boolean,
+    onClick: () -> Unit
+) {
+    HorizontalNodeTube(
+        nodeId = node.id,
+        selected = selected,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 82.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ProtoTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                val latency = when {
+                    node.latencyMs == null -> "未测速"
+                    node.latencyMs <= 0L -> "超时"
+                    else -> "${node.latencyMs} ms"
+                }
+                Text(
+                    text = "${node.badgeText()} · ${node.displayAddressSummary()} · $latency",
+                    fontSize = 12.sp,
+                    color = Color(0xFFC2B7E8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        drawGlassCapsule3D(
+                            cornerRadiusDp = 11.dp,
+                            active = selected,
+                            innerBevelInsetDp = 1.5.dp
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                BlueConstellationParticlesCanvas(
+                    reduceMotion = reduceMotion,
+                    densityMultiplier = 0.95f,
+                    intensity = if (selected) 1.12f else 0.78f,
+                    radiusScale = 0.62f,
+                    modifier = Modifier.matchParentSize()
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "已选中",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

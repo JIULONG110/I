@@ -143,6 +143,9 @@ internal object RisingTubeParticleField {
     private const val TRACK_BOTTOM_START = 1.08f
     private const val DEFAULT_SNAPSHOT_SEC = 2.6f
 
+    /** 竖向粒子的上升位置映射为横向试管从左到右的行进位置。 */
+    fun horizontalProgressFromRise(normY: Float): Float = 1f - normY
+
     // 6 秒预览视频参考尺度：主竖直玻璃试管 580 颗细粒子 + 78 颗较大流光粒子
     const val HERO_FINE_COUNT = 580
     const val HERO_LARGE_COUNT = 78
@@ -518,6 +521,8 @@ internal fun rememberParticleAnimationClockState(reduceMotion: Boolean): State<F
 /**
  * 零分配绘制玻璃容器内部快速向上冲的紫/洋红/电蓝/粉白/青色粒子与流光尾迹，严格绘制在容器范围内。
  */
+internal enum class ParticleFlowAxis { VERTICAL, HORIZONTAL }
+
 internal fun DrawScope.drawRisingPlasmaParticles(
     elapsedSec: Float,
     reduceMotion: Boolean,
@@ -527,7 +532,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     timeOffsetSec: Float = 0f,
     intensity: Float = 1f,
     radiusScale: Float = 1f,
-    columnConcentrated: Boolean? = null
+    columnConcentrated: Boolean? = null,
+    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL
 ) {
     val w = size.width
     val h = size.height
@@ -543,19 +549,21 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         reduceMotion = reduceMotion
     )
 
-    val useColumn = columnConcentrated ?: (h > w * 1.35f)
+    val horizontal = flowAxis == ParticleFlowAxis.HORIZONTAL
+    val useColumn = columnConcentrated ?: (horizontal || h > w * 1.35f)
     // 矮控件维持真实快速向上冲的体感线速度，高试管则匹配 ~6s 预览视频的全高穿越流速
     val ySpeedScale = if (isHeroTube) {
         1.0f
     } else {
-        (referenceHeightDp / hDp.coerceAtLeast(18f)).coerceIn(0.85f, 2.8f)
+        (referenceHeightDp / (if (horizontal) wDp else hDp).coerceAtLeast(18f)).coerceIn(0.85f, 2.8f)
     }
     val safeIntensity = intensity.coerceIn(0.18f, 1.35f)
     val fineSpecs = RisingTubeParticleField.fineSpecs
     val largeSpecs = RisingTubeParticleField.largeSpecs
 
     // 1. 底部上涌发射池内晕（在容器底部内腔形成紫色/洋红/电蓝聚焦光渊，激发粒子上冲质感）
-    val plumeRadius = (if (useColumn) w * 0.78f else min(w * 0.45f, h * 1.45f)).coerceAtLeast(8f)
+    val plumeRadius = (if (horizontal) h * 1.4f else if (useColumn) w * 0.78f else min(w * 0.45f, h * 1.45f)).coerceAtLeast(8f)
+    val plumeCenter = if (horizontal) Offset(w * 0.10f, h * 0.5f) else Offset(w * 0.5f, h * 0.90f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -563,11 +571,11 @@ internal fun DrawScope.drawRisingPlasmaParticles(
                 Color(0xFF1D6DFF).copy(alpha = (0.20f * safeIntensity).coerceAtMost(0.32f)),
                 Color.Transparent
             ),
-            center = Offset(w * 0.5f, h * 0.90f),
+            center = plumeCenter,
             radius = plumeRadius
         ),
         radius = plumeRadius,
-        center = Offset(w * 0.5f, h * 0.90f)
+        center = plumeCenter
     )
 
     // 2. 较大流光景深粒子（78 颗或按容器面积等比例缩减，含流光尾迹 + 饱和外晕 + 粉白/青高光核）
@@ -584,8 +592,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             if (rawAlpha <= 0.02f) return@sampleSpecValues
 
             val alpha = (rawAlpha * safeIntensity).coerceIn(0f, 1f)
-            val cx = nx * w
-            val cy = ny * h
+            val cx = (if (horizontal) RisingTubeParticleField.horizontalProgressFromRise(ny) else nx) * w
+            val cy = (if (horizontal) nx else ny) * h
             val pos = Offset(cx, cy)
             val rPx = spec.radiusDp.dp.toPx() * radiusScale
             val plasma = spec.plasmaColor
@@ -594,13 +602,13 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             // 柔和上冲星尾（安全钳制，避免矮控件高度下限大于上限触发 coerceIn IllegalArgumentException）
             val tailPx = RisingTubeParticleField.safeLargeTailPx(
                 trailFactor = spec.trailFactor,
-                containerHeightPx = h,
+                containerHeightPx = if (horizontal) w else h,
                 speedY = spec.speedY,
                 radiusPx = rPx
             )
             drawLine(
                 color = plasma.copy(alpha = (alpha * 0.26f).coerceAtMost(0.36f)),
-                start = Offset(cx, cy + tailPx),
+                start = if (horizontal) Offset(cx - tailPx, cy) else Offset(cx, cy + tailPx),
                 end = pos,
                 strokeWidth = (rPx * 0.85f).coerceAtLeast(1.0f),
                 cap = StrokeCap.Round
@@ -641,8 +649,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             if (rawAlpha <= 0.03f) return@sampleSpecValues
 
             val alpha = (rawAlpha * safeIntensity).coerceIn(0f, 1f)
-            val cx = nx * w
-            val cy = ny * h
+            val cx = (if (horizontal) RisingTubeParticleField.horizontalProgressFromRise(ny) else nx) * w
+            val cy = (if (horizontal) nx else ny) * h
             val pos = Offset(cx, cy)
             val rPx = spec.radiusDp.dp.toPx() * radiusScale
             val plasma = spec.plasmaColor
@@ -650,12 +658,12 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             if (spec.trailFactor > 0.009f) {
                 val tailLen = RisingTubeParticleField.safeFineTailPx(
                     trailFactor = spec.trailFactor,
-                    containerHeightPx = h,
+                    containerHeightPx = if (horizontal) w else h,
                     speedY = spec.speedY
                 )
                 drawLine(
                     color = plasma.copy(alpha = (alpha * 0.56f).coerceAtMost(0.70f)),
-                    start = Offset(cx, cy + tailLen),
+                    start = if (horizontal) Offset(cx - tailLen, cy) else Offset(cx, cy + tailLen),
                     end = pos,
                     strokeWidth = (rPx * 1.35f).coerceAtLeast(0.9f),
                     cap = StrokeCap.Round
@@ -802,7 +810,8 @@ internal fun BlueConstellationParticlesCanvas(
     radiusScale: Float = 1f,
     isHeroTube: Boolean = false,
     densityMultiplier: Float? = null,
-    columnConcentrated: Boolean? = null
+    columnConcentrated: Boolean? = null,
+    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL
 ) {
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
     val effectiveDensityMultiplier = densityMultiplier ?: when {
@@ -826,7 +835,8 @@ internal fun BlueConstellationParticlesCanvas(
             timeOffsetSec = timeOffsetSec,
             intensity = intensity,
             radiusScale = radiusScale,
-            columnConcentrated = columnConcentrated
+            columnConcentrated = columnConcentrated,
+            flowAxis = flowAxis
         )
     }
 }

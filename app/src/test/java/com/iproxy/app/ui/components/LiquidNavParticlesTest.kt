@@ -88,6 +88,25 @@ class LiquidNavParticlesTest {
     }
 
     @Test
+    fun `horizontal tube particles advance rapidly from left to right`() {
+        val specs = RisingTubeParticleField.fineSpecs
+        var rightward = 0
+        specs.forEach { spec ->
+            var startX = 0f
+            var nextX = 0f
+            RisingTubeParticleField.sampleSpecValues(spec, 0f, 0f, 1f, true) { _, ny, _ ->
+                startX = RisingTubeParticleField.horizontalProgressFromRise(ny)
+            }
+            RisingTubeParticleField.sampleSpecValues(spec, 0.25f, 0f, 1f, true) { _, ny, _ ->
+                nextX = RisingTubeParticleField.horizontalProgressFromRise(ny)
+            }
+            assertTrue(startX in -0.1f..1.1f && nextX in -0.1f..1.1f)
+            if (nextX > startX) rightward++
+        }
+        assertTrue(rightward > specs.size * 0.70, "Expected rightward movement: $rightward/${specs.size}")
+    }
+
+    @Test
     fun `particle counts scale proportionally by container area without stuffing small controls`() {
         val hero = RisingTubeParticleField.scaleParticleCounts(84f, 252f, isHeroTube = true)
         assertEquals(580, hero.fineCount)

@@ -1,0 +1,112 @@
+package com.iproxy.app.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+
+/** 节点选择与管理共用的横向实体玻璃试管；内容与点击操作留在上层。 */
+@Composable
+internal fun HorizontalNodeTube(
+    nodeId: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val reduceMotion = rememberReduceMotionState()
+    val seedOffsetSec = ((nodeId.hashCode() and Int.MAX_VALUE) % 600) / 100f
+
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .drawBehind {
+                drawGlassCapsule3D(
+                    cornerRadiusDp = 999.dp,
+                    active = selected,
+                    elevated = selected,
+                    accentBorder = if (selected) Color(0xEB9F5EFF) else null,
+                    innerBevelInsetDp = 4.dp
+                )
+            }
+            .clickable(onClick = onClick)
+    ) {
+        BlueConstellationParticlesCanvas(
+            reduceMotion = reduceMotion,
+            flowAxis = ParticleFlowAxis.HORIZONTAL,
+            densityMultiplier = 0.13f,
+            timeOffsetSec = seedOffsetSec,
+            intensity = if (selected) 0.95f else 0.76f,
+            radiusScale = 0.78f,
+            modifier = Modifier.matchParentSize()
+        )
+
+        // 内腔遮光让名称与数字保持清楚；端部弧光和双层管壁叠在粒子上方。
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+            val radius = h * 0.5f
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0f to Color(0x4405091C),
+                    0.5f to Color(0x32040919),
+                    1f to Color(0x4405091C)
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0x2676DFFF), Color.Transparent),
+                    center = Offset(radius * 0.45f, radius),
+                    radius = radius * 0.95f
+                ),
+                radius = radius * 0.95f,
+                center = Offset(radius * 0.45f, radius)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0x249D5EFF), Color.Transparent),
+                    center = Offset(w - radius * 0.45f, radius),
+                    radius = radius * 0.95f
+                ),
+                radius = radius * 0.95f,
+                center = Offset(w - radius * 0.45f, radius)
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    listOf(Color(0xB8EBE7FF), Color(0x3859DFFF), Color(0x786E52E8))
+                ),
+                cornerRadius = CornerRadius(radius),
+                style = Stroke(width = 1.3.dp.toPx())
+            )
+            val inset = 4.dp.toPx()
+            if (w > inset * 2f && h > inset * 2f) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0x69FFFFFF), Color(0x164BE8FF), Color(0x4462A9FF))
+                    ),
+                    topLeft = Offset(inset, inset),
+                    size = Size(w - inset * 2f, h - inset * 2f),
+                    cornerRadius = CornerRadius(radius - inset),
+                    style = Stroke(width = 0.9.dp.toPx())
+                )
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
