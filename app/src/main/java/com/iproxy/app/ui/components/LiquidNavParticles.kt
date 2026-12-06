@@ -6,6 +6,8 @@ import android.content.Context
 import android.provider.Settings
 import android.view.Choreographer
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -19,24 +21,33 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -291,6 +302,7 @@ internal object RisingTubeParticleField {
         ySpeedScale: Float,
         columnConcentrated: Boolean,
         spreadFraction: Float = 0.88f,
+        fullEdgeSpread: Boolean = false,
         onSample: (normX: Float, normY: Float, alpha: Float) -> Unit
     ) {
         val t = elapsedSec + timeOffsetSec
@@ -298,19 +310,27 @@ internal object RisingTubeParticleField {
         val wrapped = ((travel % TRACK_HEIGHT) + TRACK_HEIGHT) % TRACK_HEIGHT
         val normY = TRACK_BOTTOM_START - wrapped // 从 1.08 (底部) 迅速向上冲向 -0.08 (顶部)
 
-        // 底部发射加速感与顶部圆头平滑隐退
-        val edgeFade = smoothstep(1.06f, 0.90f, normY) * smoothstep(-0.06f, 0.10f, normY)
-        val wave = spec.swayAmp * sin(TWO_PI * (normY * spec.swayFreq + t * 0.38f) + spec.driftPhase)
-        val normX = if (columnConcentrated) {
-            // 竖直试管形态：75% 汇聚于饱满高速流光柱，25% 贴近内玻璃壁流动
-            val colX = 0.50f + spec.radialBias * 0.64f + wave
-            val rimBiasX = 0.10f + 0.80f * spec.baseX + wave * 0.5f
-            val blend = if (abs(spec.radialBias) > 0.36f) 0.45f else 0.92f
-            (colX * blend + rimBiasX * (1f - blend)).coerceIn(0.06f, 0.94f)
+        // 底部发射加速感与顶部圆头平滑隐退；全边铺满模式下将衰减区推至最外端圆弧内
+        val edgeFade = if (fullEdgeSpread) {
+            smoothstep(1.06f, 0.99f, normY) * smoothstep(-0.06f, 0.01f, normY)
         } else {
-            val halfSpan = (spreadFraction * 0.5f).coerceIn(0.25f, 0.47f)
-            val centered = 0.5f + (spec.baseX - 0.5f) * (halfSpan * 2f) + wave
-            centered.coerceIn(0.04f, 0.96f)
+            smoothstep(1.06f, 0.90f, normY) * smoothstep(-0.06f, 0.10f, normY)
+        }
+        val wave = spec.swayAmp * sin(TWO_PI * (normY * spec.swayFreq + t * 0.38f) + spec.driftPhase)
+        val normX = when {
+            fullEdgeSpread -> (spec.baseX + wave * 0.45f).coerceIn(0.008f, 0.992f)
+            columnConcentrated -> {
+                // 竖直试管形态：75% 汇聚于饱满高速流光柱，25% 贴近内玻璃壁流动
+                val colX = 0.50f + spec.radialBias * 0.64f + wave
+                val rimBiasX = 0.10f + 0.80f * spec.baseX + wave * 0.5f
+                val blend = if (abs(spec.radialBias) > 0.36f) 0.45f else 0.92f
+                (colX * blend + rimBiasX * (1f - blend)).coerceIn(0.06f, 0.94f)
+            }
+            else -> {
+                val halfSpan = (spreadFraction * 0.5f).coerceIn(0.25f, 0.47f)
+                val centered = 0.5f + (spec.baseX - 0.5f) * (halfSpan * 2f) + wave
+                centered.coerceIn(0.04f, 0.96f)
+            }
         }
 
         val twinkle = 0.72f + 0.28f * sin(TWO_PI * spec.twinkleFreq * t + spec.twinklePhase)
@@ -324,7 +344,8 @@ internal object RisingTubeParticleField {
         timeOffsetSec: Float,
         ySpeedScale: Float,
         columnConcentrated: Boolean,
-        spreadFraction: Float = 0.88f
+        spreadFraction: Float = 0.88f,
+        fullEdgeSpread: Boolean = false
     ): Triple<Float, Float, Float> {
         var rx = 0f
         var ry = 0f
@@ -335,7 +356,8 @@ internal object RisingTubeParticleField {
             timeOffsetSec = timeOffsetSec,
             ySpeedScale = ySpeedScale,
             columnConcentrated = columnConcentrated,
-            spreadFraction = spreadFraction
+            spreadFraction = spreadFraction,
+            fullEdgeSpread = fullEdgeSpread
         ) { normX, normY, alpha ->
             rx = normX
             ry = normY
@@ -572,7 +594,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     columnConcentrated: Boolean? = null,
     flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL,
     denseParticles: Boolean = false,
-    denseBatch: DenseParticleBatch? = null
+    denseBatch: DenseParticleBatch? = null,
+    fullEdgeFill: Boolean = denseParticles
 ) {
     val w = size.width
     val h = size.height
@@ -589,7 +612,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     )
 
     val horizontal = denseParticles || flowAxis == ParticleFlowAxis.HORIZONTAL
-    val useColumn = columnConcentrated ?: (horizontal || h > w * 1.35f)
+    val useFullEdge = horizontal && fullEdgeFill
+    val useColumn = if (useFullEdge) false else (columnConcentrated ?: (horizontal || h > w * 1.35f))
     // 矮控件维持真实快速向上冲的体感线速度，高试管则匹配 ~6s 预览视频的全高穿越流速
     val ySpeedScale = if (isHeroTube) {
         1.0f
@@ -600,8 +624,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     val fineSpecs = RisingTubeParticleField.fineSpecs
     val largeSpecs = RisingTubeParticleField.largeSpecs
 
-    // 1. 底部上涌发射池内晕（在容器底部内腔形成紫色/洋红/电蓝聚焦光渊，激发粒子上冲质感）
-    val plumeRadius = (if (horizontal) h * 1.4f else if (useColumn) w * 0.78f else min(w * 0.45f, h * 1.45f)).coerceAtLeast(8f)
+    // 1. 底部上涌发射池内晕（全边铺满模式直抵四周与左右两端圆弧内侧，无 12%/8% 上下断层）
+    val plumeRadius = (if (horizontal) max(h * 1.45f, w * 0.35f) else if (useColumn) w * 0.78f else min(w * 0.45f, h * 1.45f)).coerceAtLeast(8f)
     val plumeCenter = if (horizontal) Offset(w * 0.10f, h * 0.5f) else Offset(w * 0.5f, h * 0.90f)
     drawCircle(
         brush = Brush.radialGradient(
@@ -617,16 +641,60 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         center = plumeCenter
     )
 
-    if (denseParticles) {
-        // Continuous coloured volume behind the bright grain, inspired by the vertical video.
+    if (useFullEdge) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.0f to Color(0x4A1D2470),
+                0.5f to Color(0x64442092),
+                1.0f to Color(0x4A1B276E)
+            ),
+            size = size
+        )
+        for (i in 0..2) {
+            val center = Offset(w * (0.18f + i * 0.32f), h * 0.50f)
+            val ovalRadius = max(w * 0.40f, h * 0.85f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        if (i == 1) Color(0x9A9F2CFF) else Color(0x803375EF),
+                        Color(0x302944B8),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = ovalRadius
+                ),
+                topLeft = Offset(center.x - ovalRadius, -h * 0.22f),
+                size = Size(ovalRadius * 2f, h * 1.44f)
+            )
+        }
+        val capRadius = (h * 0.88f).coerceAtLeast(8f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0x483882FF), Color(0x1E7C3BFF), Color.Transparent),
+                center = Offset(h * 0.32f, h * 0.5f),
+                radius = capRadius
+            ),
+            radius = capRadius,
+            center = Offset(h * 0.32f, h * 0.5f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0x489F48FF), Color(0x1E2D7EFF), Color.Transparent),
+                center = Offset(w - h * 0.32f, h * 0.5f),
+                radius = capRadius
+            ),
+            radius = capRadius,
+            center = Offset(w - h * 0.32f, h * 0.5f)
+        )
+    } else if (denseParticles) {
         for (i in 0..2) {
             val center = Offset(w * (0.22f + i * 0.28f), h * 0.52f)
             drawOval(
                 brush = Brush.radialGradient(listOf(
                     (if (i == 1) Color(0x9A9F2CFF) else Color(0x783375EF)), Color.Transparent
                 ), center, w * 0.34f),
-                topLeft = Offset(center.x - w * 0.34f, h * 0.12f),
-                size = Size(w * 0.68f, h * 0.80f)
+                topLeft = Offset(center.x - w * 0.34f, -h * 0.12f),
+                size = Size(w * 0.68f, h * 1.24f)
             )
         }
     }
@@ -640,7 +708,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             elapsedSec = elapsedSec,
             timeOffsetSec = timeOffsetSec,
             ySpeedScale = ySpeedScale,
-            columnConcentrated = useColumn
+            columnConcentrated = useColumn,
+            fullEdgeSpread = useFullEdge
         ) { nx, ny, rawAlpha ->
             if (rawAlpha <= 0.02f) return@sampleSpecValues
 
@@ -692,8 +761,15 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         denseBatch.reset()
         for (i in 0 until counts.fineCount) {
             val spec = fineSpecs[i]
-            RisingTubeParticleField.sampleSpecValues(spec, elapsedSec, timeOffsetSec, ySpeedScale, true) { nx, ny, alpha ->
-                if (alpha > 0.12f) denseBatch.add(spec.hueMix, (1f - ny) * w, nx * h)
+            RisingTubeParticleField.sampleSpecValues(
+                spec = spec,
+                elapsedSec = elapsedSec,
+                timeOffsetSec = timeOffsetSec,
+                ySpeedScale = ySpeedScale,
+                columnConcentrated = !useFullEdge,
+                fullEdgeSpread = useFullEdge
+            ) { nx, ny, alpha ->
+                if (alpha > 0.04f) denseBatch.add(spec.hueMix, (1f - ny) * w, nx * h)
             }
         }
         denseBatch.draw(this)
@@ -709,7 +785,8 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             elapsedSec = elapsedSec,
             timeOffsetSec = timeOffsetSec,
             ySpeedScale = ySpeedScale,
-            columnConcentrated = useColumn
+            columnConcentrated = useColumn,
+            fullEdgeSpread = useFullEdge
         ) { nx, ny, rawAlpha ->
             if (rawAlpha <= 0.03f) return@sampleSpecValues
 
@@ -754,6 +831,185 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             }
         }
     }
+}
+
+/**
+ * 与外层胶囊共享同一圆角公式并向内缩进 [inset]，用于将背景与粒子严丝合缝裁剪到边框内侧。
+ */
+internal fun outerCapsuleShape(cornerRadius: Dp): Shape =
+    if (cornerRadius >= 999.dp) CircleShape else RoundedCornerShape(cornerRadius)
+
+internal fun insetCapsuleShape(cornerRadius: Dp, inset: Dp): Shape = object : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        val i = with(density) { inset.toPx() }.coerceIn(0f, min(w, h) * 0.25f)
+        val rawR = if (cornerRadius >= 999.dp) {
+            min(w, h) * 0.5f
+        } else {
+            with(density) { cornerRadius.toPx() }.coerceAtMost(min(w, h) * 0.5f)
+        }
+        val innerR = (rawR - i).coerceAtLeast(0f)
+        val rr = RoundRect(
+            rect = Rect(i, i, (w - i).coerceAtLeast(i), (h - i).coerceAtLeast(i)),
+            cornerRadius = CornerRadius(innerR, innerR)
+        )
+        return Outline.Rounded(rr)
+    }
+}
+
+internal fun DrawScope.capsuleOuterRadiusPx(cornerRadiusDp: Dp): Float =
+    if (cornerRadiusDp >= 999.dp) {
+        min(size.width, size.height) * 0.5f
+    } else {
+        cornerRadiusDp.toPx().coerceAtMost(min(size.width, size.height) * 0.5f)
+    }
+
+internal fun DrawScope.capsuleRoundRectPath(insetPx: Float, outerRadiusPx: Float): Path {
+    val w = size.width
+    val h = size.height
+    val i = insetPx.coerceIn(0f, min(w, h) * 0.25f)
+    val r = (outerRadiusPx - i).coerceAtLeast(0f)
+    return Path().apply {
+        addRoundRect(
+            RoundRect(
+                rect = Rect(i, i, (w - i).coerceAtLeast(i), (h - i).coerceAtLeast(i)),
+                cornerRadius = CornerRadius(r, r)
+            )
+        )
+    }
+}
+
+internal fun DrawScope.drawGlassCapsuleFill(
+    cornerRadiusDp: Dp,
+    active: Boolean,
+    elevated: Boolean = false,
+    darkness: Float = 1f,
+    borderWidthDp: Dp = if (active) 1.3.dp else 1.1.dp
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val outerR = capsuleOuterRadiusPx(cornerRadiusDp)
+    val borderW = borderWidthDp.toPx()
+    val baseInset = (borderW * 0.5f).coerceAtMost(min(w, h) * 0.2f)
+    val baseR = (outerR - baseInset).coerceAtLeast(0f)
+
+    val fillBrush = if (active) {
+        Brush.linearGradient(
+            0.0f to DarkNavPalette.GlassActiveTop,
+            0.52f to DarkNavPalette.GlassActiveMid,
+            1.0f to DarkNavPalette.GlassActiveBottom
+        )
+    } else {
+        Brush.linearGradient(
+            0.0f to if (elevated) Color(0xF7141129) else DarkNavPalette.GlassIdleTop,
+            0.55f to DarkNavPalette.GlassIdleMid,
+            1.0f to DarkNavPalette.GlassIdleBottom
+        )
+    }
+    drawRoundRect(
+        brush = fillBrush,
+        topLeft = Offset(baseInset, baseInset),
+        size = Size((w - baseInset * 2f).coerceAtLeast(0f), (h - baseInset * 2f).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius(baseR, baseR)
+    )
+
+    clipPath(capsuleRoundRectPath(insetPx = borderW, outerRadiusPx = outerR)) {
+        val glowCenter = if (active) Offset(w * 0.5f, h * 0.52f) else Offset(w * 0.5f, h * 0.60f)
+        val glowRadius = (if (active) size.maxDimension * 0.72f else max(w * 0.56f, h * 1.15f)).coerceAtLeast(4f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    if (active) DarkNavPalette.GlassGlowRadialActive else DarkNavPalette.GlassGlowRadialIdle,
+                    Color(0x321B64E8),
+                    Color.Transparent
+                ),
+                center = glowCenter,
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = glowCenter
+        )
+
+        if (darkness > 1f) {
+            val shadeAlpha = ((darkness - 1f) * 0.34f).coerceIn(0f, 0.26f)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0f to Color(0xFF060B22).copy(alpha = shadeAlpha),
+                    0.5f to Color(0xFF050A1F).copy(alpha = shadeAlpha * 0.78f),
+                    1f to Color(0xFF060B22).copy(alpha = shadeAlpha)
+                ),
+                size = size
+            )
+        }
+    }
+}
+
+internal fun DrawScope.drawGlassCapsuleBorder(
+    cornerRadiusDp: Dp,
+    active: Boolean,
+    accentBorder: Color? = null,
+    borderWidthDp: Dp = if (active || accentBorder != null) 1.3.dp else 1.1.dp
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val outerR = capsuleOuterRadiusPx(cornerRadiusDp)
+    val borderW = borderWidthDp.toPx()
+
+    clipPath(capsuleRoundRectPath(insetPx = borderW, outerRadiusPx = outerR)) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    if (active) Color(0x38F3E6FF) else DarkNavPalette.GlassMeniscusTop,
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = h * 0.38f
+            ),
+            size = size
+        )
+    }
+
+    // 紧贴边框内缘的 0.55dp 细高光，不留黑边或双边框空隙
+    val rimInset = borderW + 0.3.dp.toPx()
+    if (w > rimInset * 2f + 2f && h > rimInset * 2f + 2f) {
+        val rimR = (outerR - rimInset).coerceAtLeast(0f)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    if (active) DarkNavPalette.GlassInnerBevelActive else DarkNavPalette.GlassInnerBevelIdle,
+                    Color(0x223DC9FF)
+                )
+            ),
+            topLeft = Offset(rimInset, rimInset),
+            size = Size(w - rimInset * 2f, h - rimInset * 2f),
+            cornerRadius = CornerRadius(rimR, rimR),
+            style = Stroke(width = 0.55.dp.toPx())
+        )
+    }
+
+    val strokeOffset = borderW * 0.5f
+    val strokeR = (outerR - strokeOffset).coerceAtLeast(0f)
+    val borderBrush = when {
+        accentBorder != null -> Brush.linearGradient(
+            listOf(accentBorder.copy(alpha = 0.95f), Color(0xFF9F4DFF).copy(alpha = 0.72f), accentBorder.copy(alpha = 0.56f))
+        )
+        active -> Brush.linearGradient(
+            listOf(DarkNavPalette.GlassRimActiveTop, Color(0xCCDA58FF), DarkNavPalette.GlassRimActiveBottom)
+        )
+        else -> Brush.linearGradient(
+            listOf(DarkNavPalette.GlassRimIdleTop, Color(0x886A4CE8), DarkNavPalette.GlassRimIdleBottom)
+        )
+    }
+    drawRoundRect(
+        brush = borderBrush,
+        topLeft = Offset(strokeOffset, strokeOffset),
+        size = Size((w - borderW).coerceAtLeast(0f), (h - borderW).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius(strokeR, strokeR),
+        style = Stroke(width = borderW)
+    )
 }
 
 /**
@@ -877,7 +1133,8 @@ internal fun BlueConstellationParticlesCanvas(
     densityMultiplier: Float? = null,
     columnConcentrated: Boolean? = null,
     flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL,
-    denseParticles: Boolean = false
+    denseParticles: Boolean = false,
+    fullEdgeFill: Boolean = denseParticles
 ) {
     val denseBatch = remember(denseParticles) { if (denseParticles) DenseParticleBatch() else null }
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
@@ -905,21 +1162,23 @@ internal fun BlueConstellationParticlesCanvas(
             columnConcentrated = columnConcentrated,
             flowAxis = flowAxis,
             denseParticles = denseParticles,
-            denseBatch = denseBatch
+            denseBatch = denseBatch,
+            fullEdgeFill = fullEdgeFill
         )
     }
 }
 
 /**
  * 完整圆头横向胶囊试管底部导航栏背景层：
- * 压暗的深紫靛玻璃底板 + 两端完全半圆封头玻璃折光边 + 内外双层管壁高光 + 等比例快速上冲流光粒子 + 选中高饱和胶囊滑块
+ * 压暗的深紫靛玻璃底板 + 两端完全半圆封头玻璃折光边 + 等比例快速上冲流光粒子 + 内缩于胶囊安全区的选中高亮滑块
  */
 @Composable
 internal fun DarkParticleDockBackdrop(
     animatedSelectedIndex: Float,
     tabCount: Int,
     reduceMotion: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    horizontalSafePad: Dp = 20.dp
 ) {
     val denseBatch = remember { DenseParticleBatch() }
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
@@ -929,10 +1188,12 @@ internal fun DarkParticleDockBackdrop(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // 完整半圆封头的横向胶囊圆角
-        val capsuleCorner = CornerRadius(h / 2f, h / 2f)
+        // 完整半圆封头的横向胶囊圆角；背景仅向内缩一个边框宽度，紧贴边框内侧无暗边缝隙
+        val outerR = h / 2f
+        val borderW = 1.25.dp.toPx()
+        val baseInset = (borderW * 0.5f).coerceAtMost(h * 0.2f)
+        val baseCorner = CornerRadius((outerR - baseInset).coerceAtLeast(0f))
 
-        // 1. 略压暗的深邃紫-靛玻璃底板，让内部流光粒子色彩浓、不混浊
         drawRoundRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
@@ -941,115 +1202,122 @@ internal fun DarkParticleDockBackdrop(
                     DarkNavPalette.DockBgBottom
                 )
             ),
-            cornerRadius = capsuleCorner
+            topLeft = Offset(baseInset, baseInset),
+            size = Size((w - baseInset * 2f).coerceAtLeast(0f), (h - baseInset * 2f).coerceAtLeast(0f)),
+            cornerRadius = baseCorner
         )
 
-        // 玻璃内部管腔暗层与双端圆头弧形内折光
-        val innerInset = 3.8.dp.toPx()
-        val innerH = (h - innerInset * 2f).coerceAtLeast(1f)
-        val innerCorner = CornerRadius(innerH / 2f, innerH / 2f)
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xA6130F2A), Color(0xB8060512)),
-                startY = innerInset,
-                endY = innerInset + innerH
-            ),
-            topLeft = Offset(innerInset, innerInset),
-            size = Size((w - innerInset * 2f).coerceAtLeast(1f), innerH),
-            cornerRadius = innerCorner
-        )
-
-        // 2. 选中 Tab 的紫/洋红/电蓝高饱和立体玻璃滑块（置于粒子之下、文本之下，保证选中项饱满透亮）
-        if (tabCount > 0) {
-            val innerPad = 5.dp.toPx()
-            val rowWidth = (w - innerPad * 2f).coerceAtLeast(1f)
-            val slotWidth = rowWidth / tabCount.toFloat()
-            val pillHeight = (h - innerPad * 2f).coerceAtLeast(1f)
-            val pillWidth = (slotWidth - 2.dp.toPx()).coerceAtLeast(pillHeight)
-            val centerX = innerPad + (animatedSelectedIndex.coerceIn(0f, (tabCount - 1).toFloat()) + 0.5f) * slotWidth
-            val centerY = h * 0.5f
-            val pillLeft = centerX - pillWidth * 0.5f
-            val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
-            val glowRadius = (pillWidth * 0.86f).coerceAtLeast(1f)
-
-            drawCircle(
-                brush = Brush.radialGradient(
+        clipPath(capsuleRoundRectPath(insetPx = borderW, outerRadiusPx = outerR)) {
+            drawRect(
+                brush = Brush.verticalGradient(
                     colors = listOf(
-                        DarkNavPalette.PillGlowCenter,
-                        DarkNavPalette.PillGlowMid,
-                        Color.Transparent
-                    ),
-                    center = Offset(centerX, centerY),
-                    radius = glowRadius
+                        DarkNavPalette.DockBgTop,
+                        DarkNavPalette.DockBgMid,
+                        DarkNavPalette.DockBgBottom
+                    )
                 ),
-                radius = glowRadius,
-                center = Offset(centerX, centerY)
+                size = size
             )
 
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        DarkNavPalette.PillBodyTop,
-                        DarkNavPalette.PillBodyMid,
-                        DarkNavPalette.PillBodyBottom
+            // 选中 Tab 滑块与导航项安全区对齐，完整落在胶囊内部并离两端圆弧留白
+            if (tabCount > 0) {
+                val safePadPx = horizontalSafePad.toPx().coerceAtMost(w * 0.22f)
+                val pillVertPad = 6.dp.toPx()
+                val rowWidth = (w - safePadPx * 2f).coerceAtLeast(1f)
+                val slotWidth = rowWidth / tabCount.toFloat()
+                val pillHeight = (h - pillVertPad * 2f).coerceAtLeast(1f)
+                val pillWidth = (slotWidth - 4.dp.toPx()).coerceAtLeast(pillHeight * 0.9f)
+                val centerX = safePadPx + (animatedSelectedIndex.coerceIn(0f, (tabCount - 1).toFloat()) + 0.5f) * slotWidth
+                val centerY = h * 0.5f
+                val pillLeft = centerX - pillWidth * 0.5f
+                val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                val glowRadius = (pillWidth * 0.82f).coerceAtLeast(1f)
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            DarkNavPalette.PillGlowCenter,
+                            DarkNavPalette.PillGlowMid,
+                            Color.Transparent
+                        ),
+                        center = Offset(centerX, centerY),
+                        radius = glowRadius
                     ),
-                    start = Offset(pillLeft, innerPad),
-                    end = Offset(pillLeft + pillWidth * 0.9f, innerPad + pillHeight)
-                ),
-                topLeft = Offset(pillLeft, innerPad),
-                size = Size(pillWidth, pillHeight),
-                cornerRadius = pillCorner
+                    radius = glowRadius,
+                    center = Offset(centerX, centerY)
+                )
+
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            DarkNavPalette.PillBodyTop,
+                            DarkNavPalette.PillBodyMid,
+                            DarkNavPalette.PillBodyBottom
+                        ),
+                        start = Offset(pillLeft, pillVertPad),
+                        end = Offset(pillLeft + pillWidth * 0.9f, pillVertPad + pillHeight)
+                    ),
+                    topLeft = Offset(pillLeft, pillVertPad),
+                    size = Size(pillWidth, pillHeight),
+                    cornerRadius = pillCorner
+                )
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(DarkNavPalette.PillRimTop, Color(0xC2F16DFF), DarkNavPalette.PillRimBottom),
+                        start = Offset(pillLeft, pillVertPad),
+                        end = Offset(pillLeft + pillWidth, pillVertPad + pillHeight)
+                    ),
+                    topLeft = Offset(pillLeft, pillVertPad),
+                    size = Size(pillWidth, pillHeight),
+                    cornerRadius = pillCorner,
+                    style = Stroke(width = 1.1.dp.toPx())
+                )
+            }
+
+            // 等比例流光粒子铺满整个内腔至边框内侧
+            val elapsedSec = if (reduceMotion) {
+                RisingTubeParticleField.initialSnapshotTimeSec()
+            } else {
+                clockState.value
+            }
+            drawRisingPlasmaParticles(
+                elapsedSec = elapsedSec,
+                reduceMotion = reduceMotion,
+                isHeroTube = false,
+                densityMultiplier = 0.40f,
+                timeOffsetSec = 0.6f,
+                intensity = 0.62f,
+                radiusScale = 0.76f,
+                columnConcentrated = false,
+                flowAxis = ParticleFlowAxis.HORIZONTAL,
+                denseParticles = true,
+                denseBatch = denseBatch,
+                fullEdgeFill = true
             )
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(DarkNavPalette.PillRimTop, Color(0xC2F16DFF), DarkNavPalette.PillRimBottom),
-                    start = Offset(pillLeft, innerPad),
-                    end = Offset(pillLeft + pillWidth, innerPad + pillHeight)
+
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(DarkNavPalette.DockSheenTop, Color.Transparent),
+                    startY = 0f,
+                    endY = h * 0.40f
                 ),
-                topLeft = Offset(pillLeft, innerPad),
-                size = Size(pillWidth, pillHeight),
-                cornerRadius = pillCorner,
-                style = Stroke(width = 1.15.dp.toPx())
+                size = size
             )
         }
 
-        // 3. 等比例高速向上冲的紫/洋红/电蓝+粉白/青色粒子（严格留在横向胶囊内部，精细密度保持图标文字锐利可读）
-        val elapsedSec = if (reduceMotion) {
-            RisingTubeParticleField.initialSnapshotTimeSec()
-        } else {
-            clockState.value
-        }
-        drawRisingPlasmaParticles(
-            elapsedSec = elapsedSec,
-            reduceMotion = reduceMotion,
-            isHeroTube = false,
-            densityMultiplier = 0.36f,
-            timeOffsetSec = 0.6f,
-            intensity = 0.58f,
-            radiusScale = 0.76f,
-            columnConcentrated = true,
-            denseParticles = true,
-            denseBatch = denseBatch
-        )
-
-        // 4. 顶部弯月高光反射 + 内缩实体玻璃管壁 + 外圈高饱和紫蓝青立体描边
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(DarkNavPalette.DockSheenTop, Color.Transparent),
-                startY = 0f,
-                endY = h * 0.42f
-            ),
-            cornerRadius = capsuleCorner
-        )
+        // 紧贴边框内缘的 0.6dp 细玻璃反射 + 外圈高饱和紫蓝青立体描边
+        val innerRimInset = borderW + 0.3.dp.toPx()
+        val innerRimH = (h - innerRimInset * 2f).coerceAtLeast(1f)
         drawRoundRect(
             brush = Brush.verticalGradient(
                 colors = listOf(DarkNavPalette.DockInnerBevelTop, DarkNavPalette.DockInnerBevelBottom)
             ),
-            topLeft = Offset(innerInset, innerInset),
-            size = Size((w - innerInset * 2f).coerceAtLeast(1f), innerH),
-            cornerRadius = innerCorner,
-            style = Stroke(width = 0.95.dp.toPx())
+            topLeft = Offset(innerRimInset, innerRimInset),
+            size = Size((w - innerRimInset * 2f).coerceAtLeast(1f), innerRimH),
+            cornerRadius = CornerRadius((outerR - innerRimInset).coerceAtLeast(0f)),
+            style = Stroke(width = 0.6.dp.toPx())
         )
+        val borderOffset = borderW * 0.5f
         drawRoundRect(
             brush = Brush.linearGradient(
                 colors = listOf(
@@ -1058,8 +1326,10 @@ internal fun DarkParticleDockBackdrop(
                     DarkNavPalette.DockBorderBottom
                 )
             ),
-            cornerRadius = capsuleCorner,
-            style = Stroke(width = 1.25.dp.toPx())
+            topLeft = Offset(borderOffset, borderOffset),
+            size = Size((w - borderW).coerceAtLeast(0f), (h - borderW).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius((outerR - borderOffset).coerceAtLeast(0f)),
+            style = Stroke(width = borderW)
         )
     }
 }

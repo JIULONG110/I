@@ -83,8 +83,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -122,10 +120,15 @@ import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.GlassTextField
 import com.iproxy.app.ui.components.HorizontalNodeTube
 import com.iproxy.app.ui.components.LiquidGlassCard
+import com.iproxy.app.ui.components.ParticleFlowAxis
 import com.iproxy.app.ui.components.ProtoTextMuted
 import com.iproxy.app.ui.components.ProtoTextPrimary
 import com.iproxy.app.ui.components.ProtoTextSubtle
 import com.iproxy.app.ui.components.drawGlassCapsule3D
+import com.iproxy.app.ui.components.drawGlassCapsuleBorder
+import com.iproxy.app.ui.components.drawGlassCapsuleFill
+import com.iproxy.app.ui.components.insetCapsuleShape
+import com.iproxy.app.ui.components.outerCapsuleShape
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -225,7 +228,7 @@ fun NodesScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = 20.dp)
     ) {
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -400,7 +403,8 @@ fun NodesScreen(
             )
         }
 
-        GlassTextField(denseParticles = true,
+        GlassTextField(
+            denseParticles = true,
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = "搜索节点名称、地址或协议...",
@@ -409,57 +413,62 @@ fun NodesScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassSelectableChip(denseParticles = true,
-                    label = "全部 (${nodes.size})",
-                    selected = activeGroupFilter == "ALL",
-                    seedOffsetSec = 0.2f,
-                    onClick = { activeGroupFilter = "ALL" }
-                )
-                GlassSelectableChip(denseParticles = true,
-                    label = "手动导入",
-                    selected = activeGroupFilter == "LOCAL",
-                    seedOffsetSec = 1.0f,
-                    onClick = { activeGroupFilter = "LOCAL" }
-                )
-                subscriptions.forEachIndexed { idx, sub ->
-                    GlassSelectableChip(denseParticles = true,
-                        label = "${sub.name} (${sub.nodeCount})",
-                        selected = activeGroupFilter == sub.id,
-                        seedOffsetSec = 1.8f + idx * 0.7f,
-                        onClick = { activeGroupFilter = sub.id }
-                    )
-                }
-            }
-            // 分组行右侧空白处：实体试管——管内液面 = 剩余流量占比，管内文字为到期时间 + 剩余流量，随订阅数据自动刷新
-            val summarySubs = when (activeGroupFilter) {
-                "LOCAL" -> emptyList()
-                "ALL" -> subscriptions
-                else -> subscriptions.filter { it.id == activeGroupFilter }
-            }
-            val summaryText = subscriptionSummaryText(
-                subs = summarySubs,
-                includeName = activeGroupFilter == "ALL" && subscriptions.size > 1
+            GlassSelectableChip(
+                denseParticles = true,
+                label = "全部 (${nodes.size})",
+                selected = activeGroupFilter == "ALL",
+                seedOffsetSec = 0.2f,
+                onClick = { activeGroupFilter = "ALL" }
             )
-            if (summaryText != null) {
-                SubscriptionTube(
-                    text = summaryText,
-                    fillFraction = subscriptionFillFraction(summarySubs)
+            GlassSelectableChip(
+                denseParticles = true,
+                label = "手动导入",
+                selected = activeGroupFilter == "LOCAL",
+                seedOffsetSec = 1.0f,
+                onClick = { activeGroupFilter = "LOCAL" }
+            )
+            subscriptions.forEachIndexed { idx, sub ->
+                GlassSelectableChip(
+                    denseParticles = true,
+                    label = "${sub.name} (${sub.nodeCount})",
+                    selected = activeGroupFilter == sub.id,
+                    seedOffsetSec = 1.8f + idx * 0.7f,
+                    onClick = { activeGroupFilter = sub.id }
                 )
             }
         }
+
+        // 分组栏下方独立实体流量进度条：底槽与液面统一胶囊裁剪、不挤压筛选芯片
+        val summarySubs = when (activeGroupFilter) {
+            "LOCAL" -> emptyList()
+            "ALL" -> subscriptions
+            else -> subscriptions.filter { it.id == activeGroupFilter }
+        }
+        val summaryText = subscriptionSummaryText(
+            subs = summarySubs,
+            includeName = activeGroupFilter == "ALL" && subscriptions.size > 1
+        )
+        if (summaryText != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            SubscriptionTube(
+                text = summaryText,
+                fillFraction = subscriptionFillFraction(summarySubs),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
 
         val currentSub = subscriptions.firstOrNull { it.id == activeGroupFilter }
         if (currentSub != null) {
@@ -521,7 +530,7 @@ fun NodesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 126.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filteredNodes, key = { node -> node.id }) { node ->
@@ -837,80 +846,66 @@ private fun SubscriptionTube(
 ) {
     val reduceMotion = rememberReduceMotionState()
     val fraction = fillFraction?.coerceIn(0f, 1f)
+    val borderWidth = 1.4.dp
+    val outerShape = outerCapsuleShape(999.dp)
+    val innerShape = insetCapsuleShape(cornerRadius = 999.dp, inset = borderWidth)
+
     Box(
         modifier = modifier
-            .padding(start = 8.dp)
             .defaultMinSize(minWidth = 140.dp)
-            .height(36.dp),
+            .height(34.dp)
+            .clip(outerShape)
+            .drawBehind {
+                drawGlassCapsuleFill(
+                    cornerRadiusDp = 999.dp,
+                    active = false,
+                    elevated = false,
+                    borderWidthDp = borderWidth
+                )
+            },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val radius = CornerRadius(h / 2f, h / 2f)
-            // 玻璃管身（不变）
-            drawRoundRect(
-                color = Color(0xFF0A1226),
-                cornerRadius = radius
-            )
-            // 管内液体（clip 到管身形状内）
-            clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), radius, radius, radius, radius)) }) {
-                if (fraction != null) {
-                    val fillW = fraction * w
-                    if (fillW > 0f) {
-                        // 开关开启态的玻璃色：深紫→靛蓝竖向渐变
+        // 管内底槽与液面粒子均缩进一个边框宽度后完整铺满至边框内侧
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(innerShape)
+        ) {
+            if (fraction != null && fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(liquidClipShape(fraction))
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to DarkNavPalette.GlassActiveTop,
                                 0.52f to DarkNavPalette.GlassActiveMid,
                                 1.0f to DarkNavPalette.GlassActiveBottom
                             ),
-                            size = Size(fillW, h)
-                        )
-                        // 顶部玻璃高光带（开关同款）
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(DarkNavPalette.GlassMeniscusTop, Color.Transparent),
-                                startY = 0f,
-                                endY = h * 0.38f
-                            ),
-                            size = Size(fillW, h * 0.38f)
+                            size = size
                         )
                     }
-                } else {
-                    // 无流量数据：开关「关」态的深靛紫玻璃底色，不表示液面
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to DarkNavPalette.GlassIdleTop,
-                            0.55f to DarkNavPalette.GlassIdleMid,
-                            1.0f to DarkNavPalette.GlassIdleBottom
-                        ),
-                        size = size
+                    BlueConstellationParticlesCanvas(
+                        denseParticles = true,
+                        fullEdgeFill = true,
+                        flowAxis = ParticleFlowAxis.HORIZONTAL,
+                        reduceMotion = reduceMotion,
+                        densityMultiplier = 0.95f,
+                        intensity = 1.15f,
+                        radiusScale = 0.72f,
+                        modifier = Modifier.matchParentSize()
                     )
                 }
             }
-            // 玻璃管壁（不变）
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xCCFFFFFF), Color(0x554BE8FF)),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h)
-                ),
-                cornerRadius = radius,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
         }
-        // 管内蓝色粒子流（开关同款），只出现在液体区域
-        if (fraction != null && fraction > 0f) {
-            BlueConstellationParticlesCanvas(
-                denseParticles = true,
-                reduceMotion = reduceMotion,
-                densityMultiplier = 0.95f,
-                intensity = 1.15f,
-                radiusScale = 0.72f,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(liquidClipShape(fraction))
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawGlassCapsuleBorder(
+                cornerRadiusDp = 999.dp,
+                active = fraction != null && fraction > 0f,
+                accentBorder = Color(0x99907EFF),
+                borderWidthDp = borderWidth
             )
         }
         Text(
@@ -919,7 +914,7 @@ private fun SubscriptionTube(
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp)
+            modifier = Modifier.padding(horizontal = 14.dp)
         )
     }
 }
@@ -1041,111 +1036,152 @@ private fun NodeItemCard(
         onClick = onSelect
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 430.dp
+            val compact = maxWidth < 305.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 36.dp, vertical = 13.dp)
+                    .padding(horizontal = 28.dp, vertical = 11.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .drawBehind {
-                                drawGlassCapsule3D(
-                                    cornerRadiusDp = 11.dp,
-                                    active = isSelected,
-                                    innerBevelInsetDp = 1.5.dp
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BlueConstellationParticlesCanvas(
-                denseParticles = true,
-                            reduceMotion = reduceMotion,
-                            densityMultiplier = 0.95f,
-                            intensity = if (isSelected) 1.12f else 0.78f,
-                            radiusScale = 0.62f,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "已选中",
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = node.name,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ProtoTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val checkBorder = 1.15.dp
+                            Box(
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .clip(CircleShape)
+                                    .drawBehind {
+                                        drawGlassCapsuleFill(
+                                            cornerRadiusDp = 9.5.dp,
+                                            active = isSelected,
+                                            borderWidthDp = checkBorder
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(insetCapsuleShape(9.5.dp, checkBorder))
+                                ) {
+                                    BlueConstellationParticlesCanvas(
+                                        denseParticles = true,
+                                        fullEdgeFill = true,
+                                        flowAxis = ParticleFlowAxis.HORIZONTAL,
+                                        reduceMotion = reduceMotion,
+                                        densityMultiplier = 0.95f,
+                                        intensity = if (isSelected) 1.12f else 0.78f,
+                                        radiusScale = 0.62f,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                }
+                                Canvas(modifier = Modifier.matchParentSize()) {
+                                    drawGlassCapsuleBorder(
+                                        cornerRadiusDp = 9.5.dp,
+                                        active = isSelected,
+                                        borderWidthDp = checkBorder
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已选中",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = node.name,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ProtoTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            LatencyBadge(latencyMs = node.latencyMs)
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
+                            modifier = Modifier.padding(start = 27.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(7.dp))
                                     .drawBehind {
                                         drawGlassCapsule3D(
-                                            cornerRadiusDp = 8.dp,
+                                            cornerRadiusDp = 7.dp,
                                             active = false,
                                             innerBevelInsetDp = 1.dp
                                         )
                                     }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
                             ) {
                                 Text(
                                     text = node.badgeText(),
-                                    fontSize = 11.sp,
-                                    color = Color(0xFFD9CFFF)
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFD9CFFF),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Text(
                                 text = node.displayAddressSummary(),
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 color = Color(0xFFA99FD2),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            LatencyBadge(latencyMs = node.latencyMs)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (compact) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 27.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BandwidthActionPill(
+                                    bandwidthMbps = node.bandwidthMbps,
+                                    bandwidthTestedAt = node.bandwidthTestedAt,
+                                    isTesting = isTestingBandwidth,
+                                    liveMbps = liveBandwidthMbps,
+                                    onStartTest = onMeasureBandwidth,
+                                    onCancelTest = onCancelBandwidth
+                                )
+                                NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
+                            }
+                        } else {
+                            Box(modifier = Modifier.padding(start = 27.dp)) {
+                                BandwidthActionPill(
+                                    bandwidthMbps = node.bandwidthMbps,
+                                    bandwidthTestedAt = node.bandwidthTestedAt,
+                                    isTesting = isTestingBandwidth,
+                                    liveMbps = liveBandwidthMbps,
+                                    onStartTest = onMeasureBandwidth,
+                                    onCancelTest = onCancelBandwidth
+                                )
+                            }
                         }
                     }
                     if (!compact) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
                     }
-                }
-                if (compact) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        NodeCardActions(onMeasure, onShareQr, onEdit, onDelete)
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(modifier = Modifier.padding(start = 32.dp)) {
-                    BandwidthActionPill(
-                        bandwidthMbps = node.bandwidthMbps,
-                        bandwidthTestedAt = node.bandwidthTestedAt,
-                        isTesting = isTestingBandwidth,
-                        liveMbps = liveBandwidthMbps,
-                        onStartTest = onMeasureBandwidth,
-                        onCancelTest = onCancelBandwidth
-                    )
                 }
             }
         }
@@ -1159,11 +1195,11 @@ private fun NodeCardActions(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onMeasure, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onShareQr, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onEdit, denseParticles = true)
-        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onDelete, denseParticles = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 26.dp, cornerRadius = 13.dp, onClick = onMeasure, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 26.dp, cornerRadius = 13.dp, onClick = onShareQr, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 26.dp, cornerRadius = 13.dp, onClick = onEdit, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 26.dp, cornerRadius = 13.dp, onClick = onDelete, denseParticles = true)
     }
 }
 
@@ -1177,12 +1213,15 @@ private fun BandwidthActionPill(
     onCancelTest: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
-    val shape = RoundedCornerShape(10.dp)
     val accentBorder = when {
         isTesting -> Color(0xD64BE8FF)
         bandwidthMbps != null -> Color(0x944BE8FF)
         else -> Color(0x78948CFF)
     }
+
+    val borderWidth = 1.15.dp
+    val outerShape = outerCapsuleShape(10.dp)
+    val innerShape = insetCapsuleShape(cornerRadius = 10.dp, inset = borderWidth)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1190,14 +1229,13 @@ private fun BandwidthActionPill(
     ) {
         Box(
             modifier = Modifier
-                .clip(shape)
+                .clip(outerShape)
                 .drawBehind {
-                    drawGlassCapsule3D(
+                    drawGlassCapsuleFill(
                         cornerRadiusDp = 10.dp,
                         active = isTesting,
                         elevated = isTesting,
-                        accentBorder = accentBorder,
-                        innerBevelInsetDp = 1.2.dp
+                        borderWidthDp = borderWidth
                     )
                 }
                 .semantics { role = Role.Button }
@@ -1206,14 +1244,30 @@ private fun BandwidthActionPill(
                     onClick = if (isTesting) onCancelTest else onStartTest
                 )
         ) {
-            BlueConstellationParticlesCanvas(
-                denseParticles = true,
-                reduceMotion = reduceMotion,
-                densityMultiplier = 0.65f,
-                intensity = if (isTesting) 1.05f else 0.72f,
-                radiusScale = 0.70f,
-                modifier = Modifier.matchParentSize()
-            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(innerShape)
+            ) {
+                BlueConstellationParticlesCanvas(
+                    denseParticles = true,
+                    fullEdgeFill = true,
+                    flowAxis = ParticleFlowAxis.HORIZONTAL,
+                    reduceMotion = reduceMotion,
+                    densityMultiplier = 0.65f,
+                    intensity = if (isTesting) 1.05f else 0.72f,
+                    radiusScale = 0.70f,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawGlassCapsuleBorder(
+                    cornerRadiusDp = 10.dp,
+                    active = isTesting,
+                    accentBorder = accentBorder,
+                    borderWidthDp = borderWidth
+                )
+            }
             Row(
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1252,7 +1306,8 @@ private fun BandwidthActionPill(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFBFF5FF),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1277,7 +1332,8 @@ private fun BandwidthActionPill(
                         fontSize = 11.sp,
                         fontWeight = if (bandwidthMbps != null) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (bandwidthMbps != null) Color(0xFFBFF5FF) else Color(0xFFD9CFFF),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1291,7 +1347,8 @@ private fun BandwidthActionPill(
                 text = "测于 $testedTimeText",
                 fontSize = 10.sp,
                 color = ProtoTextSubtle,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
