@@ -703,15 +703,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         job.start()
     }
 
-    fun cancelLatencyTest() {
-        val job = latencyTestJob
-        if (!_isTestingLatency.value && job?.isActive != true) return
-        _isTestingLatency.value = false
-        _latencyTestProgress.value = null
-        job?.cancel()
-        emitToast("已取消测速")
-    }
-
     fun measureNodeBandwidth(nodeId: String) {
         if (_bandwidthTestingNodeId.value == nodeId && bandwidthTestJob?.isActive == true) {
             return
