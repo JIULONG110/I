@@ -1044,23 +1044,7 @@ class IVpnService : VpnService() {
 
     // region 通知管理
     private fun ensureNotificationChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        // 渠道重要性创建后不可修改：只有 IMPORTANCE_DEFAULT 才能让试管通知
-        // 排在通知栏上方（LOW 会被归入底部静默区）。已建的旧渠道先删掉再重建，
-        // 只在重要性不符时删，避免每次启动都重置用户的渠道设置。
-        // 再配合 setSilent(true) / setOnlyAlertOnce(true)：只置顶，不响铃不震动。
-        if (manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_DEFAULT) {
-            runCatching { manager.deleteNotificationChannel(CHANNEL_ID) }
-        }
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "I 代理运行状态",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "持续显示当前 VPN 连接状态与实时网速"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
+        ensureTubeNotificationChannel(this)
     }
 
     private fun startForegroundWithNotification() {
@@ -1093,54 +1077,21 @@ class IVpnService : VpnService() {
     }
 
     /**
-     * VPN 前台服务通知：只有实体试管，没有其他边框和卡片。
-     * 管内动效是 10 秒原片逐帧（notif_tube_00..79，125ms 一帧，循环 10 秒），
-     * logo + 节点名和实时速率直接叠在试管里面。
-     * targetSdk 31+ 时系统仍会强制加上标准标题栏（小图标 + 应用名），应用无法去掉。
+     * VPN 前台服务通知：使用节点列表同款朴素玻璃胶囊样式与字号，不使用 DecoratedCustomViewStyle()。
+     * 管内动效为 10 秒循环（notif_tube_00..79，125ms 一帧），折叠态使用轻量关键帧。
+     * 注意：targetSdk 31+（以及部分厂商系统如 HyperOS/MIUI/EMUI）会在自定义视图外保留系统标题栏与外层通知卡片，应用侧无法强行移除。
      *
      * 保证 10 秒播满、循环不断：每次 notify 都按流逝时间把 ViewFlipper 指到
      * 应有的帧（setDisplayedChild），这样即使系统重建通知视图，动画也不会
      * 被打回第一帧，而是从 10 秒循环里正确的位置继续播。
      */
-    private fun buildTubeNotification(nodeText: String? = null, speedText: String? = null, frameIndex: Int = 0): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    private fun buildTubeNotification(nodeText: String? = null, speedText: String? = null, frameIndex: Int = 0): Notification =
+        buildTubeNotification(
+            context = this,
+            nodeText = nodeText,
+            speedText = speedText,
+            frameIndex = frameIndex
         )
-
-        val compactBgRes = COMPACT_TUBE_FRAMES[(frameIndex / 10).coerceIn(0, COMPACT_TUBE_FRAMES.lastIndex)]
-        val tubeViewsCompact = RemoteViews(packageName, R.layout.notification_vpn_tube_compact).apply {
-            if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
-            if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
-            setImageViewResource(R.id.iv_tube_bg, compactBgRes)
-        }
-        val tubeViewsBig = RemoteViews(packageName, R.layout.notification_vpn_tube).apply {
-            if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
-            if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
-            setInt(R.id.vf_tube, "setDisplayedChild", frameIndex)
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_i)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openIntent)
-            .setColor(android.graphics.Color.TRANSPARENT)
-            .setColorized(false)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setCustomContentView(tubeViewsCompact)
-            .setCustomBigContentView(tubeViewsBig)
-            .build()
-    }
 
     private var lastTubeText: Pair<String, String>? = null
     private var lastTubeNotifyMs = 0L
@@ -1249,16 +1200,84 @@ class IVpnService : VpnService() {
         private const val ROAMING_SETTLE_DELAY_MS = 600L
         private const val ROAMING_COOLDOWN_MS = 3000L
         private const val ABI_MISMATCH_ERROR = "当前安装包架构与设备不匹配，请改装 arm64-v8a 或 universal 版本"
-        private val COMPACT_TUBE_FRAMES = intArrayOf(
-            R.drawable.notif_tube_00,
-            R.drawable.notif_tube_10,
-            R.drawable.notif_tube_20,
-            R.drawable.notif_tube_30,
-            R.drawable.notif_tube_40,
-            R.drawable.notif_tube_50,
-            R.drawable.notif_tube_60,
-            R.drawable.notif_tube_70
+        internal const val TUBE_NOTIFICATION_ID = NOTIFICATION_ID
+        internal const val EXPANDED_TUBE_FRAME_COUNT = 80
+        internal val COMPACT_TUBE_FRAMES = intArrayOf(
+            R.drawable.notif_tube_compact_00,
+            R.drawable.notif_tube_compact_01,
+            R.drawable.notif_tube_compact_02,
+            R.drawable.notif_tube_compact_03,
+            R.drawable.notif_tube_compact_04,
+            R.drawable.notif_tube_compact_05,
+            R.drawable.notif_tube_compact_06,
+            R.drawable.notif_tube_compact_07
         )
+
+        internal fun ensureTubeNotificationChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            // 渠道重要性创建后不可修改：只有 IMPORTANCE_DEFAULT 才能让通知
+            // 排在通知栏上方（LOW 会被归入底部静默区）。已建的旧渠道先删掉再重建，
+            // 只在重要性不符时删，避免每次启动都重置用户的渠道设置。
+            // 再配合 setSilent(true) / setOnlyAlertOnce(true)：只置顶，不响铃不震动。
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_DEFAULT) {
+                runCatching { manager.deleteNotificationChannel(CHANNEL_ID) }
+            }
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "I 代理运行状态",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "持续显示当前 VPN 连接状态与实时网速"
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        internal fun buildTubeNotification(
+            context: Context,
+            nodeText: String? = null,
+            speedText: String? = null,
+            frameIndex: Int = 0
+        ): Notification {
+            val openIntent = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val safeFrameIndex = frameIndex.coerceIn(0, EXPANDED_TUBE_FRAME_COUNT - 1)
+            val compactBgRes = COMPACT_TUBE_FRAMES[(safeFrameIndex / 10).coerceIn(0, COMPACT_TUBE_FRAMES.lastIndex)]
+            val tubeViewsCompact = RemoteViews(context.packageName, R.layout.notification_vpn_tube_compact).apply {
+                if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
+                if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+                setImageViewResource(R.id.iv_tube_bg, compactBgRes)
+            }
+            val tubeViewsBig = RemoteViews(context.packageName, R.layout.notification_vpn_tube).apply {
+                if (nodeText != null) setTextViewText(R.id.tv_tube_node, nodeText)
+                if (speedText != null) setTextViewText(R.id.tv_tube_speed, speedText)
+                setInt(R.id.vf_tube, "setDisplayedChild", safeFrameIndex)
+            }
+
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_i)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openIntent)
+                .setColor(android.graphics.Color.TRANSPARENT)
+                .setColorized(false)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setCustomContentView(tubeViewsCompact)
+                .setCustomBigContentView(tubeViewsBig)
+                .build()
+        }
 
         internal fun buildHevTunnelConfigYaml(settings: AppSettings): String {
             return buildString {

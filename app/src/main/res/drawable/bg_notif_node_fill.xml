@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 1. 节点卡片同款深暗黑曜石-紫靛玻璃底色 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <gradient
+                android:angle="270"
+                android:endColor="#060A18"
+                android:centerColor="#09081B"
+                android:centerY="0.52"
+                android:startColor="#110E28"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- 2. 左右电蓝-中心紫罗兰柔和横向玻璃底晕 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <gradient
+                android:angle="0"
+                android:endColor="#56225CE8"
+                android:centerColor="#6C7C28F2"
+                android:startColor="#56225CE8"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- 3. 顶部轻微玻璃弯月反光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00000000"
+                android:centerY="0.38"
+                android:endColor="#00000000"
+                android:startColor="#24EFE4FF"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

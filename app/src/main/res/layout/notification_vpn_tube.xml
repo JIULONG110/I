@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 通知栏试管：只有实体试管本身，没有其他边框和卡片。
-     节点名和实时速率直接叠在试管里面（白色描边文字），
-     管内动效是 10 秒原片逐帧（notif_tube_00..79，125ms 一帧）。 -->
+<!-- 通知栏展开态胶囊：保持原有尺寸，视觉换成节点列表同款朴素玻璃胶囊风格与字号。
+     粒子层为 10 秒稀疏微粒动画（notif_tube_00..79，125ms 一帧）。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="115dp"
-    android:background="@android:color/transparent">
+    android:background="@drawable/bg_notif_node_fill">
 
     <ViewFlipper
         android:id="@+id/vf_tube"
@@ -497,21 +496,25 @@
             android:src="@drawable/notif_tube_79" />
     </ViewFlipper>
 
-    <!-- logo + 节点名 + 实时速率，直接显示在试管里面。
-         试管 fitXY 拉满整宽；logo 放在试管内左端。 -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_notif_node_rim" />
+
+    <!-- logo + 节点名 + 实时速率，叠在胶囊内安全区域（匹配节点列表字号：节点名 14sp / 次要速率 9.5sp）。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
         android:orientation="horizontal"
-        android:paddingStart="28dp"
-        android:paddingEnd="28dp">
+        android:paddingStart="34dp"
+        android:paddingEnd="34dp">
 
         <ImageView
             android:id="@+id/iv_tube_logo"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginEnd="10dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="9dp"
             android:contentDescription="@null"
             android:src="@drawable/ic_notif_tube_logo" />
 
@@ -526,12 +529,12 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:shadowColor="#CC000000"
+            android:shadowColor="#B0000000"
             android:shadowDx="0"
             android:shadowDy="1"
-            android:shadowRadius="6"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
+            android:shadowRadius="4"
+            android:textColor="#F4EFFF"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -541,12 +544,12 @@
             android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:shadowColor="#CC000000"
+            android:shadowColor="#AA000000"
             android:shadowDx="0"
             android:shadowDy="1"
-            android:shadowRadius="6"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+            android:shadowRadius="3"
+            android:textColor="#D9CFFF"
+            android:textSize="9.5sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

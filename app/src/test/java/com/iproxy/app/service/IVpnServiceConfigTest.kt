@@ -76,6 +76,13 @@ class IVpnServiceConfigTest {
     }
 
     @Test
+    fun `compact tube notification uses 8 distinct compact node-style frames`() {
+        assertEquals(8, IVpnService.COMPACT_TUBE_FRAMES.size)
+        assertEquals(8, IVpnService.COMPACT_TUBE_FRAMES.distinct().size)
+        assertEquals(80, IVpnService.EXPANDED_TUBE_FRAME_COUNT)
+    }
+
+    @Test
     fun `one slow SOCKS handshake keeps active sessions alive`() = runBlocking {
         var probes = 0
         assertTrue(IVpnService.isWatchdogHealthy(false, true) { ++probes == 2 })
