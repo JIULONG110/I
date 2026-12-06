@@ -115,7 +115,8 @@ class NotificationShadePreviewTest {
         val compactView = inflater.inflate(R.layout.notification_vpn_tube_compact, rootParent, false)
         val expandedView = inflater.inflate(R.layout.notification_vpn_tube, rootParent, false)
 
-        val expectedCompactH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 64f, dm).roundToInt()
+        val compactDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 48f else 64f
+        val expectedCompactH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, compactDp, dm).roundToInt()
         val expectedExpandedH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 115f, dm).roundToInt()
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, compactView.layoutParams.width)
         assertEquals(expectedCompactH, compactView.layoutParams.height)
@@ -219,11 +220,13 @@ class NotificationShadePreviewTest {
                 frameIndex = 42
             )
             manager.notify(IVpnService.TUBE_NOTIFICATION_ID, updated)
-            SystemClock.sleep(900L)
-            // Expand if currently collapsed (shorter than state 1)
-            if (rowRect2.height() < rowRect1.height() && !togRect2.isEmpty) {
-                runShellSync("input tap ${togRect2.centerX()} ${togRect2.centerY()}")
-                SystemClock.sleep(1200L)
+            SystemClock.sleep(1000L)
+            val (row3, toggle3) = findOurNotificationRootAndToggle()
+            val rowRect3 = Rect().also { row3?.getBoundsInScreen(it) }
+            val togRect3 = Rect().also { toggle3?.getBoundsInScreen(it) }
+            if (rowRect3.height() < rowRect1.height() && !togRect3.isEmpty) {
+                runShellSync("input tap ${togRect3.centerX()} ${togRect3.centerY()}")
+                SystemClock.sleep(1500L)
             }
             runShellSync("screencap -p /data/local/tmp/notif_shots/03_shade_expanded_speed.png")
 
