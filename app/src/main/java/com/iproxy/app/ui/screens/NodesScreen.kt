@@ -156,7 +156,6 @@ fun NodesScreen(
     onDeleteNode: (String) -> Unit,
     onMeasureSingle: (String) -> Unit,
     onMeasureAll: () -> Unit,
-    onCancelLatencyTest: () -> Unit,
     onMeasureNodeBandwidth: (String) -> Unit,
     onCancelBandwidthTest: () -> Unit,
     onSortByLatency: () -> Unit,
@@ -395,8 +394,7 @@ fun NodesScreen(
         if (isTestingLatency) {
             LatencyProgressBanner(
                 progress = latencyTestProgress,
-                nodes = nodes,
-                onCancel = onCancelLatencyTest
+                nodes = nodes
             )
         }
 
@@ -738,8 +736,7 @@ private fun DockActionIconButton(
 @Composable
 private fun LatencyProgressBanner(
     progress: LatencyTestProgress?,
-    nodes: List<ServerNode>,
-    onCancel: () -> Unit
+    nodes: List<ServerNode>
 ) {
     val completed = progress?.completed ?: 0
     val total = progress?.total ?: 0
@@ -767,49 +764,26 @@ private fun LatencyProgressBanner(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (total > 0) "测速中 $completed / $total" else "正在准备测速...",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ProtoTextPrimary
-                    )
-                    if (!latestNodeName.isNullOrBlank()) {
-                        val latestLat = progress?.latestLatencyMs
-                        val latLabel = when {
-                            latestLat == null -> ""
-                            latestLat <= 0L -> " · 超时"
-                            else -> " · ${latestLat} ms"
-                        }
-                        Text(
-                            text = "最新: $latestNodeName$latLabel",
-                            fontSize = 11.sp,
-                            color = ProtoTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (total > 0) "测速中 $completed / $total" else "正在准备测速...",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ProtoTextPrimary
+                )
+                if (!latestNodeName.isNullOrBlank()) {
+                    val latestLat = progress?.latestLatencyMs
+                    val latLabel = when {
+                        latestLat == null -> ""
+                        latestLat <= 0L -> " · 超时"
+                        else -> " · ${latestLat} ms"
                     }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                GlassGhostButton(
-                    onClick = onCancel,
-                    cornerRadius = 11.dp
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "取消测速",
+                        text = "最新: $latestNodeName$latLabel",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = ProtoTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -116,7 +116,6 @@ fun HomeScreen(
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
     onTestAllNodes: () -> Unit,
-    onCancelLatencyTest: () -> Unit,
     onChangeRoutingMode: (RoutingMode) -> Unit,
     onImportClipboard: () -> Unit,
     onOpenQrScan: () -> Unit,
@@ -268,7 +267,6 @@ fun HomeScreen(
             selectedNodeId = selectedNode?.id,
             isTestingLatency = isTestingLatency,
             latencyTestProgress = latencyTestProgress,
-            onCancelLatencyTest = onCancelLatencyTest,
             onDismiss = { showNodeModal = false },
             onSelectNode = { id ->
                 onSelectNode(id)
@@ -718,7 +716,6 @@ private fun NodeSelectorBottomSheet(
     selectedNodeId: String?,
     isTestingLatency: Boolean,
     latencyTestProgress: LatencyTestProgress?,
-    onCancelLatencyTest: () -> Unit,
     onDismiss: () -> Unit,
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
@@ -815,25 +812,12 @@ private fun NodeSelectorBottomSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "节点测速中 $completed / $total",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ProtoTextPrimary
-                                    )
-                                    GlassSmallIconButton(
-                                        icon = Icons.Rounded.Close,
-                                        contentDescription = "取消测速",
-                                        sizeDp = 30.dp,
-                                        cornerRadius = 15.dp,
-                                        onClick = onCancelLatencyTest
-                                    )
-                                }
+                                Text(
+                                    text = "节点测速中 $completed / $total",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ProtoTextPrimary
+                                )
                                 latencyTestProgress?.let { progress ->
                                     progress.latestNodeId?.let { id ->
                                         val name = nodes.firstOrNull { it.id == id }?.name ?: "节点"
