@@ -242,9 +242,6 @@ jobs:
           cat /tmp/android-test.log || true
           echo "CONNECTED_TEST_RC=$RC $(date -u +%H:%M:%S)"
           if [ "$RC" -eq 0 ]; then
-            mkdir -p app/build/reports/androidTests/connected/debug/screenshots
-            adb pull /data/local/tmp/ui_shots/. app/build/reports/androidTests/connected/debug/screenshots/ >/dev/null 2>&1 || true
-            adb shell rm -rf /data/local/tmp/ui_shots >/dev/null 2>&1 || true
             echo "Running live particle animation UI smoke check (animator_duration_scale=1)..."
             # Gradle's connected test task may uninstall the app after instrumentation.
             # Install the APK explicitly so the smoke check tests a known build.
@@ -260,8 +257,7 @@ jobs:
             RC=${?}
           fi
           if [ "$RC" -eq 0 ]; then
-            sleep 2.5
-            timeout 15 adb exec-out screencap -p > app/build/reports/androidTests/connected/debug/screenshots/07_live_anim_home.png || true
+            sleep 2
             PID0=$(timeout 10 adb shell pidof com.iproxy.app </dev/null | tr -d '\r')
             if [ -n "$PID0" ]; then
               WM=$(timeout 10 adb shell wm size </dev/null | tr -d '\r' | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | head -n1)
@@ -274,14 +270,12 @@ jobs:
               sleep 1
               timeout 10 adb shell input tap $((W * 38 / 100)) $((H * 92 / 100)) </dev/null
               sleep 1
-              timeout 15 adb exec-out screencap -p > app/build/reports/androidTests/connected/debug/screenshots/08_live_anim_nodes.png || true
               timeout 10 adb shell input tap $((W * 62 / 100)) $((H * 92 / 100)) </dev/null
               sleep 1
               timeout 10 adb shell input tap $((W * 82 / 100)) $((H * 92 / 100)) </dev/null
               sleep 1
               timeout 10 adb shell input tap $((W * 18 / 100)) $((H * 92 / 100)) </dev/null
-              sleep 1.2
-              timeout 15 adb exec-out screencap -p > app/build/reports/androidTests/connected/debug/screenshots/09_live_anim_home_roundtrip.png || true
+              sleep 1
               PID1=$(timeout 10 adb shell pidof com.iproxy.app </dev/null | tr -d '\r')
               if [ "$PID1" != "$PID0" ] || [ -z "$PID1" ]; then
                 echo "Live animation smoke process exited: pid0=$PID0 pid1=$PID1"
@@ -409,14 +403,6 @@ jobs:
           emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu guest -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash /tmp/run_android_test.sh
-
-      - name: 上传模拟器 UI 截图
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: emulator-ui-screenshots
-          path: app/build/reports/androidTests/connected/debug/screenshots/
-          if-no-files-found: ignore
 
       - name: 上传测试报告
         if: failure()
