@@ -80,12 +80,21 @@ internal fun HorizontalGlassTube(
                     accentBorder = accentBorder,
                     innerBevelInsetDp = bevelInset
                 )
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f)),
+                        0.5f to Color(0xFF040919).copy(alpha = (0.196f * darkness).coerceAtMost(0.65f)),
+                        1f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f))
+                    )
+                )
+
             }
             .then(clickModifier)
     ) {
         BlueConstellationParticlesCanvas(
             reduceMotion = reduceMotion,
             flowAxis = ParticleFlowAxis.HORIZONTAL,
+            denseParticles = true,
             densityMultiplier = densityMultiplier,
             timeOffsetSec = timeOffsetSec,
             intensity = intensity,
@@ -93,19 +102,12 @@ internal fun HorizontalGlassTube(
             modifier = Modifier.matchParentSize()
         )
 
-        // 内腔遮光让名称与数字保持清楚；端部弧光和双层管壁叠在粒子上方。
+        // 端部弧光和双层管壁叠在粒子上方，管腔遮光留在粒子下方。
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
             val radius = h * 0.5f
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f)),
-                    0.5f to Color(0xFF040919).copy(alpha = (0.196f * darkness).coerceAtMost(0.65f)),
-                    1f to Color(0xFF05091C).copy(alpha = (0.267f * darkness).coerceAtMost(0.72f))
-                )
-            )
             drawCircle(
                 brush = Brush.radialGradient(
                     listOf(Color(0x2676DFFF), Color.Transparent),

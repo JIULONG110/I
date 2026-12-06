@@ -10,6 +10,24 @@ import kotlin.math.max
 class LiquidNavParticlesTest {
 
     @Test
+    fun `dense horizontal profile scales within buffers and reduces motion without changing legacy counts`() {
+        for (width in listOf(0f, 30f, 320f, 412f, 1200f)) {
+            for (height in listOf(0f, 36f, 100f, 200f)) {
+                val full = denseHorizontalParticleCounts(width, height, false)
+                val reduced = denseHorizontalParticleCounts(width, height, true)
+                assertTrue(full.fineCount in 32..580)
+                assertTrue(full.largeCount in 5..78)
+                assertTrue(reduced.fineCount < full.fineCount)
+                assertTrue(reduced.largeCount < full.largeCount)
+            }
+        }
+        val card = denseHorizontalParticleCounts(320f, 100f, false)
+        assertTrue(card.fineCount >= 520 && card.largeCount >= 68)
+        val switch = RisingTubeParticleField.scaleParticleCounts(52f, 28f, densityMultiplier = 0.95f)
+        assertTrue(switch.fineCount < 50)
+    }
+
+    @Test
     fun `dark plasma glass palette uses saturated purple magenta electric blue cyan and darkened glass core`() {
         val plasmaAndAccentColors = listOf(
             DarkNavPalette.ParticleViolet,

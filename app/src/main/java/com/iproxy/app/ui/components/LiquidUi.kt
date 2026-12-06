@@ -647,7 +647,8 @@ fun GlassSmallIconButton(
     isHighlighted: Boolean = false,
     sizeDp: Dp = 32.dp,
     cornerRadius: Dp = 10.dp,
-    iconTint: Color = if (isHighlighted) Color.White else Color(0xFFE0D4FF)
+    iconTint: Color = if (isHighlighted) Color.White else Color(0xFFE0D4FF),
+    denseParticles: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
     val shape = RoundedCornerShape(cornerRadius)
@@ -668,6 +669,7 @@ fun GlassSmallIconButton(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+            denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.90f,
             intensity = if (isHighlighted) 1.05f else 0.78f,
@@ -696,7 +698,8 @@ fun GlassSelectableChip(
     cornerRadius: Dp = 12.dp,
     seedOffsetSec: Float = 0f,
     horizontalPadding: Dp = 12.dp,
-    verticalPadding: Dp = 7.dp
+    verticalPadding: Dp = 7.dp,
+    denseParticles: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
     val shape = RoundedCornerShape(cornerRadius)
@@ -714,6 +717,7 @@ fun GlassSelectableChip(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+            denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.72f,
             timeOffsetSec = seedOffsetSec,
@@ -747,7 +751,8 @@ fun GlassTextField(
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else 6,
     isError: Boolean = false,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    denseParticles: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotionState()
     val shape = RoundedCornerShape(16.dp)
@@ -764,6 +769,7 @@ fun GlassTextField(
             }
     ) {
         BlueConstellationParticlesCanvas(
+            denseParticles = denseParticles,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.34f,
             intensity = 0.45f,

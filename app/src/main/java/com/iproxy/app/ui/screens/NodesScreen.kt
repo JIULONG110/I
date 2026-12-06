@@ -400,7 +400,7 @@ fun NodesScreen(
             )
         }
 
-        GlassTextField(
+        GlassTextField(denseParticles = true,
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = "搜索节点名称、地址或协议...",
@@ -422,20 +422,20 @@ fun NodesScreen(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                GlassSelectableChip(
+                GlassSelectableChip(denseParticles = true,
                     label = "全部 (${nodes.size})",
                     selected = activeGroupFilter == "ALL",
                     seedOffsetSec = 0.2f,
                     onClick = { activeGroupFilter = "ALL" }
                 )
-                GlassSelectableChip(
+                GlassSelectableChip(denseParticles = true,
                     label = "手动导入",
                     selected = activeGroupFilter == "LOCAL",
                     seedOffsetSec = 1.0f,
                     onClick = { activeGroupFilter = "LOCAL" }
                 )
                 subscriptions.forEachIndexed { idx, sub ->
-                    GlassSelectableChip(
+                    GlassSelectableChip(denseParticles = true,
                         label = "${sub.name} (${sub.nodeCount})",
                         selected = activeGroupFilter == sub.id,
                         seedOffsetSec = 1.8f + idx * 0.7f,
@@ -718,6 +718,7 @@ private fun DockActionIconButton(
         contentAlignment = Alignment.Center
     ) {
         BlueConstellationParticlesCanvas(
+                denseParticles = true,
             reduceMotion = reduceMotion,
             densityMultiplier = 0.90f,
             timeOffsetSec = seedOffsetSec,
@@ -902,6 +903,7 @@ private fun SubscriptionTube(
         // 管内蓝色粒子流（开关同款），只出现在液体区域
         if (fraction != null && fraction > 0f) {
             BlueConstellationParticlesCanvas(
+                denseParticles = true,
                 reduceMotion = reduceMotion,
                 densityMultiplier = 0.95f,
                 intensity = 1.15f,
@@ -997,17 +999,17 @@ private fun SubscriptionInfoBanner(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassSmallIconButton(
+                GlassSmallIconButton(denseParticles = true,
                     icon = Icons.Rounded.Edit,
                     contentDescription = "编辑订阅",
                     onClick = onEdit
                 )
-                GlassSmallIconButton(
+                GlassSmallIconButton(denseParticles = true,
                     icon = Icons.Rounded.Refresh,
                     contentDescription = "刷新订阅",
                     onClick = onRefresh
                 )
-                GlassSmallIconButton(
+                GlassSmallIconButton(denseParticles = true,
                     icon = Icons.Rounded.Delete,
                     contentDescription = "删除订阅",
                     onClick = onDelete
@@ -1063,6 +1065,7 @@ private fun NodeItemCard(
                         contentAlignment = Alignment.Center
                     ) {
                         BlueConstellationParticlesCanvas(
+                denseParticles = true,
                             reduceMotion = reduceMotion,
                             densityMultiplier = 0.95f,
                             intensity = if (isSelected) 1.12f else 0.78f,
@@ -1157,10 +1160,10 @@ private fun NodeCardActions(
     onDelete: () -> Unit
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onMeasure)
-        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onShareQr)
-        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onEdit)
-        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onDelete)
+        GlassSmallIconButton(Icons.Rounded.Speed, "测速", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onMeasure, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.QrCode2, "分享 / 二维码", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onShareQr, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.Edit, "编辑", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onEdit, denseParticles = true)
+        GlassSmallIconButton(Icons.Rounded.Delete, "删除", sizeDp = 30.dp, cornerRadius = 9.dp, onClick = onDelete, denseParticles = true)
     }
 }
 
@@ -1204,6 +1207,7 @@ private fun BandwidthActionPill(
                 )
         ) {
             BlueConstellationParticlesCanvas(
+                denseParticles = true,
                 reduceMotion = reduceMotion,
                 densityMultiplier = 0.65f,
                 intensity = if (isTesting) 1.05f else 0.72f,
@@ -1317,14 +1321,14 @@ private fun AddSubscriptionDialog(
         onDismissRequest = onDismiss,
         title = if (isEdit) "编辑订阅" else "添加订阅链接",
         content = {
-            GlassTextField(
+            GlassTextField(denseParticles = true,
                 value = name,
                 onValueChange = { name = it },
                 label = "订阅备注（可选）",
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            GlassTextField(
+            GlassTextField(denseParticles = true,
                 value = url,
                 onValueChange = { url = it },
                 label = "订阅 URL (http/https)",

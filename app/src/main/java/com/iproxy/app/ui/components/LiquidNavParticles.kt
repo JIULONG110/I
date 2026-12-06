@@ -1,6 +1,7 @@
 package com.iproxy.app.ui.components
 
 import android.animation.ValueAnimator
+import android.graphics.Paint
 import android.content.Context
 import android.provider.Settings
 import android.view.Choreographer
@@ -25,6 +26,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
@@ -521,6 +524,40 @@ internal fun rememberParticleAnimationClockState(reduceMotion: Boolean): State<F
 /**
  * 零分配绘制玻璃容器内部快速向上冲的紫/洋红/电蓝/粉白/青色粒子与流光尾迹，严格绘制在容器范围内。
  */
+/** Reused point buffers batch the fine grain into eight GPU draw calls per tube. */
+internal class DenseParticleBatch {
+    private val points = Array(8) { FloatArray(580 * 2) }
+    private val counts = IntArray(8)
+    private val paints = Array(8) { index ->
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = RisingTubeParticleField.plasmaColorForMix(index / 7f).toArgb()
+            strokeCap = Paint.Cap.ROUND
+            alpha = 220
+        }
+    }
+    fun reset() { counts.fill(0) }
+    fun add(hue: Float, x: Float, y: Float) {
+        val group = (hue * 7f).roundToInt().coerceIn(0, 7)
+        val offset = counts[group]
+        points[group][offset] = x
+        points[group][offset + 1] = y
+        counts[group] += 2
+    }
+    fun draw(scope: DrawScope) = with(scope) {
+        for (i in points.indices) {
+            paints[i].strokeWidth = (if (i % 3 == 0) 1.25f else 0.85f).dp.toPx()
+            drawContext.canvas.nativeCanvas.drawPoints(points[i], 0, counts[i], paints[i])
+        }
+    }
+}
+
+internal fun denseHorizontalParticleCounts(widthDp: Float, heightDp: Float, reduceMotion: Boolean): ScaledParticleCounts {
+    val ratio = (widthDp.coerceAtLeast(0f) * heightDp.coerceAtLeast(0f) / 24000f).coerceIn(0f, 1.12f)
+    val fine = (520 * ratio).roundToInt().coerceIn(32, 580)
+    val large = (68 * ratio).roundToInt().coerceIn(5, 78)
+    return if (reduceMotion) ScaledParticleCounts(fine / 4, (large / 4).coerceAtLeast(1)) else ScaledParticleCounts(fine, large)
+}
+
 internal enum class ParticleFlowAxis { VERTICAL, HORIZONTAL }
 
 internal fun DrawScope.drawRisingPlasmaParticles(
@@ -533,7 +570,9 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     intensity: Float = 1f,
     radiusScale: Float = 1f,
     columnConcentrated: Boolean? = null,
-    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL
+    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL,
+    denseParticles: Boolean = false,
+    denseBatch: DenseParticleBatch? = null
 ) {
     val w = size.width
     val h = size.height
@@ -541,7 +580,7 @@ internal fun DrawScope.drawRisingPlasmaParticles(
 
     val wDp = w / density
     val hDp = h / density
-    val counts = RisingTubeParticleField.scaleParticleCounts(
+    val counts = if (denseParticles) denseHorizontalParticleCounts(wDp, hDp, reduceMotion) else RisingTubeParticleField.scaleParticleCounts(
         widthDp = wDp,
         heightDp = hDp,
         isHeroTube = isHeroTube,
@@ -549,7 +588,7 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         reduceMotion = reduceMotion
     )
 
-    val horizontal = flowAxis == ParticleFlowAxis.HORIZONTAL
+    val horizontal = denseParticles || flowAxis == ParticleFlowAxis.HORIZONTAL
     val useColumn = columnConcentrated ?: (horizontal || h > w * 1.35f)
     // 矮控件维持真实快速向上冲的体感线速度，高试管则匹配 ~6s 预览视频的全高穿越流速
     val ySpeedScale = if (isHeroTube) {
@@ -557,7 +596,7 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     } else {
         (referenceHeightDp / (if (horizontal) wDp else hDp).coerceAtLeast(18f)).coerceIn(0.85f, 2.8f)
     }
-    val safeIntensity = intensity.coerceIn(0.18f, 1.35f)
+    val safeIntensity = (if (denseParticles) 1.18f else intensity).coerceIn(0.18f, 1.35f)
     val fineSpecs = RisingTubeParticleField.fineSpecs
     val largeSpecs = RisingTubeParticleField.largeSpecs
 
@@ -578,6 +617,20 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         center = plumeCenter
     )
 
+    if (denseParticles) {
+        // Continuous coloured volume behind the bright grain, inspired by the vertical video.
+        for (i in 0..2) {
+            val center = Offset(w * (0.22f + i * 0.28f), h * 0.52f)
+            drawOval(
+                brush = Brush.radialGradient(listOf(
+                    (if (i == 1) Color(0x9A9F2CFF) else Color(0x783375EF)), Color.Transparent
+                ), center, w * 0.34f),
+                topLeft = Offset(center.x - w * 0.34f, h * 0.12f),
+                size = Size(w * 0.68f, h * 0.80f)
+            )
+        }
+    }
+
     // 2. 较大流光景深粒子（78 颗或按容器面积等比例缩减，含流光尾迹 + 饱和外晕 + 粉白/青高光核）
     val largeLimit = counts.largeCount.coerceIn(0, largeSpecs.size)
     for (i in 0 until largeLimit) {
@@ -595,7 +648,7 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             val cx = (if (horizontal) RisingTubeParticleField.horizontalProgressFromRise(ny) else nx) * w
             val cy = (if (horizontal) nx else ny) * h
             val pos = Offset(cx, cy)
-            val rPx = spec.radiusDp.dp.toPx() * radiusScale
+            val rPx = spec.radiusDp.dp.toPx() * (if (denseParticles) 1f else radiusScale)
             val plasma = spec.plasmaColor
             val core = spec.coreColor
 
@@ -635,6 +688,18 @@ internal fun DrawScope.drawRisingPlasmaParticles(
         }
     }
 
+    if (denseParticles && denseBatch != null) {
+        denseBatch.reset()
+        for (i in 0 until counts.fineCount) {
+            val spec = fineSpecs[i]
+            RisingTubeParticleField.sampleSpecValues(spec, elapsedSec, timeOffsetSec, ySpeedScale, true) { nx, ny, alpha ->
+                if (alpha > 0.12f) denseBatch.add(spec.hueMix, (1f - ny) * w, nx * h)
+            }
+        }
+        denseBatch.draw(this)
+        return
+    }
+
     // 3. 高速细微粒子（580 颗或按容器面积等比例缩减，含细腻流光火花与星点）
     val fineLimit = counts.fineCount.coerceIn(0, fineSpecs.size)
     for (i in 0 until fineLimit) {
@@ -652,7 +717,7 @@ internal fun DrawScope.drawRisingPlasmaParticles(
             val cx = (if (horizontal) RisingTubeParticleField.horizontalProgressFromRise(ny) else nx) * w
             val cy = (if (horizontal) nx else ny) * h
             val pos = Offset(cx, cy)
-            val rPx = spec.radiusDp.dp.toPx() * radiusScale
+            val rPx = spec.radiusDp.dp.toPx() * (if (denseParticles) 1f else radiusScale)
             val plasma = spec.plasmaColor
 
             if (spec.trailFactor > 0.009f) {
@@ -811,8 +876,10 @@ internal fun BlueConstellationParticlesCanvas(
     isHeroTube: Boolean = false,
     densityMultiplier: Float? = null,
     columnConcentrated: Boolean? = null,
-    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL
+    flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL,
+    denseParticles: Boolean = false
 ) {
+    val denseBatch = remember(denseParticles) { if (denseParticles) DenseParticleBatch() else null }
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
     val effectiveDensityMultiplier = densityMultiplier ?: when {
         isHeroTube -> 1.0f
@@ -836,7 +903,9 @@ internal fun BlueConstellationParticlesCanvas(
             intensity = intensity,
             radiusScale = radiusScale,
             columnConcentrated = columnConcentrated,
-            flowAxis = flowAxis
+            flowAxis = flowAxis,
+            denseParticles = denseParticles,
+            denseBatch = denseBatch
         )
     }
 }
@@ -852,6 +921,7 @@ internal fun DarkParticleDockBackdrop(
     reduceMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val denseBatch = remember { DenseParticleBatch() }
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
 
     Canvas(modifier = modifier) {
@@ -957,7 +1027,9 @@ internal fun DarkParticleDockBackdrop(
             timeOffsetSec = 0.6f,
             intensity = 0.58f,
             radiusScale = 0.76f,
-            columnConcentrated = false
+            columnConcentrated = true,
+            denseParticles = true,
+            denseBatch = denseBatch
         )
 
         // 4. 顶部弯月高光反射 + 内缩实体玻璃管壁 + 外圈高饱和紫蓝青立体描边
