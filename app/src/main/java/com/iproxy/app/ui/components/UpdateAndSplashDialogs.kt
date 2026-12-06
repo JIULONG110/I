@@ -41,7 +41,6 @@ import com.iproxy.app.BuildConfig
 import com.iproxy.app.core.update.AppUpdateInfo
 import com.iproxy.app.core.update.InstallLaunchResult
 import com.iproxy.app.core.util.FormatUtils
-import com.iproxy.app.ui.theme.CyanAccent
 import com.iproxy.app.ui.theme.ErrorRed
 
 /**
@@ -72,7 +71,7 @@ fun AppUpdateDialog(
             dismissOnBackPress = !isDownloading,
             dismissOnClickOutside = !isDownloading,
             headerExtra = {
-                BlackBrandLogo(size = 34.dp, accentGlow = CyanAccent)
+                TubeBrandLogo(size = 34.dp)
             },
             content = {
                 Text(
