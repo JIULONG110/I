@@ -78,11 +78,18 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
+import com.iproxy.app.ui.components.DarkNavPalette
+import com.iproxy.app.ui.components.rememberReduceMotionState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -843,8 +850,8 @@ internal fun subscriptionFillFraction(subs: List<Subscription>): Float? {
 }
 
 /**
- * 实体试管（横置）：玻璃管身 + 管内液面宽度 = 剩余流量占比，管内文字为到期时间与剩余流量。
- * 多订阅时液面取首个有流量数据的订阅，文字仍为各订阅摘要拼接。
+ * 实体试管（横置）：玻璃管身不变；管内液体改用开关开启态的玻璃色
+ * （深紫→靛蓝竖向渐变），并加入开关同款蓝色粒子流；液面宽度 = 剩余流量占比。
  */
 @Composable
 private fun SubscriptionTube(
@@ -852,6 +859,8 @@ private fun SubscriptionTube(
     fillFraction: Float?,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotionState()
+    val fraction = fillFraction?.coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .padding(start = 8.dp)
@@ -863,41 +872,48 @@ private fun SubscriptionTube(
             val w = size.width
             val h = size.height
             val radius = CornerRadius(h / 2f, h / 2f)
-            // 玻璃管身
+            // 玻璃管身（不变）
             drawRoundRect(
                 color = Color(0xFF0A1226),
                 cornerRadius = radius
             )
             // 管内液体（clip 到管身形状内）
             clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), radius, radius, radius, radius)) }) {
-                val fraction = fillFraction?.coerceIn(0f, 1f)
                 if (fraction != null) {
                     val fillW = fraction * w
                     if (fillW > 0f) {
+                        // 开关开启态的玻璃色：深紫→靛蓝竖向渐变
                         drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFF9F5EFF), Color(0xFF4BE8FF)),
-                                start = Offset(0f, 0f),
-                                end = Offset(fillW, h)
+                            brush = Brush.verticalGradient(
+                                0.0f to DarkNavPalette.GlassActiveTop,
+                                0.52f to DarkNavPalette.GlassActiveMid,
+                                1.0f to DarkNavPalette.GlassActiveBottom
                             ),
                             size = Size(fillW, h)
                         )
-                        // 液面高光
+                        // 顶部玻璃高光带（开关同款）
                         drawRect(
-                            color = Color.White.copy(alpha = 0.22f),
-                            topLeft = Offset(0f, 0f),
-                            size = Size(fillW, h * 0.28f)
+                            brush = Brush.verticalGradient(
+                                colors = listOf(DarkNavPalette.GlassMeniscusTop, Color.Transparent),
+                                startY = 0f,
+                                endY = h * 0.38f
+                            ),
+                            size = Size(fillW, h * 0.38f)
                         )
                     }
                 } else {
-                    // 无流量数据：整管淡淡的底色，不表示液面
+                    // 无流量数据：开关「关」态的深靛紫玻璃底色，不表示液面
                     drawRect(
-                        color = Color(0xFF2A3550),
+                        brush = Brush.verticalGradient(
+                            0.0f to DarkNavPalette.GlassIdleTop,
+                            0.55f to DarkNavPalette.GlassIdleMid,
+                            1.0f to DarkNavPalette.GlassIdleBottom
+                        ),
                         size = size
                     )
                 }
             }
-            // 玻璃管壁
+            // 玻璃管壁（不变）
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(Color(0xCCFFFFFF), Color(0x554BE8FF)),
@@ -908,6 +924,18 @@ private fun SubscriptionTube(
                 style = Stroke(width = 1.5.dp.toPx())
             )
         }
+        // 管内蓝色粒子流（开关同款），只出现在液体区域
+        if (fraction != null && fraction > 0f) {
+            BlueConstellationParticlesCanvas(
+                reduceMotion = reduceMotion,
+                densityMultiplier = 0.95f,
+                intensity = 1.15f,
+                radiusScale = 0.72f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(liquidClipShape(fraction))
+            )
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
@@ -916,6 +944,26 @@ private fun SubscriptionTube(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 12.dp)
         )
+    }
+}
+
+/** 液体区域裁剪：左端圆（管口），右端直（液面）。 */
+private fun liquidClipShape(fraction: Float) = object : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = (size.width * fraction).coerceIn(0f, size.width)
+        val r = size.height / 2f
+        val path = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    rect = Rect(Offset(0f, 0f), Size(w, size.height)),
+                    topLeft = CornerRadius(r),
+                    topRight = CornerRadius(0f),
+                    bottomRight = CornerRadius(0f),
+                    bottomLeft = CornerRadius(r)
+                )
+            )
+        }
+        return Outline.Generic(path)
     }
 }
 
