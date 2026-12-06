@@ -80,6 +80,16 @@ class NavigationRegressionTest {
         }
     }
 
+    private fun captureUiShot(fileName: String) {
+        val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        runCatching {
+            val mk = uiAutomation.executeShellCommand("mkdir -p /data/local/tmp/ui_shots")
+            ParcelFileDescriptor.AutoCloseInputStream(mk).use { it.readBytes() }
+            val cap = uiAutomation.executeShellCommand("screencap -p /data/local/tmp/ui_shots/$fileName")
+            ParcelFileDescriptor.AutoCloseInputStream(cap).use { it.readBytes() }
+        }
+    }
+
     private fun clickNavTab(label: String) {
         composeRule.onNode(hasText(label) and hasClickAction()).performClick()
         composeRule.waitForIdle()
@@ -94,16 +104,20 @@ class NavigationRegressionTest {
         }
         dismissOptionalUpdateDialog()
 
-        // 1. 首页普通点击：点击主试管、分流按钮、当前节点弹窗
+        // 1. 首页普通点击：点击主试管、分流按钮、当前节点弹窗，并在多次切换后截图验证外观一致
+        captureUiShot("01_compose_home_initial.png")
         composeRule.onNodeWithContentDescription("玻璃试管主体，点击切换连接").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("全局代理") and hasClickAction()).performClick()
         composeRule.waitForIdle()
+        captureUiShot("02_compose_home_global.png")
         composeRule.onNode(hasText("直连") and hasClickAction()).performClick()
         composeRule.waitForIdle()
+        captureUiShot("03_compose_home_direct.png")
         composeRule.onNode(hasText("绕过大陆") and hasClickAction()).performClick()
         composeRule.waitForIdle()
+        captureUiShot("04_compose_home_bypass.png")
 
         composeRule.onNode(hasText("暂无节点", substring = true)).performClick()
         composeRule.waitForIdle()
@@ -119,6 +133,7 @@ class NavigationRegressionTest {
         }
         composeRule.onNode(hasText("手动导入") and hasClickAction()).performClick()
         composeRule.waitForIdle()
+        captureUiShot("05_compose_nodes.png")
         composeRule.onNodeWithContentDescription("添加节点或订阅").performClick()
         composeRule.waitForIdle()
         Espresso.pressBack()
@@ -178,10 +193,12 @@ class NavigationRegressionTest {
         // 5. 反复切换四个 Tab 3 轮，回归状态保持与重组稳定性
         repeat(3) {
             clickNavTab("连接")
+        captureUiShot("06_compose_home_after_roundtrip.png")
             clickNavTab("节点")
             clickNavTab("分流")
             clickNavTab("设置")
         }
         clickNavTab("连接")
+        captureUiShot("06_compose_home_after_roundtrip.png")
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
 
 /** 节点选择与管理共用的横向实体玻璃试管；内容与点击操作留在上层。 */
 @Composable
@@ -83,16 +84,7 @@ internal fun HorizontalGlassTube(
                 )
                 drawRoundRect(
                     color = Color(0xFF030615).copy(alpha = (0.36f * darkness).coerceAtMost(0.72f)),
-                    cornerRadius = CornerRadius(size.height / 2f)
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        0f to Color(0xFF05091C).copy(alpha = (0.34f * darkness).coerceAtMost(0.78f)),
-                        0.5f to Color(0xFF040919).copy(alpha = (0.24f * darkness).coerceAtMost(0.68f)),
-                        1f to Color(0xFF05091C).copy(alpha = (0.34f * darkness).coerceAtMost(0.78f))
-                    ),
-                    cornerRadius = CornerRadius(size.height / 2f),
-                    style = Stroke(width = 1.8.dp.toPx())
+                    cornerRadius = CornerRadius(min(size.width, size.height) * 0.5f)
                 )
             }
             .then(clickModifier)
@@ -115,7 +107,7 @@ internal fun HorizontalGlassTube(
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
-            val radius = h * 0.5f
+            val radius = min(w, h) * 0.5f
             drawCircle(
                 brush = Brush.radialGradient(
                     listOf(Color(0x2676DFFF), Color.Transparent),
@@ -134,29 +126,41 @@ internal fun HorizontalGlassTube(
                 radius = radius * 0.95f,
                 center = Offset(w - radius * 0.45f, radius)
             )
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color(0xB8EBE7FF), Color(0x3859DFFF), Color(0x786E52E8))
-                ),
-                cornerRadius = CornerRadius(radius),
-                style = Stroke(width = 1.3.dp.toPx())
-            )
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color(0xCCFFFFFF), Color(0x514BE8FF), Color(0xB06E52E8))
-                ),
-                cornerRadius = CornerRadius(radius),
-                style = Stroke(width = 2.dp.toPx())
-            )
-            val inset = 4.dp.toPx()
-            if (w > inset * 2f && h > inset * 2f) {
+            val outerStrokePx = (if (active || accentBorder != null) 1.55.dp else 1.5.dp).toPx()
+            val halfOuter = outerStrokePx * 0.5f
+            val outerBrush = when {
+                accentBorder != null -> Brush.verticalGradient(
+                    listOf(Color(0xE8F2EDFF), accentBorder.copy(alpha = 0.88f), accentBorder.copy(alpha = 0.92f))
+                )
+                active -> Brush.verticalGradient(
+                    listOf(Color(0xF2F5EEFF), Color(0xCC9E7FFF), Color(0xDF72D8FF))
+                )
+                else -> Brush.verticalGradient(
+                    listOf(Color(0xDCEBE7FF), Color(0xB48AA8FF), Color(0xC8967EF5))
+                )
+            }
+            if (w > outerStrokePx && h > outerStrokePx) {
+                drawRoundRect(
+                    brush = outerBrush,
+                    topLeft = Offset(halfOuter, halfOuter),
+                    size = Size(w - outerStrokePx, h - outerStrokePx),
+                    cornerRadius = CornerRadius((radius - halfOuter).coerceAtLeast(1f)),
+                    style = Stroke(width = outerStrokePx)
+                )
+            }
+            val inset = bevelInset.toPx().coerceAtMost(min(w, h) * 0.18f)
+            if (inset >= 1f && w > inset * 2f + 2f && h > inset * 2f + 2f) {
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        listOf(Color(0x69FFFFFF), Color(0x164BE8FF), Color(0x4462A9FF))
+                        listOf(
+                            if (active) Color(0x82FFFFFF) else Color(0x74FFFFFF),
+                            Color(0x526CC6FF),
+                            Color(0x647A9EFF)
+                        )
                     ),
                     topLeft = Offset(inset, inset),
                     size = Size(w - inset * 2f, h - inset * 2f),
-                    cornerRadius = CornerRadius(radius - inset),
+                    cornerRadius = CornerRadius((radius - inset).coerceAtLeast(1f)),
                     style = Stroke(width = 0.9.dp.toPx())
                 )
             }
