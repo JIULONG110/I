@@ -153,8 +153,6 @@ fun NodesScreen(
     selectedNodeId: String?,
     isTestingLatency: Boolean,
     latencyTestProgress: LatencyTestProgress?,
-    bandwidthTestingNodeId: String?,
-    liveBandwidthMbps: Double?,
     isRefreshingSubs: Boolean,
     showAddSubDialogInitial: Boolean,
     onDismissAddSubInitial: () -> Unit,
@@ -163,8 +161,6 @@ fun NodesScreen(
     onDeleteNode: (String) -> Unit,
     onMeasureSingle: (String) -> Unit,
     onMeasureAll: () -> Unit,
-    onMeasureNodeBandwidth: (String) -> Unit,
-    onCancelBandwidthTest: () -> Unit,
     onClearUnreachable: () -> Unit,
     onImportClipboard: () -> Unit,
     onImportRawText: (String) -> Unit,
@@ -546,16 +542,11 @@ fun NodesScreen(
             ) {
                 items(filteredNodes, key = { node -> node.id }) { node ->
                     val isSelected = node.id == selectedNodeId
-                    val isTestingBw = node.id == bandwidthTestingNodeId
                     NodeItemCard(
                         modifier = Modifier.animateItem(),
                         node = node,
                         isSelected = isSelected,
-                        isTestingBandwidth = isTestingBw,
-                        liveBandwidthMbps = if (isTestingBw) liveBandwidthMbps else null,
-                        onSelect = { onSelectNode(node.id) },
-                        onMeasureBandwidth = { onMeasureNodeBandwidth(node.id) },
-                        onCancelBandwidth = onCancelBandwidthTest,
+                        onSelect = { onSelectNode(node.id) }
                     )
                 }
             }
@@ -1041,11 +1032,7 @@ private fun NodeItemCard(
     modifier: Modifier = Modifier,
     node: ServerNode,
     isSelected: Boolean,
-    isTestingBandwidth: Boolean,
-    liveBandwidthMbps: Double?,
-    onSelect: () -> Unit,
-    onMeasureBandwidth: () -> Unit,
-    onCancelBandwidth: () -> Unit
+    onSelect: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotionState()
     HorizontalNodeTube(
@@ -1097,26 +1084,29 @@ private fun NodeItemCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = node.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ProtoTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = node.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ProtoTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = node.badgeText(),
+                            fontSize = 9.5.sp,
+                            color = Color(0xFFD9CFFF),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = node.badgeText(),
-                        fontSize = 9.5.sp,
-                        color = Color(0xFFD9CFFF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    LatencyBadge(latencyMs = node.latencyMs, fontSize = 9.5.sp)
+                    Box(modifier = Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
+                        LatencyBadge(latencyMs = node.latencyMs, fontSize = 9.5.sp)
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1130,149 +1120,8 @@ private fun NodeItemCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    BandwidthActionPill(
-                        bandwidthMbps = node.bandwidthMbps,
-                        bandwidthTestedAt = node.bandwidthTestedAt,
-                        isTesting = isTestingBandwidth,
-                        liveMbps = liveBandwidthMbps,
-                        onStartTest = onMeasureBandwidth,
-                        onCancelTest = onCancelBandwidth,
-                        compact = true
-                    )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun BandwidthActionPill(
-    bandwidthMbps: Double?,
-    bandwidthTestedAt: Long,
-    isTesting: Boolean,
-    liveMbps: Double?,
-    onStartTest: () -> Unit,
-    onCancelTest: () -> Unit,
-    compact: Boolean = false
-) {
-    val reduceMotion = rememberReduceMotionState()
-    val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
-    val accentBorder = when {
-        isTesting -> Color(0xD64BE8FF)
-        bandwidthMbps != null -> Color(0x944BE8FF)
-        else -> Color(0x78948CFF)
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(shape)
-                .drawBehind {
-                    drawGlassCapsule3D(
-                        cornerRadiusDp = if (compact) 8.dp else 10.dp,
-                        active = isTesting,
-                        elevated = isTesting,
-                        accentBorder = accentBorder,
-                        innerBevelInsetDp = 1.2.dp
-                    )
-                }
-                .semantics { role = Role.Button }
-                .clickable(
-                    onClickLabel = if (isTesting) "取消带宽测速" else "测试节点带宽",
-                    onClick = if (isTesting) onCancelTest else onStartTest
-                )
-        ) {
-            BlueConstellationParticlesCanvas(
-                denseParticles = true,
-                reduceMotion = reduceMotion,
-                densityMultiplier = 0.65f,
-                intensity = if (isTesting) 1.05f else 0.72f,
-                radiusScale = 0.70f,
-                modifier = Modifier.matchParentSize()
-            )
-            Row(
-                modifier = Modifier.padding(horizontal = if (compact) 6.dp else 9.dp, vertical = if (compact) 1.dp else 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (isTesting) {
-                    val dotAlpha = if (reduceMotion) {
-                        1f
-                    } else {
-                        val transition = rememberInfiniteTransition(label = "bwPulse")
-                        val animated by transition.animateFloat(
-                            initialValue = 1f,
-                            targetValue = 0.35f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(750, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "bwDotAlpha"
-                        )
-                        animated
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(if (compact) 4.dp else 6.dp)
-                            .graphicsLayer { alpha = dotAlpha }
-                            .clip(CircleShape)
-                            .background(Color(0xFF4BE8FF))
-                    )
-                    val speedText = if (liveMbps != null && liveMbps.isFinite() && liveMbps >= 0.0) {
-                        String.format(Locale.US, "测速中 %.1f Mbps", liveMbps)
-                    } else {
-                        "测速中 ..."
-                    }
-                    Text(
-                        text = speedText,
-                        fontSize = if (compact) 8.5.sp else 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFBFF5FF),
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "取消带宽测速",
-                        tint = Color(0xFFBFF5FF),
-                        modifier = Modifier.size(if (compact) 9.dp else 12.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = if (bandwidthMbps != null) Color(0xFF4BE8FF) else Color(0xFFD9CFFF),
-                        modifier = Modifier.size(if (compact) 10.dp else 13.dp)
-                    )
-                    val labelText = if (bandwidthMbps != null && bandwidthMbps.isFinite() && bandwidthMbps >= 0.0) {
-                        String.format(Locale.US, "%.1f Mbps", bandwidthMbps)
-                    } else {
-                        "测带宽"
-                    }
-                    Text(
-                        text = labelText,
-                        fontSize = if (compact) 8.5.sp else 11.sp,
-                        fontWeight = if (bandwidthMbps != null) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (bandwidthMbps != null) Color(0xFFBFF5FF) else Color(0xFFD9CFFF),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        if (!isTesting && bandwidthMbps != null && bandwidthTestedAt > 0L) {
-            val testedTimeText = remember(bandwidthTestedAt) {
-                SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(bandwidthTestedAt))
-            }
-            Text(
-                text = "测于 $testedTimeText",
-                fontSize = if (compact) 8.sp else 10.sp,
-                color = ProtoTextSubtle,
-                maxLines = 1
-            )
         }
     }
 }

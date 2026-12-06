@@ -93,8 +93,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val logs by viewModel.logs.collectAsState()
     val isTestingLatency by viewModel.isTestingLatency.collectAsState()
     val latencyTestProgress by viewModel.latencyTestProgress.collectAsState()
-    val bandwidthTestingNodeId by viewModel.bandwidthTestingNodeId.collectAsState()
-    val liveBandwidthMbps by viewModel.liveBandwidthMbps.collectAsState()
     val playbackCapture by viewModel.playbackCapture.collectAsState()
     val playbackReports by viewModel.playbackReports.collectAsState()
     val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsState()
@@ -307,8 +305,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     selectedNodeId = selectedNodeId,
                                     isTestingLatency = isTestingLatency,
                                     latencyTestProgress = latencyTestProgress,
-                                    bandwidthTestingNodeId = bandwidthTestingNodeId,
-                                    liveBandwidthMbps = liveBandwidthMbps,
                                     isRefreshingSubs = isRefreshingSubs,
                                     showAddSubDialogInitial = openSubDialogOnNodes,
                                     onDismissAddSubInitial = { openSubDialogOnNodes = false },
@@ -317,8 +313,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onDeleteNode = { viewModel.deleteNode(it) },
                                     onMeasureSingle = { viewModel.measureSingleNode(it) },
                                     onMeasureAll = { viewModel.measureAllNodes() },
-                                    onMeasureNodeBandwidth = { viewModel.measureNodeBandwidth(it) },
-                                    onCancelBandwidthTest = { viewModel.cancelBandwidthTest() },
                                     onClearUnreachable = { viewModel.clearUnreachableNodes() },
                                     onImportClipboard = { importFromClipboard() },
                                     onImportRawText = { viewModel.importFromText(it) },

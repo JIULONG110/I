@@ -390,13 +390,14 @@ private fun TrafficSummaryCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 6.dp)
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.Center
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 0.dp, bottom = 3.dp)
+                modifier = Modifier.padding(bottom = 1.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -427,7 +428,7 @@ private fun TrafficSummaryCard(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(36.dp)
+                        .height(32.dp)
                         .background(ProtoDividerBlue)
                 )
                 TrafficColumn(
@@ -459,7 +460,7 @@ private fun TrafficColumn(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Canvas(modifier = Modifier.size(15.dp)) {
+            Canvas(modifier = Modifier.size(12.dp)) {
                 val sx = size.width / 16f
                 val sy = size.height / 16f
                 val stroke = Stroke(width = 2.1f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -485,23 +486,23 @@ private fun TrafficColumn(
             }
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 10.5.sp,
                 color = Color(0xFFD5CEFA)
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(1.dp))
         Text(
             text = rate,
-            fontSize = 18.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.35.sp,
             color = ProtoTextPrimary,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(1.dp))
         Text(
             text = "总计 $total",
-            fontSize = 11.sp,
+            fontSize = 9.sp,
             color = Color(0xFFA89ED2),
             maxLines = 1
         )
@@ -531,12 +532,12 @@ private fun CurrentNodeCard(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(
                     start = 24.dp,
                     end = 24.dp,
-                    top = 7.dp,
-                    bottom = 7.dp
+                    top = 5.dp,
+                    bottom = 5.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {

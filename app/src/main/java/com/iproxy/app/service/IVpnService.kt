@@ -44,6 +44,7 @@ import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.ui.MainActivity
 import com.wgtunnel.hevtunnel.TProxyService
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -111,7 +112,8 @@ class IVpnService : VpnService() {
         StrictMode.setThreadPolicy(policy)
         ensureNotificationChannel()
         registerPhysicalNetworkMonitor()
-        CoreLogBuffer.i(TAG, "IVpnService 已创建，核心版本: ${runCatching { Libv2ray.checkVersionX() }.getOrDefault("unknown")}")
+        // 不在服务创建时预加载 Xray；连接时只加载用户选择的内核。
+        CoreLogBuffer.i(TAG, "IVpnService 已创建")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -127,14 +129,14 @@ class IVpnService : VpnService() {
                 userRequestedStop = false
                 plannedSwitch = true
                 val ticket = commandTicket.incrementAndGet()
-                startForegroundWithNotification()
+                if (!startForegroundSafely()) return START_NOT_STICKY
                 launchTunnelStart(ticket)
                 return START_STICKY
             }
             ACTION_START, SERVICE_INTERFACE, null -> {
                 userRequestedStop = false
                 val ticket = commandTicket.incrementAndGet()
-                startForegroundWithNotification()
+                if (!startForegroundSafely()) return START_NOT_STICKY
                 launchTunnelStart(ticket)
                 return START_STICKY
             }
@@ -172,7 +174,19 @@ class IVpnService : VpnService() {
                 if (userRequestedStop || commandTicket.get() != ticket) {
                     return@withLock
                 }
-                startVpnTunnelInternal(retry = false)
+                try {
+                    startVpnTunnelInternal(retry = false)
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    CoreLogBuffer.e(TAG, "启动 VPN 服务时发生未处理错误", error)
+                    updateState(
+                        VpnRuntimeState(
+                            status = VpnStatus.ERROR,
+                            lastError = error.message ?: "VPN 服务启动失败"
+                        )
+                    )
+                    terminateServiceCleanly()
+                }
             }
         }
     }
@@ -257,11 +271,7 @@ class IVpnService : VpnService() {
                 activeNodeName = node.name,
                 activeNodeProtocol = node.badgeText(),
                 reconnectAttempt = if (retry) _runtimeState.value.reconnectAttempt else 0,
-                coreVersion = if (settings.proxyCore == ProxyCore.SING_BOX) {
-                    runCatching { "sing-box ${SingBoxEngine.version}" }.getOrDefault("sing-box")
-                } else {
-                    runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray")
-                }
+                coreVersion = if (settings.proxyCore == ProxyCore.SING_BOX) "sing-box" else "Xray"
             )
         )
         proxyOnlyMode = settings.proxyOnlyMode
@@ -1066,6 +1076,16 @@ class IVpnService : VpnService() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    private fun startForegroundSafely(): Boolean = runCatching {
+        startForegroundWithNotification()
+        true
+    }.getOrElse { error ->
+        CoreLogBuffer.e(TAG, "启动 VPN 前台服务失败", error)
+        updateState(VpnRuntimeState(status = VpnStatus.ERROR, lastError = error.message ?: "无法启动 VPN 服务"))
+        stopSelf()
+        false
     }
 
     private fun stopForegroundCompat() {

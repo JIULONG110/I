@@ -78,8 +78,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import libv2ray.Libv2ray
-import io.nekohasekai.libbox.Libbox
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,13 +126,8 @@ fun SettingsScreen(
     var isExportingBackup by remember { mutableStateOf(false) }
     var isImportingBackup by remember { mutableStateOf(false) }
     val isBackupBusy = isExportingBackup || isImportingBackup
-    val coreVersion = remember(settings.proxyCore) {
-        if (settings.proxyCore == ProxyCore.SING_BOX) {
-            runCatching { "sing-box ${Libbox.version()}" }.getOrDefault("sing-box")
-        } else {
-            runCatching { Libv2ray.checkVersionX() }.getOrDefault("Xray-core")
-        }
-    }
+    // 设置页不加载任一原生内核；切换内核后只在连接时初始化选中的内核。
+    val coreVersion = if (settings.proxyCore == ProxyCore.SING_BOX) "sing-box" else "Xray-core"
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupFileCodec.MIME_TYPE_JSON)

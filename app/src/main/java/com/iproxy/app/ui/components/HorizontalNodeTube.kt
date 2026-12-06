@@ -107,7 +107,6 @@ internal fun HorizontalGlassTube(
             radiusScale = radiusScale,
             modifier = Modifier
                 .matchParentSize()
-                .padding(bevelInset)
                 .clip(CircleShape)
         )
 

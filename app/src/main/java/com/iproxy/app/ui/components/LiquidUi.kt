@@ -224,15 +224,16 @@ fun PrototypeRoutingModeCard(
     val cardContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .then(if (horizontalTubeStyle) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                 .padding(
                     start = if (horizontalTubeStyle) 34.dp else 13.dp,
                     end = if (horizontalTubeStyle) 34.dp else 13.dp,
-                    top = if (horizontalTubeStyle) 7.dp else 14.dp,
-                    bottom = if (horizontalTubeStyle) 6.dp else 13.dp
-                )
+                    top = if (horizontalTubeStyle) 5.dp else 14.dp,
+                    bottom = if (horizontalTubeStyle) 5.dp else 13.dp
+                ),
+            verticalArrangement = if (horizontalTubeStyle) Arrangement.Center else Arrangement.Top
         ) {
-            Text(
+            if (!horizontalTubeStyle) Text(
                 text = title,
                 fontSize = if (horizontalTubeStyle) 13.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -261,8 +262,8 @@ fun PrototypeRoutingModeCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(if (horizontalTubeStyle) 3.dp else 10.dp))
-            Text(
+            if (!horizontalTubeStyle) Spacer(modifier = Modifier.height(10.dp))
+            if (!horizontalTubeStyle) Text(
                 text = description,
                 fontSize = if (horizontalTubeStyle) 9.5.sp else 11.sp,
                 lineHeight = if (horizontalTubeStyle) 12.sp else 16.sp,
@@ -277,7 +278,7 @@ fun PrototypeRoutingModeCard(
     if (horizontalTubeStyle) {
         HorizontalGlassTube(
             active = false,
-            modifier = modifier.fillMaxWidth().height(83.dp),
+            modifier = modifier.fillMaxWidth().height(53.dp),
             densityMultiplier = 0.38f,
             timeOffsetSec = 0.9f,
             darkness = 1.4f
