@@ -1081,8 +1081,8 @@ class AppRepository(
      * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
      * @param socksHost SOCKS 主机（默认 127.0.0.1）；测试时指向本地 SOCKS 桩
      * @param socksPort SOCKS 端口（默认取设置里的 socksPort）；测试时指向本地 SOCKS 桩的端口
-     * @param dnsSocksPort DNS 探测用的 SOCKS 端口（默认取探测专用入站端口，
-     *   见 XrayConfigGenerator.dnsProbeSocksPort）；测试时指向本地 SOCKS 桩的端口
+     * @param dnsSocksPort DNS 探测用的 SOCKS 端口（默认取双内核共用的探测专用入站端口）；
+     *   测试时指向本地 SOCKS 桩的端口
      * @param dnsResolverHost DNS 探测用的解析服务器（默认 1.1.1.1）；测试时指向本地假 DNS 服务器
      * @param dnsResolverPort DNS 探测用的端口（默认 53）；测试时指向本地假 DNS 服务器的端口
      */
@@ -1123,7 +1123,7 @@ class AppRepository(
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
 
-            val dnsPort = dnsSocksPort ?: XrayConfigGenerator.dnsProbeSocksPort(settings)
+            val dnsPort = dnsSocksPort ?: DnsLeakCheck.probeSocksPort(settings)
 
             coroutineScope {
                 val directIpDeferred = async {
@@ -1132,18 +1132,22 @@ class AppRepository(
                 val realDnsDeferred = async {
                     runCatching {
                         DnsLeakCheck.probeRealDns(socksHost, dnsPort, dnsResolverHost, dnsResolverPort)
-                    }.getOrNull()
+                    }
                 }
                 val dnsModuleDeferred = async {
                     if (probeMainDnsModule) {
-                        DnsLeakCheck.probeDnsModuleViaMainSocks(
-                            socksHost = socksHost,
-                            mainSocksPort = port,
-                            remoteDns = settings.remoteDns,
-                            expectFakeDns = settings.enableFakeDns,
-                            resolverHost = dnsResolverHost,
-                            resolverPort = dnsResolverPort
-                        )
+                        if (settings.proxyCore == ProxyCore.SING_BOX) {
+                            DnsLeakCheck.probeProxyDomainResolution(socksHost, port)
+                        } else {
+                            DnsLeakCheck.probeDnsModuleViaMainSocks(
+                                socksHost = socksHost,
+                                mainSocksPort = port,
+                                remoteDns = settings.remoteDns,
+                                expectFakeDns = settings.enableFakeDns,
+                                resolverHost = dnsResolverHost,
+                                resolverPort = dnsResolverPort
+                            )
+                        }
                     } else {
                         null
                     }
@@ -1190,7 +1194,8 @@ class AppRepository(
 
                 val trustScoreDeferred = async { fetchTrustScore(exitGeo.publicIp, fastProxyClient) }
                 val directIp = directIpDeferred.await()
-                val realDns = realDnsDeferred.await()
+                val realDnsAttempt = realDnsDeferred.await()
+                val realDns = realDnsAttempt.getOrNull()
                 val dnsModule = dnsModuleDeferred.await()
                 val trustScore = trustScoreDeferred.await()
 
@@ -1217,6 +1222,12 @@ class AppRepository(
                     remoteDnsRisk = remoteDnsRisk,
                     dnsModuleError = dnsModuleError
                 )
+                val dnsVerdictReason = if (dnsVerdictResult.verdict == DnsVerdict.NOT_MEASURED &&
+                    !isDirectMode && realDns?.whoamiIp == null) {
+                    "DNS 未测出：${DnsLeakCheck.describeProbeFailure(realDnsAttempt.exceptionOrNull())}"
+                } else {
+                    dnsVerdictResult.reason
+                }
                 val verdictResult = if (isDirectMode) {
                     LeakVerdictResult(LeakVerdict.UNKNOWN, "当前为直连模式，不适用泄漏判断")
                 } else {
@@ -1242,7 +1253,7 @@ class AppRepository(
                     verdict = verdictResult.verdict,
                     verdictReason = verdictResult.reason,
                     dnsVerdict = dnsVerdictResult.verdict,
-                    dnsVerdictReason = dnsVerdictResult.reason,
+                    dnsVerdictReason = dnsVerdictReason,
                     dnsResolverIp = realDns?.whoamiIp ?: "",
                     dnsServerId = realDns?.serverId ?: "",
                     checkedAtMs = System.currentTimeMillis(),

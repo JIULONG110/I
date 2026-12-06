@@ -137,7 +137,9 @@ class DnsLeakVerdictTest {
             remoteDnsRisk = null,
             dnsModuleError = "主 DNS 模块无法解析"
         )
-        assertEquals(DnsVerdict.LEAK_DETECTED, withModuleFail.verdict)
+        assertEquals(DnsVerdict.NOT_MEASURED, withModuleFail.verdict)
+        assertTrue(DnsLeakCheck.describeProbeFailure(java.net.SocketTimeoutException("Read timed out"))
+            .contains("不能据此判断泄漏"))
 
         assertTrue(DnsLeakCheck.isFakeDnsIp("198.18.0.5"))
         assertTrue(DnsLeakCheck.isFakeDnsIp("198.19.255.254"))

@@ -1,6 +1,7 @@
 package com.iproxy.app.core.singbox
 
 import com.google.gson.Gson
+import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProtocolType
@@ -28,7 +29,9 @@ internal object SingBoxConfigGenerator {
         val inboundAddress = if (settings.allowLanShare) "0.0.0.0" else "127.0.0.1"
         val inbounds = listOf(
             mapOf("type" to "mixed", "tag" to "mixed-in", "listen" to inboundAddress, "listen_port" to settings.socksPort, "tcp_fast_open" to settings.tcpFastOpen),
-            mapOf("type" to "http", "tag" to "http-in", "listen" to inboundAddress, "listen_port" to settings.httpPort, "tcp_fast_open" to settings.tcpFastOpen)
+            mapOf("type" to "http", "tag" to "http-in", "listen" to inboundAddress, "listen_port" to settings.httpPort, "tcp_fast_open" to settings.tcpFastOpen),
+            mapOf("type" to "socks", "tag" to "dns-probe-in", "listen" to "127.0.0.1",
+                "listen_port" to DnsLeakCheck.probeSocksPort(settings))
         )
         val proxy = outbound(node, settings, resolvedHosts)
         val rules = mutableListOf<Map<String, Any>>()
@@ -67,6 +70,9 @@ internal object SingBoxConfigGenerator {
         if (ruleSets.isNotEmpty()) route["rule_set"] = ruleSets
         if (rules.none { it["action"] == "sniff" }) rules.add(0, mapOf("action" to "sniff"))
         rules.add(1, mapOf("protocol" to "dns", "action" to "hijack-dns"))
+        // 权威 DNS 探测要作为普通 TCP 流量走完整代理链，不能被 DNS 劫持规则吞掉 TXT 回答。
+        rules.add(1, mapOf("inbound" to listOf("dns-probe-in"), "action" to "route",
+            "outbound" to if (settings.routingMode == RoutingMode.DIRECT) "direct" else "proxy"))
         route["default_domain_resolver"] = "bootstrap-dns"
         val bootstrapIp = settings.directDns.trim().takeIf(FormatUtils::isIpLiteral) ?: "223.5.5.5"
         val dns = linkedMapOf<String, Any>(

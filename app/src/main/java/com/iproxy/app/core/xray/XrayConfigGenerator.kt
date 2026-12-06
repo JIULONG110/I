@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.PolicyStrategy
 import com.iproxy.app.data.model.ProtocolType
@@ -36,17 +37,7 @@ object XrayConfigGenerator {
      * 永远“未测出”。socks-dns 入站不在那条规则的 inboundTag 里，
      * 53 端口流量按普通规则走代理出站，能真正问到 ns3。
      */
-    fun dnsProbeSocksPort(settings: AppSettings): Int {
-        val candidate = settings.socksPort + 2
-        var port = if (candidate in 1024..65535) candidate else 1024
-        repeat(65535 - 1024 + 1) {
-            if (port != settings.socksPort && port != settings.httpPort) {
-                return port
-            }
-            port = if (port >= 65535) 1024 else port + 1
-        }
-        return 10810
-    }
+    fun dnsProbeSocksPort(settings: AppSettings): Int = DnsLeakCheck.probeSocksPort(settings)
 
     /** TCP 系代理协议：TCP Fast Open 只对这类出站的 TCP 拨号生效。 */
     private val TCP_STREAM_PROTOCOLS = setOf(

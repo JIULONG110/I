@@ -1,5 +1,6 @@
 package com.iproxy.app.core.util
 
+import com.iproxy.app.data.model.AppSettings
 import org.xbill.DNS.ARecord
 import org.xbill.DNS.DClass
 import org.xbill.DNS.Message
@@ -15,6 +16,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +34,7 @@ object DnsLeakCheck {
     const val NS3_NAME = "ns3.cloudflare.com."
     const val MODULE_PROBE_DOMAIN = "one.one.one.one."
     const val CLOUDFLARE_DNS = "1.1.1.1"
+    private const val GOOGLE_DNS = "8.8.8.8"
     const val DNS_PORT = 53
     const val DNS_TIMEOUT_MS = 4_000
 
@@ -52,6 +55,17 @@ object DnsLeakCheck {
         val summary: String = "",
         val errorMessage: String? = null
     )
+
+    /** 两种内核共用的本地探测入站端口，避开用户设置的代理端口。 */
+    fun probeSocksPort(settings: AppSettings): Int {
+        val candidate = settings.socksPort + 2
+        var port = if (candidate in 1024..65535) candidate else 1024
+        repeat(65535 - 1024 + 1) {
+            if (port != settings.socksPort && port != settings.httpPort) return port
+            port = if (port >= 65535) 1024 else port + 1
+        }
+        return 10810
+    }
 
     private val DOMESTIC_PUBLIC_DNS_HOSTS = setOf(
         "223.5.5.5",
@@ -95,9 +109,26 @@ object DnsLeakCheck {
         resolverPort: Int = DNS_PORT,
         timeoutMs: Int = DNS_TIMEOUT_MS
     ): RealDnsResult {
-        val resolver = InetAddress.getByName(resolverHost)
-        val ns3Ips = queryAViaSocks(socksHost, socksPort, resolver, resolverPort, NS3_NAME, timeoutMs)
-        if (ns3Ips.isEmpty()) return RealDnsResult(null, null)
+        val resolverHosts = if (resolverHost == CLOUDFLARE_DNS && resolverPort == DNS_PORT) {
+            listOf(CLOUDFLARE_DNS, GOOGLE_DNS)
+        } else {
+            listOf(resolverHost)
+        }
+        var lastLookupError: Exception? = null
+        val resolved = resolverHosts.firstNotNullOfOrNull { host ->
+            try {
+                val resolver = InetAddress.getByName(host)
+                queryAViaSocks(socksHost, socksPort, resolver, resolverPort, NS3_NAME, timeoutMs)
+                    .takeIf { it.isNotEmpty() }?.let { resolver to it }
+            } catch (error: Exception) {
+                lastLookupError = error
+                null
+            }
+        } ?: run {
+            lastLookupError?.let { throw it }
+            return RealDnsResult(null, null)
+        }
+        val (resolver, ns3Ips) = resolved
 
         val serverIdFuture = CompletableFuture.supplyAsync {
             runCatching {
@@ -174,6 +205,30 @@ object DnsLeakCheck {
                 status = DnsModuleStatus.FAILED,
                 summary = "主 DNS 模块 ($remoteDns) 解析失败：${err.message ?: "超时"}",
                 errorMessage = "主 DNS 模块 ($remoteDns) 无法解析境外域名 (${err.message ?: "超时"})"
+            )
+        }
+    }
+
+    /** sing-box 的主入站不劫持任意 TCP/53；以 SOCKS 远端域名连接检查解析链。 */
+    fun probeProxyDomainResolution(
+        socksHost: String,
+        socksPort: Int,
+        timeoutMs: Int = DNS_TIMEOUT_MS
+    ): DnsModuleProbeResult {
+        return try {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, socksPort))
+            Socket(proxy).use { socket ->
+                socket.connect(InetSocketAddress.createUnresolved("one.one.one.one", 443), timeoutMs)
+            }
+            DnsModuleProbeResult(
+                status = DnsModuleStatus.OK,
+                summary = "代理域名连接正常（此项不验证 DNS 服务器出口）"
+            )
+        } catch (error: Exception) {
+            DnsModuleProbeResult(
+                status = DnsModuleStatus.FAILED,
+                summary = "代理域名连接失败：${error.message ?: error.javaClass.simpleName}",
+                errorMessage = "代理域名连接失败"
             )
         }
     }
@@ -325,5 +380,12 @@ object DnsLeakCheck {
             s
         }
         return if (FormatUtils.isIpLiteral(candidate)) candidate else null
+    }
+
+    fun describeProbeFailure(error: Throwable?): String = when (error) {
+        is SocketTimeoutException -> "DNS 的 TCP/53 探测超时，节点或网络可能阻断该端口；不能据此判断泄漏"
+        is java.net.ConnectException -> "DNS 探测连接失败，请检查代理内核与节点连接；不能据此判断泄漏"
+        null -> "DNS 服务没有返回查询者 IP；不能据此判断泄漏"
+        else -> "DNS 探测失败（${error.message ?: error.javaClass.simpleName}）；不能据此判断泄漏"
     }
 }

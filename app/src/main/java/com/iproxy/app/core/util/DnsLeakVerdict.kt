@@ -99,8 +99,8 @@ enum class DnsVerdict {
             val base = decide(exitIp = exitIp, dnsIp = dnsIp, directIp = directIp, directMode = false)
             if (base.verdict == NOT_LEAKED && !dnsModuleError.isNullOrBlank()) {
                 return DnsVerdictResult(
-                    LEAK_DETECTED,
-                    "出口 DNS 一致，但$dnsModuleError"
+                    NOT_MEASURED,
+                    "出口 DNS 一致，但$dnsModuleError；尚不能确认 DNS 通路正常"
                 )
             }
             return base

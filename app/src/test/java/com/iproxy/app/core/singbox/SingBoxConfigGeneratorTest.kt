@@ -1,6 +1,9 @@
 package com.iproxy.app.core.singbox
 
 import com.google.gson.JsonParser
+import com.iproxy.app.core.util.DnsLeakCheck
+import com.iproxy.app.data.repository.FakeDnsServer
+import com.iproxy.app.data.repository.Socks5Stub
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.RoutingMode
@@ -40,6 +43,13 @@ class SingBoxConfigGeneratorTest {
         assertEquals("proxy", route.get("final").asString)
         assertTrue(route.getAsJsonArray("rules").any { it.asJsonObject.get("ip_is_private")?.asBoolean == true })
         assertEquals("mixed", config.getAsJsonArray("inbounds")[0].asJsonObject.get("type").asString)
+        val probeInbound = config.getAsJsonArray("inbounds")[2].asJsonObject
+        assertEquals("dns-probe-in", probeInbound.get("tag").asString)
+        assertEquals("127.0.0.1", probeInbound.get("listen").asString)
+        assertEquals(DnsLeakCheck.probeSocksPort(AppSettings()), probeInbound.get("listen_port").asInt)
+        val probeRule = route.getAsJsonArray("rules")[1].asJsonObject
+        assertEquals("dns-probe-in", probeRule.getAsJsonArray("inbound")[0].asString)
+        assertEquals("proxy", probeRule.get("outbound").asString)
     }
 
     @Test
@@ -77,11 +87,13 @@ class SingBoxConfigGeneratorTest {
         fun freePort() = ServerSocket(0).use { it.localPort }
         val socksPort = freePort()
         val httpPort = freePort()
+        val settings = AppSettings(socksPort = socksPort, httpPort = httpPort)
+        val probePort = DnsLeakCheck.probeSocksPort(settings)
         val node = ServerNode(name = "socks", protocol = ProtocolType.SOCKS,
             server = "198.51.100.20", port = 1080)
         val config = File(rules, "startup.json").apply {
             writeText(SingBoxConfigGenerator.generate(node,
-                AppSettings(socksPort = socksPort, httpPort = httpPort), ruleDir = bundledRules))
+                settings, ruleDir = bundledRules))
         }
         val output = File(rules, "startup.log")
         val process = ProcessBuilder(binary, "run", "-c", config.absolutePath)
@@ -100,9 +112,50 @@ class SingBoxConfigGeneratorTest {
                 if (!ready) Thread.sleep(50)
             }
             assertTrue(ready, "sing-box did not accept SOCKS handshake: ${output.readText()}")
+            Socket("127.0.0.1", probePort).use { socket ->
+                socket.soTimeout = 500
+                socket.getOutputStream().write(byteArrayOf(5, 1, 0))
+                assertTrue(socket.getInputStream().readNBytes(2).contentEquals(byteArrayOf(5, 0)),
+                    "sing-box DNS probe SOCKS inbound rejected handshake: ${output.readText()}")
+            }
         } finally {
             process.destroy()
             if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `official sing-box forwards DNS probe through dedicated proxy inbound when CLI is available`() {
+        val binary = System.getenv("SING_BOX_CHECK_BINARY") ?: return
+        fun freePort() = ServerSocket(0).use { it.localPort }
+        val upstream = Socks5Stub()
+        val dns = FakeDnsServer(whoamiIp = "203.0.113.10")
+        val settings = AppSettings(socksPort = freePort(), httpPort = freePort(),
+            routingMode = RoutingMode.GLOBAL_PROXY, blockAds = false)
+        val config = File(rules, "dns-probe.json").apply {
+            writeText(SingBoxConfigGenerator.generate(
+                ServerNode(name = "local-upstream", protocol = ProtocolType.SOCKS,
+                    server = "127.0.0.1", port = upstream.port), settings))
+        }
+        val output = File(rules, "dns-probe.log")
+        val process = ProcessBuilder(binary, "run", "-c", config.absolutePath)
+            .redirectErrorStream(true).redirectOutput(output).start()
+        try {
+            val probePort = DnsLeakCheck.probeSocksPort(settings)
+            var result: DnsLeakCheck.RealDnsResult? = null
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() < deadline && process.isAlive && result == null) {
+                result = runCatching {
+                    DnsLeakCheck.probeRealDns("127.0.0.1", probePort, "127.0.0.1", dns.port, 1_000)
+                }.getOrNull()
+                if (result == null) Thread.sleep(50)
+            }
+            assertEquals("203.0.113.10", result?.whoamiIp, output.readText())
+        } finally {
+            process.destroy()
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly()
+            upstream.stop()
+            dns.stop()
         }
     }
 

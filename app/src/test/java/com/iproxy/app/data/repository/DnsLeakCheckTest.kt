@@ -167,6 +167,7 @@ class DnsLeakCheckTest {
         assertEquals(DnsVerdict.NOT_MEASURED, check.dnsVerdict)
         assertEquals("", check.dnsResolverIp)
         assertEquals(false, check.dnsMeasured)
+        assertTrue(check.dnsVerdictReason.contains("不能据此判断泄漏"))
     }
 
     @Test
