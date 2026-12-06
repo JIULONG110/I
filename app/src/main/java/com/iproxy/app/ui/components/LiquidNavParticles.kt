@@ -89,10 +89,10 @@ internal object DarkNavPalette {
     val DockBgBottom = Color(0xFC070A18)
     val DockSheenTop = Color(0x2BEBDFFF)
     val DockBorderTop = Color(0xC29F95FF)
-    val DockBorderMid = Color(0x9C55D4FF)
-    val DockBorderBottom = Color(0x889048FF)
+    val DockBorderMid = Color(0xB46CD8FF)
+    val DockBorderBottom = Color(0xBA985CFF)
     val DockInnerBevelTop = Color(0x63E4D4FF)
-    val DockInnerBevelBottom = Color(0x3D4963D8)
+    val DockInnerBevelBottom = Color(0x525D7BF0)
 
     // 底部导航选中滑块胶囊（紫-洋红-电蓝实体发光）
     val PillGlowCenter = Color(0xA6A033FF)
@@ -130,11 +130,11 @@ internal object DarkNavPalette {
     val GlassIdleBottom = Color(0xFC060A18)
 
     val GlassRimActiveTop = Color(0xEBE8D4FF)
-    val GlassRimActiveBottom = Color(0xB84CD4FF)
-    val GlassRimIdleTop = Color(0xA69F90EE)
-    val GlassRimIdleBottom = Color(0x703D78DB)
+    val GlassRimActiveBottom = Color(0xD468D4FF)
+    val GlassRimIdleTop = Color(0xC2AA9CF5)
+    val GlassRimIdleBottom = Color(0xAA6892ED)
     val GlassInnerBevelActive = Color(0x70EDD8FF)
-    val GlassInnerBevelIdle = Color(0x478A7EE0)
+    val GlassInnerBevelIdle = Color(0x579286E8)
     val GlassGlowRadialActive = Color(0x88BA3BFF)
     val GlassGlowRadialIdle = Color(0x4A4A2899)
     val GlassMeniscusTop = Color(0x30EFE4FF)
@@ -618,17 +618,16 @@ internal fun DrawScope.drawRisingPlasmaParticles(
     )
 
     if (denseParticles) {
-        // Continuous coloured volume behind the bright grain, inspired by the vertical video.
-        for (i in 0..2) {
-            val center = Offset(w * (0.22f + i * 0.28f), h * 0.52f)
-            drawOval(
-                brush = Brush.radialGradient(listOf(
-                    (if (i == 1) Color(0x9A9F2CFF) else Color(0x783375EF)), Color.Transparent
-                ), center, w * 0.34f),
-                topLeft = Offset(center.x - w * 0.34f, h * 0.12f),
-                size = Size(w * 0.68f, h * 0.80f)
+        // 连续横向紫-电蓝等离子流光底晕，铺满裁剪胶囊边界，避免多段椭圆在上下边缘交界处捏出暗缺口。
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0.00f to Color(0x5E2668EB),
+                0.22f to Color(0x743375EF),
+                0.50f to Color(0x949F2CFF),
+                0.78f to Color(0x743375EF),
+                1.00f to Color(0x5E2668EB)
             )
-        }
+        )
     }
 
     // 2. 较大流光景深粒子（78 颗或按容器面积等比例缩减，含流光尾迹 + 饱和外晕 + 粉白/青高光核）
@@ -829,7 +828,7 @@ internal fun DrawScope.drawGlassCapsule3D(
             brush = Brush.verticalGradient(
                 colors = listOf(
                     if (active) DarkNavPalette.GlassInnerBevelActive else DarkNavPalette.GlassInnerBevelIdle,
-                    Color(0x243DC9FF)
+                    Color(0x4A5EC2FF)
                 )
             ),
             topLeft = Offset(inset, inset),
@@ -839,23 +838,29 @@ internal fun DrawScope.drawGlassCapsule3D(
         )
     }
 
-    // 5. 外层 3D 立体紫/青/电蓝玻璃高光轮廓描边
+    // 5. 外层 3D 立体紫/青/电蓝玻璃高光轮廓描边（内缩半个线宽，各向保持连续实色高光）
+    val borderWidthPx = (if (active || accentBorder != null) 1.35.dp else 1.15.dp).toPx()
+    val halfBorder = borderWidthPx * 0.5f
     val borderBrush = when {
         accentBorder != null -> Brush.linearGradient(
-            listOf(accentBorder.copy(alpha = 0.95f), Color(0xFF9F4DFF).copy(alpha = 0.72f), accentBorder.copy(alpha = 0.56f))
+            listOf(accentBorder.copy(alpha = 0.95f), Color(0xFF9F4DFF).copy(alpha = 0.84f), accentBorder.copy(alpha = 0.80f))
         )
         active -> Brush.linearGradient(
-            listOf(DarkNavPalette.GlassRimActiveTop, Color(0xCCDA58FF), DarkNavPalette.GlassRimActiveBottom)
+            listOf(DarkNavPalette.GlassRimActiveTop, Color(0xD6DA58FF), DarkNavPalette.GlassRimActiveBottom)
         )
         else -> Brush.linearGradient(
-            listOf(DarkNavPalette.GlassRimIdleTop, Color(0x886A4CE8), DarkNavPalette.GlassRimIdleBottom)
+            listOf(DarkNavPalette.GlassRimIdleTop, Color(0xB28268F0), DarkNavPalette.GlassRimIdleBottom)
         )
     }
-    drawRoundRect(
-        brush = borderBrush,
-        cornerRadius = cr,
-        style = Stroke(width = if (active || accentBorder != null) 1.35.dp.toPx() else 1.05.dp.toPx())
-    )
+    if (w > borderWidthPx && h > borderWidthPx) {
+        drawRoundRect(
+            brush = borderBrush,
+            topLeft = Offset(halfBorder, halfBorder),
+            size = Size(w - borderWidthPx, h - borderWidthPx),
+            cornerRadius = CornerRadius((r - halfBorder).coerceAtLeast(1f)),
+            style = Stroke(width = borderWidthPx)
+        )
+    }
 }
 
 /**
@@ -1050,16 +1055,22 @@ internal fun DarkParticleDockBackdrop(
             cornerRadius = innerCorner,
             style = Stroke(width = 0.95.dp.toPx())
         )
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    DarkNavPalette.DockBorderTop,
-                    DarkNavPalette.DockBorderMid,
-                    DarkNavPalette.DockBorderBottom
-                )
-            ),
-            cornerRadius = capsuleCorner,
-            style = Stroke(width = 1.25.dp.toPx())
-        )
+        val dockBorderPx = 1.25.dp.toPx()
+        val halfDockBorder = dockBorderPx * 0.5f
+        if (w > dockBorderPx && h > dockBorderPx) {
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        DarkNavPalette.DockBorderTop,
+                        DarkNavPalette.DockBorderMid,
+                        DarkNavPalette.DockBorderBottom
+                    )
+                ),
+                topLeft = Offset(halfDockBorder, halfDockBorder),
+                size = Size(w - dockBorderPx, h - dockBorderPx),
+                cornerRadius = CornerRadius((h / 2f - halfDockBorder).coerceAtLeast(1f), (h / 2f - halfDockBorder).coerceAtLeast(1f)),
+                style = Stroke(width = dockBorderPx)
+            )
+        }
     }
 }

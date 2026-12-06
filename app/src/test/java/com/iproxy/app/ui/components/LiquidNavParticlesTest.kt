@@ -50,6 +50,18 @@ class LiquidNavParticlesTest {
             DarkNavPalette.GlassGlowRadialIdle
         )
 
+        listOf(
+            DarkNavPalette.DockBorderTop,
+            DarkNavPalette.DockBorderMid,
+            DarkNavPalette.DockBorderBottom,
+            DarkNavPalette.GlassRimActiveTop,
+            DarkNavPalette.GlassRimActiveBottom,
+            DarkNavPalette.GlassRimIdleTop,
+            DarkNavPalette.GlassRimIdleBottom
+        ).forEach { border ->
+            assertTrue(border.alpha >= 0.65f, "Glass border color must stay solid without transparent fade spots: $border")
+        }
+
         plasmaAndAccentColors.forEach { color ->
             assertNotNeutralGray(color)
             val maxChannel = max(color.red, max(color.green, color.blue))
