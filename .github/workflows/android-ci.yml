@@ -287,10 +287,6 @@ jobs:
             fi
             timeout 10 adb shell settings put global animator_duration_scale 0 </dev/null >/dev/null 2>&1 || true
           fi
-          mkdir -p app/build/reports/androidTests/connected/debug/notif_screenshots || true
-          timeout 20 adb pull /data/local/tmp/notif_shots/. app/build/reports/androidTests/connected/debug/notif_screenshots/ </dev/null >/dev/null 2>&1 || true
-          ls -la app/build/reports/androidTests/connected/debug/notif_screenshots/ || true
-          cat app/build/reports/androidTests/connected/debug/notif_screenshots/shade_info.txt 2>/dev/null || true
           set -e
           if [ "$RC" -ne 0 ]; then
             timeout 10 adb devices -l </dev/null >/tmp/adb-devices.txt 2>&1 || true
@@ -409,7 +405,7 @@ jobs:
           script: bash /tmp/run_android_test.sh
 
       - name: 上传测试报告
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: android-test-report
