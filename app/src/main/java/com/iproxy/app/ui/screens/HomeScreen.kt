@@ -78,9 +78,11 @@ import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
+import com.iproxy.app.data.repository.LatencyTestProgress
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.GlassDivider
 import com.iproxy.app.ui.components.GlassEmptyStateCard
+import com.iproxy.app.ui.components.GlassLoadingBar
 import com.iproxy.app.ui.components.GlassSecondaryButton
 import com.iproxy.app.ui.components.GlassSmallIconButton
 import com.iproxy.app.ui.components.LiquidGlassCard
@@ -109,10 +111,12 @@ fun HomeScreen(
     nodeCount: Int,
     settings: AppSettings,
     isTestingLatency: Boolean,
+    latencyTestProgress: LatencyTestProgress?,
     onToggleConnect: () -> Unit,
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
     onTestAllNodes: () -> Unit,
+    onCancelLatencyTest: () -> Unit,
     onChangeRoutingMode: (RoutingMode) -> Unit,
     onImportClipboard: () -> Unit,
     onOpenQrScan: () -> Unit,
@@ -200,13 +204,13 @@ fun HomeScreen(
                     compactHeight = compactHeight,
                     narrowWidth = narrowWidth,
                     isTestingLatency = isTestingLatency,
+                    latencyTestProgress = latencyTestProgress,
                     onCardClick = { showNodeModal = true },
                     onSpeedTestClick = {
-                        if (selectedNode != null) {
+                        if (nodes.isNotEmpty()) {
                             onTestAllNodes()
-                        } else {
-                            showNodeModal = true
                         }
+                        showNodeModal = true
                     }
                 )
 
@@ -262,6 +266,9 @@ fun HomeScreen(
         NodeSelectorBottomSheet(
             nodes = nodes,
             selectedNodeId = selectedNode?.id,
+            isTestingLatency = isTestingLatency,
+            latencyTestProgress = latencyTestProgress,
+            onCancelLatencyTest = onCancelLatencyTest,
             onDismiss = { showNodeModal = false },
             onSelectNode = { id ->
                 onSelectNode(id)
@@ -500,6 +507,7 @@ private fun CurrentNodeCard(
     compactHeight: Boolean,
     narrowWidth: Boolean,
     isTestingLatency: Boolean,
+    latencyTestProgress: LatencyTestProgress?,
     onCardClick: () -> Unit,
     onSpeedTestClick: () -> Unit
 ) {
@@ -565,13 +573,11 @@ private fun CurrentNodeCard(
                     }
                     if (selectedNode != null) {
                         val latencyText = when {
-                            isTestingLatency -> "…"
                             selectedNode.latencyMs == null -> "未测速"
                             selectedNode.latencyMs <= 0L -> "超时"
                             else -> "${selectedNode.latencyMs} ms"
                         }
                         val latencyColor = when {
-                            isTestingLatency -> Color(0xFFC2B7E8)
                             selectedNode.latencyMs == null -> Color(0xFFC2B7E8)
                             selectedNode.latencyMs <= 0L -> Color(0xFFFCA5A5)
                             selectedNode.latencyMs >= 500L -> WarningAmber
@@ -591,11 +597,13 @@ private fun CurrentNodeCard(
 
             SpeedPillButton(
                 label = when {
-                    selectedNode == null -> "导入"
+                    nodeCount == 0 -> "导入"
+                    isTestingLatency && latencyTestProgress != null ->
+                        "测速 ${latencyTestProgress.completed}/${latencyTestProgress.total}"
                     isTestingLatency -> "测速中"
-                    else -> "测速"
+                    else -> "全部测速"
                 },
-                isLoading = isTestingLatency && selectedNode != null,
+                isLoading = isTestingLatency,
                 narrowWidth = narrowWidth,
                 onClick = onSpeedTestClick
             )
@@ -708,6 +716,9 @@ private fun SpeedPillButton(
 private fun NodeSelectorBottomSheet(
     nodes: List<ServerNode>,
     selectedNodeId: String?,
+    isTestingLatency: Boolean,
+    latencyTestProgress: LatencyTestProgress?,
+    onCancelLatencyTest: () -> Unit,
     onDismiss: () -> Unit,
     onSelectNode: (String) -> Unit,
     onOpenNodesTab: () -> Unit,
@@ -796,6 +807,53 @@ private fun NodeSelectorBottomSheet(
                         Spacer(modifier = Modifier.height(10.dp))
                         GlassDivider()
                         Spacer(modifier = Modifier.height(12.dp))
+
+                        if (isTestingLatency) {
+                            val completed = latencyTestProgress?.completed ?: 0
+                            val total = latencyTestProgress?.total ?: nodes.size
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "节点测速中 $completed / $total",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ProtoTextPrimary
+                                    )
+                                    GlassSmallIconButton(
+                                        icon = Icons.Rounded.Close,
+                                        contentDescription = "取消测速",
+                                        sizeDp = 30.dp,
+                                        cornerRadius = 15.dp,
+                                        onClick = onCancelLatencyTest
+                                    )
+                                }
+                                latencyTestProgress?.let { progress ->
+                                    progress.latestNodeId?.let { id ->
+                                        val name = nodes.firstOrNull { it.id == id }?.name ?: "节点"
+                                        val latency = progress.latestLatencyMs
+                                        val result = if (latency == null || latency <= 0L) "超时" else "$latency ms"
+                                        Text(
+                                            text = "最近完成：$name · $result",
+                                            fontSize = 11.sp,
+                                            color = ProtoTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                GlassLoadingBar(
+                                    progress = if (total > 0) completed.toFloat() / total else null
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
 
                         Column(
                             modifier = Modifier

@@ -634,7 +634,7 @@ class AppRepository(
         val total = targets.size
         if (total == 0) return@withContext
 
-        if (!prepareCoreEnv()) return@withContext
+        check(prepareCoreEnv()) { "初始化测速核心环境失败" }
         currentCoroutineContext().ensureActive()
 
         val semaphore = Semaphore(10)

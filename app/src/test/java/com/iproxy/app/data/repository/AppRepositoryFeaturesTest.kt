@@ -259,6 +259,17 @@ class AppRepositoryFeaturesTest {
     }
 
     @Test
+    fun `measureNodesDelay reports core initialization failure instead of claiming completion`() = runBlocking {
+        val harness = FakeStorageHarness(initialNodes = listOf(testNode("n1", "Node 1")))
+        val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+        val failure = runCatching {
+            repo.measureNodesDelayWithEnv(prepareCoreEnv = { false })
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertNull(harness.readNodes().single().latencyMs)
+    }
+
+    @Test
     fun `measureNodesDelay cooperatively cancels without converting cancellation to -1 and keeps completed nodes`() = runBlocking {
         val fast = testNode("fast", "Fast")
         val slow1 = testNode("slow1", "Slow 1")

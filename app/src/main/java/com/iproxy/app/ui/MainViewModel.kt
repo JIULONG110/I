@@ -633,13 +633,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("暂无节点可测速")
             return
         }
-        autoOptimizeJob?.cancel()
+        val previousAutoOptimizeJob = autoOptimizeJob
+        previousAutoOptimizeJob?.cancel()
         val previousJob = latencyTestJob
         _isTestingLatency.value = true
         _latencyTestProgress.value = LatencyTestProgress(completed = 0, total = currentNodes.size)
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
+                previousAutoOptimizeJob?.join()
                 previousJob?.cancelAndJoin()
                 repository.measureNodesDelay { progress ->
                     if (latencyTestJob === self && self?.isActive == true) {
