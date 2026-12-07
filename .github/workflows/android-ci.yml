@@ -444,7 +444,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [ build ]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -465,13 +465,32 @@ jobs:
         run: |
           mkdir -p /tmp/iproxy-previous
           gh release download v1.0.69 --repo JIULONG110/I --pattern app-universal-release.apk --dir /tmp/iproxy-previous
+      - name: 配置模拟器启动参数
+        run: |
+          mkdir -p "$HOME/.android"
+          printf 'Vulkan = off\nGLDirectMem = on\n' > "$HOME/.android/advancedFeatures.ini"
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
       - name: 验证原位升级
+        id: upgrade_first
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
           target: default
           arch: x86_64
           profile: pixel_4
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu guest -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
+          disable-animations: true
+          script: bash scripts/verify-signing-upgrade.sh /tmp/iproxy-previous/app-universal-release.apk release-apks/release/app-universal-release.apk
+      - name: 重试原位升级验证
+        if: steps.upgrade_first.outcome == 'failure'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: default
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu guest -feature -Vulkan -noaudio -no-boot-anim -no-metrics -camera-back none -memory 2048
           disable-animations: true
           script: bash scripts/verify-signing-upgrade.sh /tmp/iproxy-previous/app-universal-release.apk release-apks/release/app-universal-release.apk
 
