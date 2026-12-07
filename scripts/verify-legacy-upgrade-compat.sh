@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Deterministic compatibility check for the one-time v1.0.70 legacy-signed update.
+# Deterministic compatibility check for updates signed with the legacy certificate.
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "Usage: $0 previous-release.apk candidate-release.apk" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "Usage: $0 previous-release.apk candidate-release.apk [expected-version-name]" >&2
   exit 2
 fi
 previous_apk=$1
@@ -18,10 +18,17 @@ apksigner_bin=${APKSIGNER:-"$ANDROID_HOME/build-tools/37.0.0/apksigner"}
 "$apksigner_bin" verify --min-sdk-version 26 "$previous_apk" >/dev/null
 "$apksigner_bin" verify --min-sdk-version 26 "$candidate_apk" >/dev/null
 
-previous_package=$("$aapt_bin" dump badging "$previous_apk" | sed -n '/^package:/p')
-candidate_package=$("$aapt_bin" dump badging "$candidate_apk" | sed -n '/^package:/p')
-if [[ "$previous_package" != *"name='com.iproxy.app' versionCode='169' versionName='1.0.69'"* ]] ||
-   [[ "$candidate_package" != *"name='com.iproxy.app' versionCode='170' versionName='1.0.70'"* ]]; then
+previous_package=$("$aapt_bin" dump badging "$previous_apk" | sed -n '/^package:/p' | head -n 1)
+candidate_package=$("$aapt_bin" dump badging "$candidate_apk" | sed -n '/^package:/p' | head -n 1)
+previous_name=$(sed -n "s/.*name='\([^']*\)'.*/\1/p" <<< "$previous_package")
+candidate_name=$(sed -n "s/.*name='\([^']*\)'.*/\1/p" <<< "$candidate_package")
+previous_code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$previous_package")
+candidate_code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$candidate_package")
+candidate_version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$candidate_package")
+if [ "$previous_name" != 'com.iproxy.app' ] || [ "$candidate_name" != "$previous_name" ] ||
+   [ -z "$previous_code" ] || [ -z "$candidate_code" ] ||
+   [ "$candidate_code" -le "$previous_code" ] ||
+   { [ -n "${3:-}" ] && [ "$candidate_version" != "$3" ]; }; then
   echo "Package name or version is not compatible with an in-place update" >&2
   exit 1
 fi
@@ -33,4 +40,4 @@ if [ -z "$previous_cert" ] || [ "$previous_cert" != "$candidate_cert" ]; then
   exit 1
 fi
 
-echo "v1.0.69 -> v1.0.70 package, version, and signing certificate are compatible"
+echo "$previous_name $previous_code -> $candidate_code ($candidate_version): package and signing certificate are compatible"
