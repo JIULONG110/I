@@ -30,3 +30,9 @@
 -keepclassmembers class * extends com.google.gson.reflect.TypeToken { *; }
 -keep class boxgo.** { *; }
 -keep class io.nekohasekai.libbox.** { *; }
+
+# eDEX globe WebView bridge
+-keep class com.iproxy.app.ui.edex.EdexGlobeBridge { *; }
+-keepclassmembers class com.iproxy.app.ui.edex.EdexGlobeBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

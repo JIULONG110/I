@@ -22,3 +22,9 @@ of the combined APK with sing-box is subject to GPL version 3 or later, along
 with the upstream sing-box notice. APK recipients can obtain the complete
 corresponding source at this repository's release tag, including the pinned
 upstream source and build instructions above.
+
+The Connect home screen bundles the Encom Globe (Rob Scanlon, MIT) as used by
+eDEX-UI, including its packed three.js renderer, plus the eDEX United Sans and
+Fira Mono faces and a Noto Sans SC subset (SIL Open Font License) for Chinese
+node names. The original eDEX interface sounds `scan.wav`, `stdin.wav`,
+`granted.wav`, and `denied.wav` play only after the silent boot log.

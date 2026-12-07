@@ -21,6 +21,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -32,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +45,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -53,7 +55,7 @@ import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.ColdOpenSplash
 import com.iproxy.app.ui.components.ColdOpenSplashGate
 import com.iproxy.app.ui.components.LiquidBackdrop
-import com.iproxy.app.ui.components.LiquidBottomNavBar
+import com.iproxy.app.ui.edex.EdexPageDots
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.screens.HomeScreen
@@ -115,7 +117,8 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsState()
     val signatureMismatch by viewModel.signatureMismatch.collectAsState()
 
-    var currentTab by remember { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 4 })
+    var pendingPage by remember { mutableStateOf<Int?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
     var showPerAppSelector by remember { mutableStateOf(false) }
     var openSubDialogOnNodes by remember { mutableStateOf(false) }
@@ -155,6 +158,13 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.refreshBatteryOptimizationState()
+    }
+
+    LaunchedEffect(showQrScanner, showPerAppSelector, showColdOpenSplash, pendingPage) {
+        val page = pendingPage ?: return@LaunchedEffect
+        if (showQrScanner || showPerAppSelector || showColdOpenSplash) return@LaunchedEffect
+        pagerState.scrollToPage(page)
+        pendingPage = null
     }
 
     LaunchedEffect(showColdOpenSplash) {
@@ -258,7 +268,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                             onScanned = { scanned ->
                                 showQrScanner = false
                                 viewModel.importFromText(scanned)
-                                currentTab = 1
+                                pendingPage = 1
                             },
                             onScanError = { err ->
                                 scope.launch { snackbarHostState.showSnackbar(err) }
@@ -278,29 +288,20 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                     }
                     else -> {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            when (currentTab) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("main_pager"),
+                                beyondViewportPageCount = 1
+                            ) { page ->
+                                when (page) {
                                 0 -> HomeScreen(
                                     runtimeState = runtimeState,
-                                    nodes = nodes,
                                     selectedNode = selectedNode,
-                                    nodeCount = nodes.size,
                                     settings = settings,
-                                    isTestingLatency = isTestingLatency,
-                                    latencyTestProgress = latencyTestProgress,
-                                    onToggleConnect = { viewModel.toggleConnection() },
-                                    onSelectNode = { viewModel.selectNode(it) },
-                                    onOpenNodesTab = { currentTab = 1 },
-                                    onTestAllNodes = { viewModel.measureAllNodes() },
-                                    onChangeRoutingMode = { viewModel.setRoutingMode(it) },
-                                    onImportClipboard = { importFromClipboard() },
-                                    onOpenQrScan = { showQrScanner = true },
-                                    onOpenAddSub = {
-                                        openSubDialogOnNodes = true
-                                        currentTab = 1
-                                    },
-                                    onShowMessage = { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
+                                    logs = logs,
+                                    onToggleConnect = { viewModel.toggleConnection() }
                                 )
                                 1 -> NodesScreen(
                                     nodes = nodes,
@@ -385,14 +386,24 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
                                 )
+                                }
                             }
+
+                            EdexPageDots(
+                                page = pagerState.currentPage,
+                                pageCount = 4,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 4.dp)
+                            )
 
                             SnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 98.dp, start = 20.dp, end = 20.dp)
+                                    .padding(bottom = 36.dp, start = 20.dp, end = 20.dp)
                             ) { data ->
                                 val reduceMotion = rememberReduceMotionState()
                                 val toastShape = RoundedCornerShape(20.dp)
@@ -427,11 +438,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 }
                             }
 
-                            LiquidBottomNavBar(
-                                currentTab = currentTab,
-                                onSelectTab = { currentTab = it },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
                         }
                     }
                 }
