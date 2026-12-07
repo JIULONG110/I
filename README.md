@@ -93,7 +93,7 @@ VMess、VLESS、Shadowsocks、Trojan、Hysteria2、WireGuard、MASQUE、SOCKS、
 
 ## 下载安装
 
-维护者发布新版本前请先完成[签名迁移与覆盖安装验证](docs/SIGNING_MIGRATION.md)；旧发布签名材料曾进入公开仓库历史。
+v1.0.70 沿用 v1.0.69 的签名，现有 Android 用户可在应用内下载并覆盖更新。维护者后续更换签名前请阅读[签名迁移与覆盖安装说明](docs/SIGNING_MIGRATION.md)；旧发布签名材料曾进入公开仓库历史。
 
 1. 打开 [Releases](https://github.com/JIULONG110/I/releases) 页面，下载最新的 APK。
 2. 需要 **Android 8.0（API 26）** 或更高版本。

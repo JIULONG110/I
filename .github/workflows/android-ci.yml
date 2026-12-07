@@ -61,7 +61,7 @@ jobs:
           fi
 
       - name: 发布签名迁移门禁
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.0.70'
         env:
           EXPECTED_SIGNER_SHA256: ${{ secrets.ANDROID_EXPECTED_SIGNER_SHA256 }}
           SIGNING_MIGRATION_APPROVED: ${{ secrets.ANDROID_SIGNING_MIGRATION_APPROVED }}
@@ -76,6 +76,10 @@ jobs:
             exit 1
           fi
           echo "ANDROID_EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER_SHA256" >> "$GITHUB_ENV"
+
+      - name: 固定 1.0.70 旧版兼容签名
+        if: github.ref == 'refs/tags/v1.0.70'
+        run: echo 'ANDROID_EXPECTED_SIGNER_SHA256=F9824C445C379D297B1F4149D6A9C3BA5069DA24AAF31A114970B54531AA72A2' >> "$GITHUB_ENV"
 
       - name: 下载核心组件并运行单元测试
         env:
@@ -107,7 +111,7 @@ jobs:
           fi
 
       - name: 使用 v3 lineage 签名 Release APK
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.0.70'
         env:
           NEW_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -140,10 +144,31 @@ jobs:
           keytool -list -keystore "$ANDROID_OLD_KEYSTORE_PATH" -storepass:env ANDROID_OLD_KEYSTORE_PASSWORD -alias "$ANDROID_OLD_KEY_ALIAS" >/dev/null
           bash scripts/sign-release-with-lineage.sh
 
+      - name: 以旧版证书签名 1.0.70 Release APK
+        if: github.ref == 'refs/tags/v1.0.70'
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin tag v1.0.69
+          export ANDROID_KEYSTORE_PATH="${{ runner.temp }}/iproxy-legacy-signing.p12"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          umask 077
+          git show 'v1.0.69:app/signing/iproxy.p12' > "$ANDROID_KEYSTORE_PATH"
+          ANDROID_KEYSTORE_PASSWORD=$(git show 'v1.0.69:app/build.gradle.kts' | sed -n 's/.*"\(iproxy[^"]*\)".*/\1/p' | sed -n '1p')
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::无法读取旧版签名口令"
+            exit 1
+          fi
+          echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+          export ANDROID_KEYSTORE_PASSWORD
+          export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+          export ANDROID_KEY_ALIAS=iproxy
+          keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          bash scripts/sign-legacy-release.sh
+
       - name: 校验 Release 签名
         if: startsWith(github.ref, 'refs/tags/v')
         env:
-          EXPECTED_SIGNER_SHA256: ${{ secrets.ANDROID_EXPECTED_SIGNER_SHA256 }}
+          EXPECTED_SIGNER_SHA256: ${{ github.ref == 'refs/tags/v1.0.70' && 'F9824C445C379D297B1F4149D6A9C3BA5069DA24AAF31A114970B54531AA72A2' || secrets.ANDROID_EXPECTED_SIGNER_SHA256 }}
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -r | head -n 1)
           if [ -z "$APKSIGNER" ]; then
@@ -159,7 +184,7 @@ jobs:
             echo "Verifying $apk ..."
             CERTS=$("$APKSIGNER" verify --min-sdk-version 28 --print-certs "$apk")
             if ! printf '%s\n' "$CERTS" | tr '[:lower:]' '[:upper:]' | grep -Fq "${EXPECTED_SIGNER_SHA256^^}"; then
-              echo "::error::$apk 的新签名证书指纹不匹配"
+              echo "::error::$apk 的签名证书指纹不匹配"
               exit 1
             fi
             "$APKSIGNER" verify --min-sdk-version 26 --max-sdk-version 27 "$apk" >/dev/null
@@ -471,3 +496,20 @@ jobs:
           files: |
             release-apks/release/*.apk
           generate_release_notes: true
+
+      - name: 确认应用内更新可见
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            latest_tag=$(gh api repos/JIULONG110/I/releases/latest --jq .tag_name)
+            apk_count=$(gh release view "$GITHUB_REF_NAME" --repo JIULONG110/I --json assets --jq '[.assets[].name | select(endswith("-release.apk"))] | length')
+            if [ "$latest_tag" = "$GITHUB_REF_NAME" ] && [ "$apk_count" -eq 5 ]; then
+              echo "Release $latest_tag is public with five installable APKs"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Release 尚未对应用内更新可见，或 APK 附件不完整"
+          exit 1

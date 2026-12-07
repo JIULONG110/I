@@ -2,6 +2,8 @@
 
 历史版本把发布密钥放进了公开仓库。即使从当前分支删除，历史提交仍可获取，必须将旧密钥视为已泄露。**不要再把签名文件、口令或生成的 lineage 提交到仓库。**
 
+v1.0.70 经维护者选择沿用旧签名，以便 v1.0.69 用户直接在应用内覆盖更新。该例外仅适用于 v1.0.70；后续版本仍须完成以下密钥迁移。
+
 ## 当前发布门槛
 
 - CI 从 GitHub Actions Secrets 读取新签名的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_EXPECTED_SIGNER_SHA256`，以及旧签名的 `ANDROID_OLD_KEYSTORE_BASE64`、`ANDROID_OLD_KEYSTORE_PASSWORD`、`ANDROID_OLD_KEY_ALIAS`、`ANDROID_OLD_KEY_PASSWORD` 和 `ANDROID_SIGNING_LINEAGE_BASE64`。Tag 构建还要求 `ANDROID_SIGNING_MIGRATION_APPROVED=true`，并拒绝公开过的旧证书作为新证书；缺任一项时发布失败。构建阶段只接收公开证书指纹，私钥仅在编译完成后的签名步骤读取并清理。普通分支只做未签名 Release 编译检查。指纹是新签名证书的 SHA-256 十六进制摘要，不是密钥口令。
