@@ -1,7 +1,5 @@
 package com.iproxy.app.ui.screens
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -205,13 +203,6 @@ private fun WorldView(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var ripple by remember { mutableIntStateOf(0) }
-    val rippleAnim = remember { Animatable(0f) }
-    LaunchedEffect(ripple) {
-        if (ripple == 0) return@LaunchedEffect
-        rippleAnim.snapTo(0f)
-        rippleAnim.animateTo(1f, tween(750))
-    }
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val side = globeH.coerceAtMost(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.92f)
         Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
@@ -220,15 +211,6 @@ private fun WorldView(
                 onScan = { sounds.play("scan") },
                 modifier = Modifier.fillMaxSize()
             )
-            if (rippleAnim.value > 0f && rippleAnim.value < 1f) {
-                val radius = side * (0.08f + 0.84f * rippleAnim.value)
-                Canvas(modifier = Modifier.size(radius)) {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 1f - rippleAnim.value),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                }
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -242,7 +224,6 @@ private fun WorldView(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {
-                            ripple++
                             sounds.play("stdin")
                             onToggle()
                         }

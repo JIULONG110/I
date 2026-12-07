@@ -35,6 +35,10 @@ private const val SCAN_AT_MS = 500f
 private const val VIEW_ANGLE = 0.630
 private const val DEGREES_PER_SECOND = 8.0
 
+private object GlobeIntroGate {
+    var started = false
+}
+
 internal fun shouldSkipEdexWebView(): Boolean {
     return runCatching {
         val clazz = Class.forName("androidx.test.platform.app.InstrumentationRegistry")
@@ -55,15 +59,21 @@ internal fun EdexGlobe(
 ) {
     val context = LocalContext.current
     val tiles = remember { loadTileCenters(context) }
+    val firstStart = remember {
+        if (GlobeIntroGate.started) false else {
+            GlobeIntroGate.started = true
+            true
+        }
+    }
     val spinningNow by rememberUpdatedState(spinning)
     var angle by remember { mutableStateOf(0.4) }
-    var intro by remember { mutableStateOf(0f) }
+    var intro by remember { mutableStateOf(if (firstStart) 0f else 1f) }
     var dim by remember { mutableStateOf(1f) }
-    var scanPlayed by remember { mutableStateOf(false) }
+    var scanPlayed by remember { mutableStateOf(!firstStart) }
 
     LaunchedEffect(Unit) {
         var last = 0L
-        var elapsedMs = 0f
+        var elapsedMs = if (firstStart) 0f else INTRO_MS
         var frozen = angle
         while (isActive) {
             val now = withFrameNanos { it }
