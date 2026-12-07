@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.pow
 import kotlinx.coroutines.delay
 
@@ -34,7 +35,7 @@ import kotlinx.coroutines.delay
  * The letter crawl is silent: no stdout, granted, or theme. The glitch logo
  * (displayTitleScreen) is skipped; 300ms after the log, home opens.
  */
-private val BootBg = Color(0xFF05080D)
+private val BootBg = Color(0xFF000000)
 private val BootFg = Color(0xFFAACFD1)
 private const val EDEX_VERSION = "2.2.8"
 
@@ -63,8 +64,13 @@ private fun BootLog(onFinished: () -> Unit) {
             .split('\n')
     }
     val kernelStamp = remember {
-        val whenText = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss z", Locale.US).format(Date())
-        "eDEX-UI Kernel version $EDEX_VERSION boot at $whenText; root:xnu-1699.22.73~1/RELEASE_X86_64"
+        val now = Date()
+        val zone = TimeZone.getDefault()
+        val whenText = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US).apply {
+            timeZone = zone
+        }.format(now)
+        val zoneName = zone.getDisplayName(zone.inDaylightTime(now), TimeZone.LONG, Locale.US)
+        "I Kernel boot at $whenText ($zoneName); root:xnu-proxy/RELEASE_AARCH64"
     }
     var text by remember { mutableStateOf("") }
     LaunchedEffect(log) {
@@ -76,11 +82,10 @@ private fun BootLog(onFinished: () -> Unit) {
                 onFinished()
                 return@LaunchedEffect
             }
-            shown.append(decodeBoot(log[i])).append('\n')
+            val line = if (i == 0) "Welcome to I · proxy core" else decodeBoot(log[i])
+            if (i == 2) shown.append(kernelStamp).append('\n')
+            shown.append(line).append('\n')
             i++
-            if (i == 2) {
-                shown.append(kernelStamp)
-            }
             text = shown.toString()
             delay(bootDelayMs(i, log.size))
         }
@@ -98,8 +103,8 @@ private fun BootLog(onFinished: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             style = TextStyle(
                 fontFamily = fonts.mono,
-                fontSize = (vh.value * 1.4f).sp,
-                lineHeight = (vh.value * 1.7f).sp,
+                fontSize = (vh.value * 0.95f).sp,
+                lineHeight = (vh.value * 1.28f).sp,
                 color = BootFg,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -108,18 +113,20 @@ private fun BootLog(onFinished: () -> Unit) {
     }
 }
 
-/** Same delays as displayLine()'s switch, including the i === 2 fall-through to 500ms. */
+/** Delays from the preview scene bootTick, which mirrors eDEX displayLine. */
 internal fun bootDelayMs(i: Int, length: Int): Long {
-    return when {
-        i == 2 || i == 4 -> 500L
+    var delay = ((1.0 - i / 1000.0).pow(3.0) * 25.0).toLong().coerceAtLeast(1L)
+    delay = when {
+        i == 4 -> 500L
         i > 4 && i < 25 -> 30L
         i == 25 -> 400L
         i == 42 -> 300L
         i > 42 && i < 82 -> 25L
         i == 83 -> 25L
-        i >= length - 2 && i < length -> 300L
-        else -> ((1.0 - i / 1000.0).pow(3.0) * 25.0).toLong().coerceAtLeast(1L)
+        i >= length - 2 -> 300L
+        else -> delay
     }
+    return delay
 }
 
 internal fun decodeBoot(line: String): String {

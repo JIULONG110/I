@@ -1127,7 +1127,7 @@ private fun NodeItemCard(
 }
 
 @Composable
-private fun AddSubscriptionDialog(
+internal fun AddSubscriptionDialog(
     initial: Subscription? = null,
     onDismiss: () -> Unit,
     onConfirm: (String, String, Boolean) -> Unit

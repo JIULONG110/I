@@ -31,7 +31,7 @@ internal class EdexSounds(context: Context) {
             ready += name
             if (pending.remove(name)) playNow(name)
         }
-        listOf("scan", "stdin", "granted", "denied").forEach { name ->
+        listOf("scan", "stdin", "granted", "denied", "panels").forEach { name ->
             runCatching {
                 context.assets.openFd("edex/audio/$name.wav").use { afd ->
                     ids[name] = pool.load(afd, 1)

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,10 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
-import com.iproxy.app.ui.edex.DeviceSample
-import com.iproxy.app.ui.edex.DeviceTelemetry
 import com.iproxy.app.ui.edex.EdexFonts
 import com.iproxy.app.ui.edex.EdexGlobe
 import com.iproxy.app.ui.edex.EdexHomeLogic
@@ -72,12 +70,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private val EdexBg = Color(0xFF05080D)
 private val EdexFg = Color(0xFFAACFD1)
-private val EdexGrey = Color(0xFF262828)
 private val Rule = Color(0x4DAACFD1)
 
 /**
@@ -86,6 +81,7 @@ private val Rule = Color(0x4DAACFD1)
 @Composable
 fun HomeScreen(
     runtimeState: VpnRuntimeState,
+    selectedNode: ServerNode?,
     onToggleConnect: () -> Unit
 ) {
     val context = LocalContext.current
@@ -93,7 +89,6 @@ fun HomeScreen(
     val sounds = remember(context) { EdexSounds(context.applicationContext) }
     DisposableEffect(sounds) { onDispose { sounds.release() } }
 
-    val sample = rememberDeviceSample(wantTun = false)
     val spinning = EdexHomeLogic.spins(runtimeState.status)
     val stateLabel = EdexHomeLogic.stateLabel(runtimeState.status)
     var previousStatus by remember { mutableStateOf<VpnStatus?>(null) }
@@ -104,14 +99,11 @@ fun HomeScreen(
 
     val upSeries = remember { EdexSeries() }
     val downSeries = remember { EdexSeries() }
-    val cpuSeries = remember { ArrayList<EdexSeries>() }
     val upBps by rememberUpdatedState(runtimeState.uplinkSpeedBps)
     val downBps by rememberUpdatedState(runtimeState.downlinkSpeedBps)
-    val liveSample by rememberUpdatedState(sample)
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         var lastTraffic = 0L
-        var lastCpu = 0L
         while (true) {
             val now = System.currentTimeMillis()
             clock = now
@@ -119,19 +111,6 @@ fun HomeScreen(
                 lastTraffic = now
                 upSeries.append(now, EdexHomeLogic.mbps(upBps).toFloat())
                 downSeries.append(now, -EdexHomeLogic.mbps(downBps).toFloat())
-            }
-            val percents = liveSample.corePercents
-            if (percents != null && now - lastCpu >= 250L) {
-                lastCpu = now
-                if (cpuSeries.size != percents.size) {
-                    cpuSeries.clear()
-                    repeat(percents.size) { cpuSeries.add(EdexSeries()) }
-                    val origin = now - 12_000L
-                    percents.forEachIndexed { index, value ->
-                        cpuSeries[index].append(origin, value)
-                    }
-                }
-                percents.forEachIndexed { index, value -> cpuSeries[index].append(now, value) }
             }
             delay(1000)
         }
@@ -143,22 +122,40 @@ fun HomeScreen(
             .background(EdexBg)
     ) {
         val vh = maxHeight / 100f
-        val statusPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bottomGap = vh * 2.6f
-        val columnHeight = (maxHeight - statusPad - navPad - bottomGap).coerceAtLeast(vh * 70f)
-        val chartFloor = vh * 34f
-        val globeH = (maxHeight * 0.40f)
-            .coerceAtMost((columnHeight - chartFloor).coerceAtLeast(vh * 28f))
-            .coerceAtLeast(vh * 28f)
+        val globeH = minOf(maxWidth * 0.72f, maxHeight * 0.34f)
+        val connected = runtimeState.status == VpnStatus.CONNECTED || runtimeState.status == VpnStatus.LOCKED
+        val channel = when (runtimeState.status) {
+            VpnStatus.CONNECTED, VpnStatus.LOCKED -> {
+                val elapsed = (System.currentTimeMillis() - runtimeState.connectedSinceMs).coerceAtLeast(0L)
+                "ACTIVE ${com.iproxy.app.core.util.FormatUtils.formatDuration(elapsed)}"
+            }
+            VpnStatus.CONNECTING -> "LINKING"
+            VpnStatus.DISCONNECTING -> "CLOSING"
+            VpnStatus.ERROR -> "ERROR"
+            VpnStatus.DISCONNECTED -> "STANDBY"
+        }
+        val nodeLine = selectedNode?.let { "${it.name} · ${it.protocol.scheme.uppercase()}" } ?: "--"
+        val latency = EdexHomeLogic.pingLabel(
+            runtimeState.status,
+            selectedNode?.latencyMs ?: runtimeState.lastLatencyMs
+        ).replace("ms", " ms")
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .edexField(vh * 2.04f)
-                .padding(top = statusPad, bottom = navPad + bottomGap)
-                .padding(horizontal = vh * 1.05f)
+                .padding(bottom = navPad + 28.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                ModuleRule(vh)
+                Row(Modifier.fillMaxWidth().padding(horizontal = vh * 0.3f)) {
+                    Text("WORLD VIEW", style = titleStyle(fonts, vh, 1.25f), modifier = Modifier.weight(1f))
+                    Text("GLOBAL NETWORK MAP", style = bodyStyle(fonts, vh, 1.0f, 0.5f))
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = vh * 0.3f, vertical = vh * 0.15f)) {
+                    Text("ENDPOINT LAT/LON", style = bodyStyle(fonts, vh, 1.0f, 0.5f), modifier = Modifier.weight(1f))
+                    Text(EdexHomeLogic.endpointLabel(runtimeState.status), style = bodyStyle(fonts, vh, 1.0f, 0.75f))
+                }
                 WorldView(
                     vh = vh,
                     globeH = globeH,
@@ -178,41 +175,45 @@ fun HomeScreen(
                     downBps = runtimeState.downlinkSpeedBps,
                     upBytes = runtimeState.totalUplinkBytes,
                     downBytes = runtimeState.totalDownlinkBytes,
-                    modifier = Modifier
-                        .height((columnHeight - globeH) * 0.46f)
-                        .padding(top = vh * 1.1f)
+                    modifier = Modifier.padding(top = vh * 0.4f)
                 )
-                CpuPanel(
-                    fonts = fonts,
-                    vh = vh,
-                    clock = clock,
-                    sample = sample,
-                    cpuSeries = cpuSeries,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = vh * 0.9f)
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = vh * 0.7f),
+                    horizontalArrangement = Arrangement.spacedBy(vh * 0.7f)
+                ) {
+                    HomeStat("CHANNEL", channel, fonts, vh, Modifier.weight(1f))
+                    HomeStat("NODE", nodeLine, fonts, vh, Modifier.weight(1.3f))
+                    HomeStat("LATENCY", latency, fonts, vh, Modifier.weight(0.9f))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = vh * 0.6f),
+                    horizontalArrangement = Arrangement.spacedBy(vh * 0.55f)
+                ) {
+                    HomeAction(
+                        label = "DISCONNECT",
+                        emphasized = false,
+                        fonts = fonts,
+                        vh = vh,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            sounds.play("stdin")
+                            if (connected) onToggleConnect()
+                        }
+                    )
+                    HomeAction(
+                        label = if (connected) "CONNECTED" else "CONNECT",
+                        emphasized = true,
+                        fonts = fonts,
+                        vh = vh,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            sounds.play("stdin")
+                            if (!connected) onToggleConnect()
+                        }
+                    )
+                }
             }
         }
-    }
-}
-
-private fun Modifier.edexField(cell: Dp): Modifier = drawBehind {
-    val step = cell.toPx()
-    if (step <= 1f) return@drawBehind
-    val dot = (step * 0.09f).coerceAtLeast(1f)
-    var y = step
-    while (y < size.height) {
-        var x = step
-        while (x < size.width) {
-            drawRect(
-                color = EdexGrey,
-                topLeft = Offset(x - dot / 2f, y - dot / 2f),
-                size = Size(dot, dot)
-            )
-            x += step
-        }
-        y += step
     }
 }
 
@@ -274,6 +275,39 @@ private fun WorldView(
 }
 
 @Composable
+private fun HomeStat(label: String, value: String, fonts: EdexFonts, vh: Dp, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .border(width = 1.dp, color = EdexFg.copy(alpha = 0.28f))
+            .padding(horizontal = vh * 0.7f, vertical = vh * 0.55f)
+    ) {
+        Text(label, style = bodyStyle(fonts, vh, 0.85f, 0.55f), maxLines = 1)
+        Text(value, style = titleStyle(fonts, vh, 1.15f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HomeAction(
+    label: String,
+    emphasized: Boolean,
+    fonts: EdexFonts,
+    vh: Dp,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .border(1.dp, if (emphasized) EdexFg else EdexFg.copy(alpha = 0.45f))
+            .background(if (emphasized) EdexFg.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = vh * 0.85f),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = titleStyle(fonts, vh, 1.05f, if (emphasized) 1f else 0.55f))
+    }
+}
+
+@Composable
 private fun TrafficPanel(
     fonts: EdexFonts,
     vh: Dp,
@@ -312,8 +346,8 @@ private fun TrafficPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(top = vh * 0.2f)
+                .height(84.dp)
+                .padding(top = 4.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -332,7 +366,7 @@ private fun TrafficPanel(
                     topDashed = true,
                     bottomDashed = false,
                     topSolid = false,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
                 )
                 EdexTrace(
                     series = listOf(down),
@@ -345,11 +379,11 @@ private fun TrafficPanel(
                     topDashed = false,
                     bottomDashed = true,
                     topSolid = true,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
                 )
             }
             Column(
-                modifier = Modifier.width(vh * 4.2f).fillMaxHeight().padding(start = vh * 0.2f),
+                modifier = Modifier.width(52.dp).fillMaxHeight().padding(start = 4.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(formatPeak(peak), style = bodyStyle(fonts, vh, 0.85f, 0.8f))
@@ -357,108 +391,6 @@ private fun TrafficPanel(
                 Text(formatPeak(-peak), style = bodyStyle(fonts, vh, 0.85f, 0.8f))
             }
         }
-    }
-}
-
-@Composable
-private fun CpuPanel(
-    fonts: EdexFonts,
-    vh: Dp,
-    clock: Long,
-    sample: DeviceSample,
-    cpuSeries: List<EdexSeries>,
-    modifier: Modifier = Modifier
-) {
-    val count = sample.corePercents?.size ?: Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-    val (left, right) = EdexHomeLogic.coreGroups(count)
-    Column(modifier = modifier.fillMaxWidth()) {
-        ModuleRule(vh)
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f)) {
-            Text("CPU USAGE", style = titleStyle(fonts, vh, 1.3f), modifier = Modifier.weight(1f))
-            Text(
-                sample.cpuLabel,
-                style = bodyStyle(fonts, vh, 1.0f, 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1.4f)
-            )
-        }
-        CpuRow(
-            label = EdexHomeLogic.coreLabel(left),
-            avg = EdexHomeLogic.formatAvg(sample.corePercents?.slice(left).orEmpty()),
-            series = left.mapNotNull { cpuSeries.getOrNull(it) },
-            clock = clock,
-            fonts = fonts,
-            vh = vh,
-            modifier = Modifier.fillMaxWidth().weight(1f)
-        )
-        right?.let { range ->
-            CpuRow(
-                label = EdexHomeLogic.coreLabel(range),
-                avg = EdexHomeLogic.formatAvg(sample.corePercents?.slice(range).orEmpty()),
-                series = range.mapNotNull { cpuSeries.getOrNull(it) },
-                clock = clock,
-                fonts = fonts,
-                vh = vh,
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = vh * 0.25f),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Stat("TEMP", EdexHomeLogic.formatTemp(sample.tempC), fonts, vh)
-            Stat("SPD", EdexHomeLogic.formatGhz(sample.speedGhz), fonts, vh)
-            Stat("MAX", EdexHomeLogic.formatGhz(sample.maxGhz), fonts, vh)
-            Stat("TASKS", EdexHomeLogic.formatTasks(sample.tasks), fonts, vh)
-        }
-    }
-}
-
-@Composable
-private fun CpuRow(
-    label: String,
-    avg: String,
-    series: List<EdexSeries>,
-    clock: Long,
-    fonts: EdexFonts,
-    vh: Dp,
-    modifier: Modifier
-) {
-    var widthPx by remember { mutableIntStateOf(0) }
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.width(vh * 8.5f)) {
-            Text(label, style = titleStyle(fonts, vh, 1.15f), maxLines = 1)
-            Text(avg, style = bodyStyle(fonts, vh, 1.0f, 0.5f), maxLines = 1)
-        }
-        val window = (widthPx * 50L).coerceAtLeast(6_000L)
-        val lines = series.map { it.points(clock, window, 500L) }
-        EdexTrace(
-            series = lines,
-            nowMs = clock,
-            windowMs = window,
-            minY = 0f,
-            maxY = 100f,
-            showGrid = false,
-            millisPerLine = 0L,
-            topDashed = true,
-            bottomDashed = true,
-            topSolid = false,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(vertical = vh * 0.25f)
-                .onSizeChanged { widthPx = it.width }
-        )
-    }
-}
-
-@Composable
-private fun Stat(label: String, value: String, fonts: EdexFonts, vh: Dp) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, style = bodyStyle(fonts, vh, 1.0f, 0.85f))
-        Text(value, style = bodyStyle(fonts, vh, 1.05f, 0.5f))
     }
 }
 
@@ -491,28 +423,3 @@ private fun bodyStyle(fonts: EdexFonts, vh: Dp, sizeVh: Float, alpha: Float) = T
 )
 
 private fun formatPeak(value: Float): String = String.format(Locale.US, "%.2f", value)
-
-@Composable
-private fun rememberDeviceSample(wantTun: Boolean): DeviceSample {
-    var sample by remember {
-        mutableStateOf(
-            DeviceSample(
-                corePercents = null,
-                tempC = null,
-                speedGhz = null,
-                maxGhz = null,
-                tasks = null,
-                cpuLabel = "--",
-                tunName = null
-            )
-        )
-    }
-    LaunchedEffect(wantTun) {
-        sample = sample.copy(cpuLabel = withContext(Dispatchers.Default) { DeviceTelemetry.cpuLabel() })
-        while (true) {
-            sample = withContext(Dispatchers.Default) { DeviceTelemetry.sample(wantTun) }
-            delay(500)
-        }
-    }
-    return sample
-}
