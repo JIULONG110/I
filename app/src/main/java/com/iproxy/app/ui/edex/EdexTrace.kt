@@ -65,7 +65,7 @@ internal fun EdexTrace(
             val path = Path()
             points.forEachIndexed { index, (time, value) ->
                 val x = ((time - start).toFloat() / window) * size.width
-                val y = ((maxY - value) / span) * size.height
+                val y = (((maxY - value) / span) * size.height).coerceIn(1.5f, size.height - 1.5f)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(

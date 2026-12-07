@@ -32,9 +32,15 @@ internal object EdexHomeLogic {
         RoutingMode.DIRECT -> "直连"
     }
 
-    /** 节点测速结果。未测或超时显示 --ms，不编造延迟。 */
-    fun pingLabel(latencyMs: Long?): String {
-        if (latencyMs == null || latencyMs <= 0L) return "--ms"
+    /**
+     * 断开时不显示节点历史测速，避免 OFFLINE 旁边出现一个像实时延迟的数字。
+     * 连接中 / 已连接 / 锁定才显示最近一次真实测速。
+     */
+    fun pingLabel(status: VpnStatus, latencyMs: Long?): String {
+        val show = status == VpnStatus.CONNECTED ||
+            status == VpnStatus.CONNECTING ||
+            status == VpnStatus.LOCKED
+        if (!show || latencyMs == null || latencyMs <= 0L) return "--ms"
         return "${latencyMs}ms"
     }
 

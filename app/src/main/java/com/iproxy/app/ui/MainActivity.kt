@@ -298,9 +298,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 when (page) {
                                 0 -> HomeScreen(
                                     runtimeState = runtimeState,
-                                    selectedNode = selectedNode,
-                                    settings = settings,
-                                    logs = logs,
                                     onToggleConnect = { viewModel.toggleConnection() }
                                 )
                                 1 -> NodesScreen(

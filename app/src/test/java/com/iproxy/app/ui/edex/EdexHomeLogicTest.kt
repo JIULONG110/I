@@ -20,9 +20,10 @@ class EdexHomeLogicTest {
 
     @Test
     fun `missing metrics stay blank and speeds use real bytes`() {
-        assertEquals("--ms", EdexHomeLogic.pingLabel(null))
-        assertEquals("--ms", EdexHomeLogic.pingLabel(0))
-        assertEquals("58ms", EdexHomeLogic.pingLabel(58))
+        assertEquals("--ms", EdexHomeLogic.pingLabel(VpnStatus.DISCONNECTED, 358))
+        assertEquals("--ms", EdexHomeLogic.pingLabel(VpnStatus.CONNECTED, null))
+        assertEquals("--ms", EdexHomeLogic.pingLabel(VpnStatus.CONNECTED, 0))
+        assertEquals("58ms", EdexHomeLogic.pingLabel(VpnStatus.CONNECTED, 58))
         assertEquals("(OFFLINE)", EdexHomeLogic.endpointLabel(VpnStatus.DISCONNECTED))
         assertEquals("--", EdexHomeLogic.endpointLabel(VpnStatus.CONNECTED))
         assertEquals("--" to "", EdexHomeLogic.tunnel(VpnStatus.DISCONNECTED, false, "tun0"))

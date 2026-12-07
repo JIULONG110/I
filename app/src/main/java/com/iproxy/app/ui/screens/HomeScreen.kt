@@ -1,10 +1,5 @@
 package com.iproxy.app.ui.screens
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.BatteryManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -46,10 +41,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -62,15 +54,9 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import com.iproxy.app.data.model.AppSettings
-import com.iproxy.app.data.model.LogEntry
-import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
 import com.iproxy.app.ui.edex.DeviceSample
@@ -100,9 +86,6 @@ private val Rule = Color(0x4DAACFD1)
 @Composable
 fun HomeScreen(
     runtimeState: VpnRuntimeState,
-    selectedNode: ServerNode?,
-    settings: AppSettings,
-    logs: List<LogEntry>,
     onToggleConnect: () -> Unit
 ) {
     val context = LocalContext.current
@@ -110,40 +93,11 @@ fun HomeScreen(
     val sounds = remember(context) { EdexSounds(context.applicationContext) }
     DisposableEffect(sounds) { onDispose { sounds.release() } }
 
-    val battery = rememberBatteryPercent()
-    val wantTun = runtimeState.status == VpnStatus.CONNECTED || runtimeState.status == VpnStatus.LOCKED
-    val sample = rememberDeviceSample(wantTun)
+    val sample = rememberDeviceSample(wantTun = false)
     val spinning = EdexHomeLogic.spins(runtimeState.status)
     val stateLabel = EdexHomeLogic.stateLabel(runtimeState.status)
-    val ping = EdexHomeLogic.pingLabel(selectedNode?.latencyMs ?: runtimeState.lastLatencyMs)
-    val route = EdexHomeLogic.routeLabel(settings.routingMode)
-    val (ipv4, iface) = EdexHomeLogic.tunnel(runtimeState.status, settings.proxyOnlyMode, sample.tunName)
-    val endpoint = EdexHomeLogic.endpointLabel(runtimeState.status)
-
-    val shell = remember {
-        androidx.compose.runtime.mutableStateListOf(
-            "I proxy shell ready",
-            "waiting · tap globe to connect"
-        )
-    }
     var previousStatus by remember { mutableStateOf<VpnStatus?>(null) }
-    val nodeName = runtimeState.activeNodeName ?: selectedNode?.name
-    val scheme = selectedNode?.protocol?.scheme
-    LaunchedEffect(runtimeState.status, nodeName, scheme, ping, route, iface, runtimeState.lastError) {
-        val lines = EdexHomeLogic.shellLines(
-            previous = previousStatus,
-            next = runtimeState.status,
-            nodeName = nodeName,
-            scheme = scheme,
-            ping = ping,
-            route = route,
-            iface = iface,
-            error = runtimeState.lastError
-        )
-        if (lines.isNotEmpty()) {
-            shell.addAll(lines)
-            while (shell.size > 8) shell.removeAt(0)
-        }
+    LaunchedEffect(runtimeState.status) {
         EdexHomeLogic.soundsFor(previousStatus, runtimeState.status).forEach { sounds.play(it) }
         previousStatus = runtimeState.status
     }
@@ -167,11 +121,15 @@ fun HomeScreen(
                 downSeries.append(now, -EdexHomeLogic.mbps(downBps).toFloat())
             }
             val percents = liveSample.corePercents
-            if (percents != null && now - lastCpu >= 500L) {
+            if (percents != null && now - lastCpu >= 250L) {
                 lastCpu = now
                 if (cpuSeries.size != percents.size) {
                     cpuSeries.clear()
                     repeat(percents.size) { cpuSeries.add(EdexSeries()) }
+                    val origin = now - 12_000L
+                    percents.forEachIndexed { index, value ->
+                        cpuSeries[index].append(origin, value)
+                    }
                 }
                 percents.forEachIndexed { index, value -> cpuSeries[index].append(now, value) }
             }
@@ -187,13 +145,12 @@ fun HomeScreen(
         val vh = maxHeight / 100f
         val statusPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bottomGap = vh * 2.35f
+        val bottomGap = vh * 2.6f
         val columnHeight = (maxHeight - statusPad - navPad - bottomGap).coerceAtLeast(vh * 70f)
-        val globeH = (maxHeight * 0.38f)
-            .coerceAtMost(columnHeight - vh * 50f)
-            .coerceAtLeast(vh * 22f)
-        val rest = (columnHeight - globeH).coerceAtLeast(vh * 40f)
-        val unit = rest / 54f
+        val chartFloor = vh * 34f
+        val globeH = (maxHeight * 0.40f)
+            .coerceAtMost((columnHeight - chartFloor).coerceAtLeast(vh * 28f))
+            .coerceAtLeast(vh * 28f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,31 +159,14 @@ fun HomeScreen(
                 .padding(horizontal = vh * 1.05f)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Header(
-                    fonts = fonts,
-                    vh = vh,
-                    battery = battery,
-                    modifier = Modifier.height(unit * 5.2f)
-                )
                 WorldView(
-                    fonts = fonts,
                     vh = vh,
                     globeH = globeH,
-                    endpoint = endpoint,
                     spinning = spinning,
                     stateLabel = stateLabel,
                     sounds = sounds,
                     onToggle = onToggleConnect,
-                    modifier = Modifier.height(unit * 4.8f + globeH)
-                )
-                NetworkStatus(
-                    fonts = fonts,
-                    vh = vh,
-                    stateLabel = stateLabel,
-                    ipv4 = ipv4,
-                    ping = ping,
-                    iface = iface,
-                    modifier = Modifier.height(unit * 6.6f)
+                    modifier = Modifier.height(globeH)
                 )
                 TrafficPanel(
                     fonts = fonts,
@@ -238,7 +178,9 @@ fun HomeScreen(
                     downBps = runtimeState.downlinkSpeedBps,
                     upBytes = runtimeState.totalUplinkBytes,
                     downBytes = runtimeState.totalDownlinkBytes,
-                    modifier = Modifier.height(unit * 12.6f)
+                    modifier = Modifier
+                        .height((columnHeight - globeH) * 0.46f)
+                        .padding(top = vh * 1.1f)
                 )
                 CpuPanel(
                     fonts = fonts,
@@ -246,20 +188,9 @@ fun HomeScreen(
                     clock = clock,
                     sample = sample,
                     cpuSeries = cpuSeries,
-                    modifier = Modifier.height(unit * 15.2f)
-                )
-                ShellPanel(
-                    fonts = fonts,
-                    vh = vh,
-                    lines = shell,
-                    logs = logs,
-                    stateLabel = stateLabel,
-                    iface = iface,
-                    ipv4 = ipv4,
-                    ping = ping,
-                    nodeName = nodeName,
-                    route = route,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = vh * 0.9f)
                 )
             }
         }
@@ -286,63 +217,9 @@ private fun Modifier.edexField(cell: Dp): Modifier = drawBehind {
 }
 
 @Composable
-private fun Header(
-    fonts: EdexFonts,
-    vh: Dp,
-    battery: Int?,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("CONNECT", style = titleStyle(fonts, vh, 1.25f), modifier = Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(vh * 0.45f)) {
-                Text("I  ·  PROXY", style = titleStyle(fonts, vh, 1.15f))
-                BatteryGlyph(percent = battery, vh = vh)
-                Text(battery?.let { "$it%" } ?: "--%", style = bodyStyle(fonts, vh, 1.05f, 0.7f))
-            }
-            Text(
-                "PAGE 01 / 04",
-                style = bodyStyle(fonts, vh, 1.05f, 0.55f),
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                "TAP GLOBE TO TOGGLE",
-                style = bodyStyle(fonts, vh, 0.95f, 0.45f),
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                "SWIPE  ←  →",
-                style = bodyStyle(fonts, vh, 0.95f, 0.45f),
-                textAlign = TextAlign.End
-            )
-        }
-    }
-}
-
-@Composable
-private fun BatteryGlyph(percent: Int?, vh: Dp) {
-    val filled = ((percent ?: 0) / 25).coerceIn(0, 4)
-    Row(horizontalArrangement = Arrangement.spacedBy(vh * 0.12f), verticalAlignment = Alignment.CenterVertically) {
-        repeat(4) { index ->
-            Box(
-                modifier = Modifier
-                    .width(vh * 0.28f)
-                    .height(vh * 0.85f)
-                    .background(if (percent != null && index < filled) EdexFg else EdexFg.copy(alpha = 0.28f))
-            )
-        }
-    }
-}
-
-@Composable
 private fun WorldView(
-    fonts: EdexFonts,
     vh: Dp,
     globeH: Dp,
-    endpoint: String,
     spinning: Boolean,
     stateLabel: String,
     sounds: EdexSounds,
@@ -356,117 +233,43 @@ private fun WorldView(
         rippleAnim.snapTo(0f)
         rippleAnim.animateTo(1f, tween(750))
     }
-    Column(modifier = modifier.fillMaxWidth()) {
-        ModuleRule(vh)
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f)) {
-            Text("WORLD VIEW", style = titleStyle(fonts, vh, 1.35f), modifier = Modifier.weight(1f))
-            Text("GLOBAL NETWORK MAP", style = bodyStyle(fonts, vh, 1.05f, 0.5f))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f, vertical = vh * 0.15f)
-        ) {
-            Text("ENDPOINT LAT/LON", style = bodyStyle(fonts, vh, 1.0f, 0.5f), modifier = Modifier.weight(1f))
-            Text(endpoint, style = bodyStyle(fonts, vh, 1.0f, 0.7f))
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            val side = globeH.coerceAtMost(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.92f)
-            Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
-                EdexGlobe(
-                    spinning = spinning,
-                    onStarted = { sounds.play("scan") },
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (rippleAnim.value > 0f && rippleAnim.value < 1f) {
-                    val radius = side * (0.08f + 0.84f * rippleAnim.value)
-                    Canvas(modifier = Modifier.size(radius)) {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 1f - rippleAnim.value),
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-                    }
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val side = globeH.coerceAtMost(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.92f)
+        Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
+            EdexGlobe(
+                spinning = spinning,
+                onScan = { sounds.play("scan") },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (rippleAnim.value > 0f && rippleAnim.value < 1f) {
+                val radius = side * (0.08f + 0.84f * rippleAnim.value)
+                Canvas(modifier = Modifier.size(radius)) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 1f - rippleAnim.value),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("globe_power_switch")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "地球仪电源开关，点击切换连接"
-                            stateDescription = stateLabel
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                ripple++
-                                sounds.play("stdin")
-                                onToggle()
-                            }
-                        )
-                )
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("globe_power_switch")
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "地球仪电源开关，点击切换连接"
+                        stateDescription = stateLabel
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            ripple++
+                            sounds.play("stdin")
+                            onToggle()
+                        }
+                    )
+            )
         }
-        Text(
-            "GLOBE = POWER SWITCH",
-            style = bodyStyle(fonts, vh, 0.95f, 0.42f).copy(letterSpacing = (vh.value * 0.14f).sp),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(bottom = vh * 0.15f)
-        )
-    }
-}
-
-@Composable
-private fun NetworkStatus(
-    fonts: EdexFonts,
-    vh: Dp,
-    stateLabel: String,
-    ipv4: String,
-    ping: String,
-    iface: String,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
-        ModuleRule(vh)
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f)) {
-            Text("NETWORK STATUS", style = titleStyle(fonts, vh, 1.35f), modifier = Modifier.weight(1f))
-            Text(iface, style = bodyStyle(fonts, vh, 1.05f, 0.55f))
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = vh * 0.35f, vertical = vh * 0.35f)
-        ) {
-            StatusCell("STATE", stateLabel, fonts, vh, Modifier.weight(1.05f))
-            StatusCell("IPv4", ipv4, fonts, vh, Modifier.weight(1.7f))
-            StatusCell("PING", ping, fonts, vh, Modifier.weight(0.8f), TextAlign.End)
-        }
-    }
-}
-
-@Composable
-private fun StatusCell(
-    label: String,
-    value: String,
-    fonts: EdexFonts,
-    vh: Dp,
-    modifier: Modifier,
-    align: TextAlign = TextAlign.Start
-) {
-    Column(modifier = modifier) {
-        Text(label, style = bodyStyle(fonts, vh, 0.9f, 0.5f), textAlign = align, modifier = Modifier.fillMaxWidth())
-        Text(
-            value,
-            style = titleStyle(fonts, vh, 1.2f),
-            textAlign = align,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -630,11 +433,7 @@ private fun CpuRow(
             Text(avg, style = bodyStyle(fonts, vh, 1.0f, 0.5f), maxLines = 1)
         }
         val window = (widthPx * 50L).coerceAtLeast(6_000L)
-        val lines = if (series.isEmpty()) {
-            emptyList()
-        } else {
-            series.map { it.points(clock, window, 500L) }
-        }
+        val lines = series.map { it.points(clock, window, 500L) }
         EdexTrace(
             series = lines,
             nowMs = clock,
@@ -660,122 +459,6 @@ private fun Stat(label: String, value: String, fonts: EdexFonts, vh: Dp) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = bodyStyle(fonts, vh, 1.0f, 0.85f))
         Text(value, style = bodyStyle(fonts, vh, 1.05f, 0.5f))
-    }
-}
-
-@Composable
-private fun ShellPanel(
-    fonts: EdexFonts,
-    vh: Dp,
-    lines: List<String>,
-    logs: List<LogEntry>,
-    stateLabel: String,
-    iface: String,
-    ipv4: String,
-    ping: String,
-    nodeName: String?,
-    route: String,
-    modifier: Modifier = Modifier
-) {
-    var tab by remember { mutableIntStateOf(0) }
-    val cut = vh * 1.1f
-    val shape = remember(cut) { ShellClip(cut) }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = vh * 0.35f, bottom = vh * 0.2f)
-            .clip(shape)
-            .drawBehind {
-                val stroke = Stroke(width = (vh * 0.18f).toPx())
-                val path = shellPath(size, cut.toPx())
-                drawPath(path, EdexFg.copy(alpha = 0.5f), style = stroke)
-            }
-            .padding(vh * 0.45f)
-    ) {
-        ShellTabs(selected = tab, fonts = fonts, vh = vh, onSelect = { tab = it })
-        val body = when (tab) {
-            1 -> buildString {
-                appendLine("state  $stateLabel")
-                appendLine("if     ${iface.ifBlank { "--" }}")
-                appendLine("ipv4   $ipv4")
-                appendLine("ping   $ping")
-                appendLine("node   ${nodeName?.ifBlank { null } ?: "(none)"}")
-                append("route  $route")
-            }
-            2 -> if (logs.isEmpty()) {
-                "(no log lines)"
-            } else {
-                logs.takeLast(8).joinToString("\n") { entry ->
-                    val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestampMs))
-                    "$time ${entry.level} ${entry.message}"
-                }
-            }
-            else -> lines.joinToString("\n") + "\n_"
-        }
-        Text(
-            text = body,
-            style = TextStyle(
-                fontFamily = fonts.mono,
-                fontSize = (vh.value * 1.05f).sp,
-                lineHeight = (vh.value * 1.5f).sp,
-                color = EdexFg,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            modifier = Modifier.fillMaxSize().padding(horizontal = vh * 0.35f, vertical = vh * 0.25f),
-            overflow = TextOverflow.Clip
-        )
-    }
-}
-
-@Composable
-private fun ShellTabs(
-    selected: Int,
-    fonts: EdexFonts,
-    vh: Dp,
-    onSelect: (Int) -> Unit
-) {
-    val labels = listOf("SHELL", "CONN", "LOG")
-    Box(modifier = Modifier.fillMaxWidth().height(vh * 2.6f)) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val skew = size.height * 0.7f
-            val tabW = size.width / labels.size
-            labels.indices.forEach { index ->
-                val left = index * tabW
-                val path = Path().apply {
-                    moveTo(left + skew, 0f)
-                    lineTo(left + tabW, 0f)
-                    lineTo(left + tabW - skew, size.height)
-                    lineTo(left, size.height)
-                    close()
-                }
-                if (index == selected) {
-                    drawPath(path, EdexFg.copy(alpha = 0.16f))
-                }
-            }
-            drawLine(
-                EdexFg.copy(alpha = 0.5f),
-                Offset(0f, size.height - 1f),
-                Offset(size.width, size.height - 1f),
-                strokeWidth = 1.5f
-            )
-        }
-        Row(modifier = Modifier.fillMaxSize()) {
-            labels.forEachIndexed { index, label ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelect(index) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, style = titleStyle(fonts, vh, 1.1f, if (index == selected) 1f else 0.7f))
-                }
-            }
-        }
     }
 }
 
@@ -808,46 +491,6 @@ private fun bodyStyle(fonts: EdexFonts, vh: Dp, sizeVh: Float, alpha: Float) = T
 )
 
 private fun formatPeak(value: Float): String = String.format(Locale.US, "%.2f", value)
-
-private class ShellClip(private val cut: Dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        return Outline.Generic(shellPath(size, with(density) { cut.toPx() }))
-    }
-}
-
-private fun shellPath(size: Size, cutPx: Float): Path {
-    val cut = cutPx.coerceAtMost(size.minDimension / 3f)
-    return Path().apply {
-        moveTo(0f, 0f)
-        lineTo(size.width - cut, 0f)
-        lineTo(size.width, cut)
-        lineTo(size.width, size.height)
-        lineTo(cut, size.height)
-        lineTo(0f, size.height - cut)
-        close()
-    }
-}
-
-@Composable
-private fun rememberBatteryPercent(): Int? {
-    val context = LocalContext.current
-    var percent by remember { mutableStateOf<Int?>(null) }
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent == null) return
-                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                percent = if (level >= 0 && scale > 0) level * 100 / scale else null
-            }
-        }
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        val sticky = ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        if (sticky != null) receiver.onReceive(context, sticky)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-    return percent
-}
 
 @Composable
 private fun rememberDeviceSample(wantTun: Boolean): DeviceSample {
