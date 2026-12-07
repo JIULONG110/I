@@ -122,7 +122,7 @@ class NavigationRegressionTest {
         // 3. 再左滑到分流页：切换分流规则 / 运行日志、广告开关与自定义规则保存
         swipePager(forward = true)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("智能分流").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("ROUTING  /  PAGE 03 / 04").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNode(hasText("全局代理") and hasClickAction()).performClick()
         composeRule.waitForIdle()
@@ -145,7 +145,7 @@ class NavigationRegressionTest {
         // 4. 再左滑到设置页
         swipePager(forward = true)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("暗黑界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("终端界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
         }
         // 先滚动到下方开关，使「FakeDNS 加速」高出悬浮底栏，避免点击落入底部导航栏
         composeRule.onNode(hasText("TLS Fragment 分片防阻断", substring = true)).performScrollTo()

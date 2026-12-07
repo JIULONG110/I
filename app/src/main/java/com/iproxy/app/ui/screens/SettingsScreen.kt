@@ -198,15 +198,15 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "设置",
-            fontSize = 24.sp,
+            text = "SETTINGS  /  PAGE 04 / 04",
+            fontSize = 17.sp,
             lineHeight = 29.sp,
             fontWeight = FontWeight.Bold,
             color = ProtoTextPrimary,
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Text(
-            text = "暗黑界面 · 核心参数与备份",
+            text = "终端界面 · 核心参数与备份",
             fontSize = 13.sp,
             color = ProtoTextMuted,
             modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)

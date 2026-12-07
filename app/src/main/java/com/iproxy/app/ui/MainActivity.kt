@@ -54,7 +54,7 @@ import com.iproxy.app.ui.components.AppUpdateDialog
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.ColdOpenSplash
 import com.iproxy.app.ui.components.ColdOpenSplashGate
-import com.iproxy.app.ui.components.LiquidBackdrop
+import com.iproxy.app.ui.components.EdexBackdrop
 import com.iproxy.app.ui.edex.EdexPageDots
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
@@ -260,7 +260,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
             )
             return@IProxyTheme
         }
-        LiquidBackdrop(status = runtimeState.status) {
+        EdexBackdrop {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     showQrScanner -> {

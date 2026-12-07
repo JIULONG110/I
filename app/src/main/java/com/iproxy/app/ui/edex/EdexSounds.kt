@@ -2,6 +2,7 @@ package com.iproxy.app.ui.edex
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import android.os.Looper
  * 只播放随设计附带的 eDEX 音效：scan / stdin / granted / denied。不播主题音乐。
  */
 internal class EdexSounds(context: Context) {
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val main = Handler(Looper.getMainLooper())
     private val pool = SoundPool.Builder()
         .setMaxStreams(4)
@@ -58,6 +60,10 @@ internal class EdexSounds(context: Context) {
     }
 
     private fun playNow(name: String) {
+        val audio = audioManager ?: return
+        if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+            audio.getStreamVolume(AudioManager.STREAM_SYSTEM) == 0
+        ) return
         val id = ids[name] ?: return
         pool.play(id, 1f, 1f, 1, 0, 1f)
     }

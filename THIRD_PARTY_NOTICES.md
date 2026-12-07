@@ -23,8 +23,10 @@ with the upstream sing-box notice. APK recipients can obtain the complete
 corresponding source at this repository's release tag, including the pinned
 upstream source and build instructions above.
 
-The Connect home screen bundles the Encom Globe (Rob Scanlon, MIT) as used by
-eDEX-UI, including its packed three.js renderer, plus the eDEX United Sans and
-Fira Mono faces and a Noto Sans SC subset (SIL Open Font License) for Chinese
-node names. The original eDEX interface sounds `scan.wav`, `stdin.wav`,
-`granted.wav`, and `denied.wav` play only after the silent boot log.
+The Connect home screen uses land tile centers from Encom Globe (Rob Scanlon,
+MIT) as used by [eDEX-UI](https://github.com/GitSquared/edex-ui), rendered by
+native Android Compose. The unused WebGL renderer was removed. The United Sans,
+Fira Mono and Noto Sans SC font assets remain under their upstream licenses.
+The original eDEX interface sounds `scan.wav`, `stdin.wav`, `granted.wav`, and
+`denied.wav` are credited to IceWolf in the eDEX-UI project (GPLv3). They play
+only after the silent boot log and respect Android silent mode.

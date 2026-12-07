@@ -93,7 +93,6 @@ fun HomeScreen(
     val sounds = remember(context) { EdexSounds(context.applicationContext) }
     DisposableEffect(sounds) { onDispose { sounds.release() } }
 
-    val sample = rememberDeviceSample(wantTun = false)
     val spinning = EdexHomeLogic.spins(runtimeState.status)
     val stateLabel = EdexHomeLogic.stateLabel(runtimeState.status)
     var previousStatus by remember { mutableStateOf<VpnStatus?>(null) }
@@ -104,14 +103,11 @@ fun HomeScreen(
 
     val upSeries = remember { EdexSeries() }
     val downSeries = remember { EdexSeries() }
-    val cpuSeries = remember { ArrayList<EdexSeries>() }
     val upBps by rememberUpdatedState(runtimeState.uplinkSpeedBps)
     val downBps by rememberUpdatedState(runtimeState.downlinkSpeedBps)
-    val liveSample by rememberUpdatedState(sample)
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         var lastTraffic = 0L
-        var lastCpu = 0L
         while (true) {
             val now = System.currentTimeMillis()
             clock = now
@@ -119,19 +115,6 @@ fun HomeScreen(
                 lastTraffic = now
                 upSeries.append(now, EdexHomeLogic.mbps(upBps).toFloat())
                 downSeries.append(now, -EdexHomeLogic.mbps(downBps).toFloat())
-            }
-            val percents = liveSample.corePercents
-            if (percents != null && now - lastCpu >= 250L) {
-                lastCpu = now
-                if (cpuSeries.size != percents.size) {
-                    cpuSeries.clear()
-                    repeat(percents.size) { cpuSeries.add(EdexSeries()) }
-                    val origin = now - 12_000L
-                    percents.forEachIndexed { index, value ->
-                        cpuSeries[index].append(origin, value)
-                    }
-                }
-                percents.forEachIndexed { index, value -> cpuSeries[index].append(now, value) }
             }
             delay(80)
         }
@@ -147,8 +130,8 @@ fun HomeScreen(
         val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomGap = vh * 2.6f
         val columnHeight = (maxHeight - statusPad - navPad - bottomGap).coerceAtLeast(vh * 70f)
-        val chartFloor = vh * 34f
-        val globeH = (maxHeight * 0.40f)
+        val chartFloor = vh * 27f
+        val globeH = (maxHeight * 0.46f)
             .coerceAtMost((columnHeight - chartFloor).coerceAtLeast(vh * 28f))
             .coerceAtLeast(vh * 28f)
         Box(
@@ -168,6 +151,12 @@ fun HomeScreen(
                     onToggle = onToggleConnect,
                     modifier = Modifier.height(globeH)
                 )
+                NetworkStatusPanel(
+                    fonts = fonts,
+                    vh = vh,
+                    runtimeState = runtimeState,
+                    modifier = Modifier.fillMaxWidth().padding(top = vh * 0.5f)
+                )
                 TrafficPanel(
                     fonts = fonts,
                     vh = vh,
@@ -179,18 +168,8 @@ fun HomeScreen(
                     upBytes = runtimeState.totalUplinkBytes,
                     downBytes = runtimeState.totalDownlinkBytes,
                     modifier = Modifier
-                        .height((columnHeight - globeH) * 0.46f)
+                        .height((columnHeight - globeH) * 0.72f)
                         .padding(top = vh * 1.1f)
-                )
-                CpuPanel(
-                    fonts = fonts,
-                    vh = vh,
-                    clock = clock,
-                    sample = sample,
-                    cpuSeries = cpuSeries,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = vh * 0.9f)
                 )
             }
         }
@@ -270,6 +249,32 @@ private fun WorldView(
                     )
             )
         }
+    }
+}
+
+@Composable
+private fun NetworkStatusPanel(
+    fonts: EdexFonts,
+    vh: Dp,
+    runtimeState: VpnRuntimeState,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        ModuleRule(vh)
+        Text("NETWORK STATUS", style = titleStyle(fonts, vh, 1.3f))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(EdexHomeLogic.stateLabel(runtimeState.status), style = bodyStyle(fonts, vh, 1.15f, 0.9f))
+            Text(
+                "PING  ${runtimeState.lastLatencyMs?.let { "$it ms" } ?: "--"}",
+                style = bodyStyle(fonts, vh, 1.0f, 0.7f)
+            )
+        }
+        Text(
+            runtimeState.activeNodeName ?: "NO ACTIVE NODE",
+            style = bodyStyle(fonts, vh, 1.0f, 0.7f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
