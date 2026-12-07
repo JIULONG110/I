@@ -91,6 +91,12 @@ class FakeDnsServer(
                     )
                 }
             }
+            question.type == Type.A && name == "one.one.one.one." -> {
+                response.addRecord(
+                    ARecord(question.name, DClass.IN, 60, InetAddress.getByName("1.1.1.1")),
+                    Section.ANSWER
+                )
+            }
             question.type == Type.TXT && question.getDClass() == DClass.IN &&
                 name == "whoami.cloudflare.com." -> {
                 // 按 Cloudflare 真实格式回三条 key-value 记录，IP 藏在 remote_ip 里，

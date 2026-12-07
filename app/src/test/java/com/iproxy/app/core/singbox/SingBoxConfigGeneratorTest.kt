@@ -160,6 +160,45 @@ class SingBoxConfigGeneratorTest {
     }
 
     @Test
+    fun `official sing-box hijacks DNS query on main inbound when CLI is available`() {
+        val binary = System.getenv("SING_BOX_CHECK_BINARY") ?: return
+        fun freePort() = ServerSocket(0).use { it.localPort }
+        val upstream = Socks5Stub()
+        val dns = FakeDnsServer()
+        val settings = AppSettings(socksPort = freePort(), httpPort = freePort(),
+            routingMode = RoutingMode.GLOBAL_PROXY, blockAds = false)
+        val node = ServerNode(name = "local-upstream", protocol = ProtocolType.SOCKS,
+            server = "127.0.0.1", port = upstream.port)
+        val config = JsonParser.parseString(SingBoxConfigGenerator.generate(node, settings)).asJsonObject
+        val remoteDns = config.getAsJsonObject("dns").getAsJsonArray("servers")[1].asJsonObject
+        remoteDns.addProperty("type", "tcp")
+        remoteDns.addProperty("server", "127.0.0.1")
+        remoteDns.addProperty("server_port", dns.port)
+        val configFile = File(rules, "main-dns-probe.json").apply { writeText(config.toString()) }
+        val output = File(rules, "main-dns-probe.log")
+        val process = ProcessBuilder(binary, "run", "-c", configFile.absolutePath)
+            .redirectErrorStream(true).redirectOutput(output).start()
+        try {
+            var result: DnsLeakCheck.DnsModuleProbeResult? = null
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() < deadline && process.isAlive && result?.status != DnsLeakCheck.DnsModuleStatus.OK) {
+                result = DnsLeakCheck.probeDnsModuleViaMainSocks(
+                    socksHost = "127.0.0.1", mainSocksPort = settings.socksPort,
+                    remoteDns = "127.0.0.1", expectFakeDns = false, timeoutMs = 1_000
+                )
+                if (result?.status != DnsLeakCheck.DnsModuleStatus.OK) Thread.sleep(50)
+            }
+            assertEquals(DnsLeakCheck.DnsModuleStatus.OK, result?.status, output.readText() + "\n$result")
+            assertEquals(listOf("1.1.1.1"), result?.resolvedIps)
+        } finally {
+            process.destroy()
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly()
+            upstream.stop()
+            dns.stop()
+        }
+    }
+
+    @Test
     fun `unsupported Xray node fails before VPN starts`() {
         val node = ServerNode(name = "custom", protocol = ProtocolType.CUSTOM_JSON,
             server = "placeholder", port = 443)

@@ -391,7 +391,7 @@ fun SettingsScreen(
                     val (dnsVerdictText, dnsVerdictColor) = when (leakCheckResult.dnsVerdict) {
                         DnsVerdict.NOT_LEAKED -> "DNS · 未泄漏" to Color(0xFF4ADE80)
                         DnsVerdict.LEAK_DETECTED -> "DNS · 检测到DNS泄漏" to Color(0xFFF87171)
-                        DnsVerdict.NOT_MEASURED -> if (leakCheckResult.xrayDnsModuleResolved) {
+                        DnsVerdict.NOT_MEASURED -> if (leakCheckResult.dnsModuleResolved) {
                             "DNS · 解析正常，出口未验证" to Color(0xFFFBBF24)
                         } else {
                             "DNS · 未测出" to Color(0xFFFBBF24)
@@ -409,7 +409,7 @@ fun SettingsScreen(
                         lineHeight = 18.sp,
                         color = ProtoTextSubtle
                     )
-                    if (leakCheckResult.xrayDnsModuleResolved && !leakCheckResult.dnsMeasured) {
+                    if (leakCheckResult.dnsModuleResolved && !leakCheckResult.dnsMeasured) {
                         Text(
                             "需要验证 DNS 出口 IP 时，请换支持 TCP/53 的节点重测。",
                             fontSize = 11.sp,
@@ -461,7 +461,7 @@ fun SettingsScreen(
                         label = "DNS 查到的 IP",
                         value = if (leakCheckResult.dnsMeasured) {
                             leakCheckResult.dnsResolverIp + "（实测）"
-                        } else if (leakCheckResult.xrayDnsModuleResolved &&
+                        } else if (leakCheckResult.dnsModuleResolved &&
                             leakCheckResult.dnsVerdict == DnsVerdict.NOT_MEASURED) {
                             "出口未验证（主 DNS 正常）"
                         } else {

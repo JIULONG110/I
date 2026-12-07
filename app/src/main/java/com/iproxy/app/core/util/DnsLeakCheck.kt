@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit
  *
  * 1. `probeRealDns` 经专用 `socks-dns` 入站问 `ns3.cloudflare.com` 要
  *    `whoami.cloudflare.com` 的 TXT 记录，确认代理出口发出去的真实 DNS 出口 IP。
- * 2. `probeDnsModuleViaMainSocks` 经主 `socks` 入站（实际承载 TUN -> dns-out 的通路）
- *    探测系统/Xray DNS 模块（含 FakeDNS 与用户配置的 `remoteDns`）是否真正可达且未被篡改。
+ * 2. `probeDnsModuleViaMainSocks` 经主 `socks` 入站（实际承载 TUN -> DNS 模块的通路）
+ *    探测 Xray / sing-box DNS 模块（含 Xray FakeDNS 与用户配置的 `remoteDns`）是否真正可达。
  */
 object DnsLeakCheck {
 
@@ -153,7 +153,7 @@ object DnsLeakCheck {
     }
 
     /**
-     * 探测主 SOCKS 入站 -> Xray `dns-out` -> `remoteDns` / `FakeDNS` 的实际解析链路。
+     * 探测主 SOCKS 入站 -> 内核 DNS 劫持 -> `remoteDns` / Xray `FakeDNS` 的实际解析链路。
      */
     fun probeDnsModuleViaMainSocks(
         socksHost: String,
@@ -205,30 +205,6 @@ object DnsLeakCheck {
                 status = DnsModuleStatus.FAILED,
                 summary = "主 DNS 模块 ($remoteDns) 解析失败：${err.message ?: "超时"}",
                 errorMessage = "主 DNS 模块 ($remoteDns) 无法解析境外域名 (${err.message ?: "超时"})"
-            )
-        }
-    }
-
-    /** sing-box 的主入站不劫持任意 TCP/53；以 SOCKS 远端域名连接检查解析链。 */
-    fun probeProxyDomainResolution(
-        socksHost: String,
-        socksPort: Int,
-        timeoutMs: Int = DNS_TIMEOUT_MS
-    ): DnsModuleProbeResult {
-        return try {
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, socksPort))
-            Socket(proxy).use { socket ->
-                socket.connect(InetSocketAddress.createUnresolved("one.one.one.one", 443), timeoutMs)
-            }
-            DnsModuleProbeResult(
-                status = DnsModuleStatus.OK,
-                summary = "代理域名连接正常（此项不验证 DNS 服务器出口）"
-            )
-        } catch (error: Exception) {
-            DnsModuleProbeResult(
-                status = DnsModuleStatus.FAILED,
-                summary = "代理域名连接失败：${error.message ?: error.javaClass.simpleName}",
-                errorMessage = "代理域名连接失败"
             )
         }
     }
