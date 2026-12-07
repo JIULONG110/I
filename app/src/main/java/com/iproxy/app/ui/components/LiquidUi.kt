@@ -99,10 +99,10 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal val ProtoTextPrimary = Color(0xFFF4EFFF)
-internal val ProtoTextSecondary = Color(0xFFC2B7E8)
-internal val ProtoTextMuted = Color(0xFFA99FD2)
-internal val ProtoTextSubtle = Color(0xFF837AA8)
+internal val ProtoTextPrimary = Color(0xFFD4EBEA)
+internal val ProtoTextSecondary = Color(0xFFA8C5C7)
+internal val ProtoTextMuted = Color(0xFF87A6AD)
+internal val ProtoTextSubtle = Color(0xFF6B8891)
 internal val ProtoDividerBlue = Color(0x637A6AD8)
 internal val ProtoAccentSky = Color(0xFF4BE8FF)
 
@@ -154,6 +154,18 @@ fun LiquidGlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (TerminalPresentation) {
+        Column(
+            modifier = modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xEA0A111A))
+                .border(1.dp, if (isActive || accentBorder != null) Color(0xFF80DDE0) else Color(0x99618795), RoundedCornerShape(4.dp))
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(8.dp),
+            content = content
+        )
+        return
+    }
     val reduceMotion = rememberReduceMotionState()
     val effectiveCornerRadius = if (nodeTubeStyle) 28.dp else cornerRadius
     val shape = RoundedCornerShape(effectiveCornerRadius)

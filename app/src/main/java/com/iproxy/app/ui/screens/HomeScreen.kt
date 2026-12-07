@@ -713,7 +713,7 @@ private fun SpeedPillButton(
 }
 
 @Composable
-private fun NodeSelectorBottomSheet(
+internal fun NodeSelectorBottomSheet(
     nodes: List<ServerNode>,
     selectedNodeId: String?,
     isTestingLatency: Boolean,

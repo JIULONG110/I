@@ -1,6 +1,8 @@
 package com.iproxy.app.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +90,20 @@ internal fun HorizontalGlassTube(
     clickRole: Role? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val terminalShape = RoundedCornerShape(4.dp)
+    if (TerminalPresentation) {
+        val terminalClick = if (onClick != null) {
+            Modifier.clickable(enabled = clickEnabled, role = clickRole, onClick = onClick)
+        } else Modifier
+        Box(
+            modifier = modifier.clip(terminalShape)
+                .background(if (active) Color(0xFF10202B) else Color(0xE80A111A))
+                .border(1.dp, if (active) Color(0xFF7ED9E0) else Color(0x9A668E9A), terminalShape)
+                .then(terminalClick),
+            content = content
+        )
+        return
+    }
     val reduceMotion = rememberReduceMotionState()
     val clickModifier = if (onClick != null) {
         Modifier.clickable(enabled = clickEnabled, role = clickRole, onClick = onClick)

@@ -243,8 +243,8 @@ fun NodesScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "节点",
-                    fontSize = 24.sp,
+                    text = "NODES  /  PAGE 02 / 04",
+                    fontSize = 17.sp,
                     lineHeight = 29.sp,
                     fontWeight = FontWeight.Bold,
                     color = ProtoTextPrimary

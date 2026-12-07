@@ -124,8 +124,8 @@ fun RulesAndLogsScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "智能分流",
-            fontSize = 24.sp,
+            text = "ROUTING  /  PAGE 03 / 04",
+            fontSize = 17.sp,
             lineHeight = 29.sp,
             fontWeight = FontWeight.Bold,
             color = ProtoTextPrimary

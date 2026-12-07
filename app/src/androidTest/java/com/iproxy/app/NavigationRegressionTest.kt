@@ -12,6 +12,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -80,22 +84,34 @@ class NavigationRegressionTest {
         }
     }
 
+    private var testPage = 0
+
     private fun clickNavTab(label: String) {
-        composeRule.onNode(hasText(label) and hasClickAction()).performClick()
-        composeRule.waitForIdle()
+        val destination = listOf("连接", "节点", "分流", "设置").indexOf(label)
+        require(destination >= 0)
+        while (testPage < destination) {
+            composeRule.onRoot().performTouchInput { swipeLeft() }
+            testPage++
+            composeRule.waitForIdle()
+        }
+        while (testPage > destination) {
+            composeRule.onRoot().performTouchInput { swipeRight() }
+            testPage--
+            composeRule.waitForIdle()
+        }
     }
 
     @Test
     fun openAllFourTabs_switchRepeatedly_andClickCommonControls_doesNotCrash() {
         composeRule.waitUntil(timeoutMillis = 20_000L) {
-            composeRule.onAllNodes(hasContentDescription("玻璃试管主体，点击切换连接"))
+            composeRule.onAllNodes(hasContentDescription("地球，点击切换 VPN 连接"))
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
         dismissOptionalUpdateDialog()
 
         // 1. 首页普通点击：点击主试管、分流按钮、当前节点弹窗
-        composeRule.onNodeWithContentDescription("玻璃试管主体，点击切换连接").performClick()
+        composeRule.onNodeWithContentDescription("地球，点击切换 VPN 连接").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("全局代理") and hasClickAction()).performClick()
@@ -129,7 +145,7 @@ class NavigationRegressionTest {
         // 3. 分流页：切换分流规则 / 运行日志、广告开关与自定义规则保存
         clickNavTab("分流")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("智能分流").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("ROUTING  /  PAGE 03 / 04").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNode(hasText("运行日志", substring = true) and hasClickAction()).performClick()
         composeRule.waitForIdle()
@@ -146,7 +162,7 @@ class NavigationRegressionTest {
         // 4. 设置页：验证开关、网络参数保存（含端口校验）、备份弹窗及关于页
         clickNavTab("设置")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("暗黑界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("终端界面 · 核心参数与备份").fetchSemanticsNodes().isNotEmpty()
         }
         // 先滚动到下方开关，使「FakeDNS 加速」高出悬浮底栏，避免点击落入底部导航栏
         composeRule.onNode(hasText("TLS Fragment 分片防阻断", substring = true)).performScrollTo()

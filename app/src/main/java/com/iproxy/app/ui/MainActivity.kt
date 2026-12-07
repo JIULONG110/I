@@ -20,6 +20,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,13 +52,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iproxy.app.ui.components.AppUpdateDialog
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
-import com.iproxy.app.ui.components.ColdOpenSplash
+import com.iproxy.app.ui.screens.EdexBootScreen
 import com.iproxy.app.ui.components.ColdOpenSplashGate
-import com.iproxy.app.ui.components.LiquidBackdrop
-import com.iproxy.app.ui.components.LiquidBottomNavBar
+import com.iproxy.app.ui.components.EdexBackdrop
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
-import com.iproxy.app.ui.screens.HomeScreen
+import com.iproxy.app.ui.screens.EdexHomeScreen
 import com.iproxy.app.ui.screens.NodesScreen
 import com.iproxy.app.ui.screens.PerAppSelectorScreen
 import com.iproxy.app.ui.screens.QrScanScreen
@@ -115,7 +116,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsState()
     val signatureMismatch by viewModel.signatureMismatch.collectAsState()
 
-    var currentTab by remember { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 4 })
     var showQrScanner by remember { mutableStateOf(false) }
     var showPerAppSelector by remember { mutableStateOf(false) }
     var openSubDialogOnNodes by remember { mutableStateOf(false) }
@@ -242,7 +243,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
 
     IProxyTheme {
         if (showColdOpenSplash) {
-            ColdOpenSplash(
+            EdexBootScreen(
                 onFinished = {
                     ColdOpenSplashGate.finished = true
                     showColdOpenSplash = false
@@ -250,7 +251,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
             )
             return@IProxyTheme
         }
-        LiquidBackdrop(status = runtimeState.status) {
+        EdexBackdrop {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     showQrScanner -> {
@@ -258,7 +259,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                             onScanned = { scanned ->
                                 showQrScanner = false
                                 viewModel.importFromText(scanned)
-                                currentTab = 1
+                                scope.launch { pagerState.animateScrollToPage(1) }
                             },
                             onScanError = { err ->
                                 scope.launch { snackbarHostState.showSnackbar(err) }
@@ -278,8 +279,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                     }
                     else -> {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            when (currentTab) {
-                                0 -> HomeScreen(
+                            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                              when (page) {
+                                0 -> EdexHomeScreen(
                                     runtimeState = runtimeState,
                                     nodes = nodes,
                                     selectedNode = selectedNode,
@@ -289,14 +291,14 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     latencyTestProgress = latencyTestProgress,
                                     onToggleConnect = { viewModel.toggleConnection() },
                                     onSelectNode = { viewModel.selectNode(it) },
-                                    onOpenNodesTab = { currentTab = 1 },
+                                    onOpenNodesTab = { scope.launch { pagerState.animateScrollToPage(1) } },
                                     onTestAllNodes = { viewModel.measureAllNodes() },
                                     onChangeRoutingMode = { viewModel.setRoutingMode(it) },
                                     onImportClipboard = { importFromClipboard() },
                                     onOpenQrScan = { showQrScanner = true },
                                     onOpenAddSub = {
                                         openSubDialogOnNodes = true
-                                        currentTab = 1
+                                        scope.launch { pagerState.animateScrollToPage(1) }
                                     },
                                     onShowMessage = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -385,6 +387,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
                                 )
+                              }
                             }
 
                             SnackbarHost(
@@ -392,7 +395,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 98.dp, start = 20.dp, end = 20.dp)
+                                    .padding(bottom = 18.dp, start = 20.dp, end = 20.dp)
                             ) { data ->
                                 val reduceMotion = rememberReduceMotionState()
                                 val toastShape = RoundedCornerShape(20.dp)
@@ -427,11 +430,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 }
                             }
 
-                            LiquidBottomNavBar(
-                                currentTab = currentTab,
-                                onSelectTab = { currentTab = it },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
                         }
                     }
                 }

@@ -771,6 +771,17 @@ internal fun DrawScope.drawGlassCapsule3D(
     val h = size.height
     if (w <= 0f || h <= 0f) return
 
+    if (TerminalPresentation) {
+        val radius = 4.dp.toPx()
+        drawRoundRect(Color(0xF009121A), cornerRadius = CornerRadius(radius))
+        drawRoundRect(
+            color = if (active || accentBorder != null) Color(0xC388E0E3) else Color(0x99678791),
+            cornerRadius = CornerRadius(radius),
+            style = Stroke(1.dp.toPx())
+        )
+        return
+    }
+
     val r = cornerRadiusDp.toPx().coerceAtMost(min(w, h) * 0.5f)
     val cr = CornerRadius(r, r)
 
@@ -884,6 +895,7 @@ internal fun BlueConstellationParticlesCanvas(
     flowAxis: ParticleFlowAxis = ParticleFlowAxis.VERTICAL,
     denseParticles: Boolean = false
 ) {
+    if (TerminalPresentation) return
     val denseBatch = remember(denseParticles) { if (denseParticles) DenseParticleBatch() else null }
     val clockState = rememberParticleAnimationClockState(reduceMotion = reduceMotion)
     val effectiveDensityMultiplier = densityMultiplier ?: when {
