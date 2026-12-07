@@ -4,7 +4,7 @@ import android.Manifest
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -190,6 +190,6 @@ class NavigationRegressionTest {
         swipePager(forward = false)
         swipePager(forward = false)
         swipePager(forward = false)
-        composeRule.onNodeWithContentDescription("地球仪电源开关，点击切换连接").assertExists()
+        composeRule.onNodeWithContentDescription("地球仪电源开关，点击切换连接").assertIsDisplayed()
     }
 }
