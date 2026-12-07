@@ -66,6 +66,8 @@ import com.iproxy.app.ui.edex.EdexSeries
 import com.iproxy.app.ui.edex.EdexSounds
 import com.iproxy.app.ui.edex.EdexTrace
 import com.iproxy.app.ui.edex.rememberEdexFonts
+import com.iproxy.app.ui.edex.shouldSkipEdexWebView
+import com.iproxy.app.ui.components.rememberReduceMotionState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,8 +105,10 @@ fun HomeScreen(
     val downSeries = remember { EdexSeries() }
     val upBps by rememberUpdatedState(runtimeState.uplinkSpeedBps)
     val downBps by rememberUpdatedState(runtimeState.downlinkSpeedBps)
+    val pauseLiveClock = rememberReduceMotionState() || remember { shouldSkipEdexWebView() }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(pauseLiveClock) {
+        if (pauseLiveClock) return@LaunchedEffect
         var lastTraffic = 0L
         while (true) {
             val now = System.currentTimeMillis()

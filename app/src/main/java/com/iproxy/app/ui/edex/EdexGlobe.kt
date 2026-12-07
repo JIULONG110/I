@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import com.iproxy.app.ui.components.rememberReduceMotionState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -59,6 +60,8 @@ internal fun EdexGlobe(
 ) {
     val context = LocalContext.current
     val tiles = remember { loadTileCenters(context) }
+    val reduceMotion = rememberReduceMotionState()
+    val skipMotion = reduceMotion || shouldSkipEdexWebView()
     val firstStart = remember {
         if (GlobeIntroGate.started) false else {
             GlobeIntroGate.started = true
@@ -67,11 +70,16 @@ internal fun EdexGlobe(
     }
     val spinningNow by rememberUpdatedState(spinning)
     var angle by remember { mutableStateOf(0.4) }
-    var intro by remember { mutableStateOf(if (firstStart) 0f else 1f) }
+    var intro by remember { mutableStateOf(if (firstStart && !skipMotion) 0f else 1f) }
     var dim by remember { mutableStateOf(1f) }
-    var scanPlayed by remember { mutableStateOf(!firstStart) }
+    var scanPlayed by remember { mutableStateOf(!firstStart || skipMotion) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(skipMotion) {
+        if (skipMotion) {
+            intro = 1f
+            dim = if (spinningNow) 1f else 0.32f
+            return@LaunchedEffect
+        }
         var last = 0L
         var elapsedMs = if (firstStart) 0f else INTRO_MS
         var frozen = angle
