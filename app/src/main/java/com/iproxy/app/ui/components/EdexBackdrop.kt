@@ -4,9 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 
 internal const val TerminalPresentation = true
 
@@ -27,6 +31,10 @@ fun EdexBackdrop(content: @Composable () -> Unit) {
                 x += spacing
             }
         }
-        content()
+        CompositionLocalProvider(
+            LocalTextStyle provides TextStyle(fontFamily = FontFamily.Monospace, color = Color(0xFFD4EBEA))
+        ) {
+            content()
+        }
     }
 }

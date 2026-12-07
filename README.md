@@ -1,47 +1,14 @@
 # I
 
-开源的 Android 代理 / VPN 客户端。深色玻璃界面，支持多种代理协议，可在 Xray 与 sing-box 内核之间切换。
+开源的 Android 代理 / VPN 客户端。点阵地球与终端风格界面，支持多种代理协议，可在 Xray 与 sing-box 内核之间切换。
 
 [![Latest Release](https://img.shields.io/github/v/release/JIULONG110/I)](https://github.com/JIULONG110/I/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/JIULONG110/I/total)](https://github.com/JIULONG110/I/releases)
 [![License](https://img.shields.io/github/license/JIULONG110/I)](LICENSE)
 
-## 界面预览
+## 界面
 
-<table>
-  <tr>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/1-home.png" width="220" alt="连接首页"><br>
-      <sub>连接首页</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/2-node-picker.png" width="220" alt="选择节点"><br>
-      <sub>选择节点</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/3-nodes.png" width="220" alt="节点页"><br>
-      <sub>节点</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/4-add-menu.png" width="220" alt="添加节点或订阅"><br>
-      <sub>添加节点或订阅</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/5-routing.png" width="220" alt="分流页"><br>
-      <sub>分流</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/6-settings.png" width="220" alt="设置页"><br>
-      <sub>设置</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/7-notification.png" width="220" alt="通知栏"><br>
-      <sub>通知栏</sub>
-    </td>
-  </tr>
-</table>
+启动时先无声播放英文终端文字，随后进入带音效的点阵地球首页。首页显示连接状态与基于真实 VPN 流量的上传、下载双曲线。左右滑动访问节点、分流和设置页。
 
 ## 功能特性
 
