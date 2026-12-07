@@ -87,6 +87,7 @@ data class ImportOutcome(val count: Int, val warnings: List<String> = emptyList(
  * @param dnsVerdict DNS 结论：whoami TXT 查到的 IP 与出口 IP 对照的结果
  * @param dnsVerdictReason DNS 结论的一句话原因
  * @param dnsResolverIp whoami TXT 查到的 IP（未测出时为空串）
+ * @param xrayDnsModuleResolved Xray 主 DNS 模块解析已成功；与 DNS 出口 IP 实测是两项独立结果
  * @param dnsServerId CHAOS TXT id.server 的返回值（未知时为空串，仅作“确实在和 Cloudflare 对话”的提示）
  * @param ipPurity 出口 IP 纯净度：机房 IP / 住宅 IP / 未测出（由 ip-api 的 hosting 标记判定）
  * @param ipPurityReason 纯净度结论的一句话原因
@@ -116,7 +117,8 @@ data class LeakCheckResult(
     val testedNodeId: String = "",
     val testedNodeName: String = "",
     val routingMode: RoutingMode = RoutingMode.RULE_BYPASS_CN,
-    val dnsModuleSummary: String = ""
+    val dnsModuleSummary: String = "",
+    val xrayDnsModuleResolved: Boolean = false
 )
 
 /**
@@ -1197,6 +1199,8 @@ class AppRepository(
                 val realDnsAttempt = realDnsDeferred.await()
                 val realDns = realDnsAttempt.getOrNull()
                 val dnsModule = dnsModuleDeferred.await()
+                val xrayDnsModuleResolved = settings.proxyCore == ProxyCore.XRAY &&
+                    dnsModule?.status in setOf(DnsLeakCheck.DnsModuleStatus.OK, DnsLeakCheck.DnsModuleStatus.FAKEDNS_ACTIVE)
                 val trustScore = trustScoreDeferred.await()
 
                 val isDirectMode = settings.routingMode == RoutingMode.DIRECT
@@ -1224,7 +1228,12 @@ class AppRepository(
                 )
                 val dnsVerdictReason = if (dnsVerdictResult.verdict == DnsVerdict.NOT_MEASURED &&
                     !isDirectMode && realDns?.whoamiIp == null) {
-                    "DNS 未测出：${DnsLeakCheck.describeProbeFailure(realDnsAttempt.exceptionOrNull())}"
+                    val probeReason = DnsLeakCheck.describeProbeFailure(realDnsAttempt.exceptionOrNull())
+                    if (xrayDnsModuleResolved) {
+                        "Xray 主 DNS 解析正常；DNS 出口 IP 未验证：$probeReason"
+                    } else {
+                        "DNS 未测出：$probeReason"
+                    }
                 } else {
                     dnsVerdictResult.reason
                 }
@@ -1264,7 +1273,8 @@ class AppRepository(
                     testedNodeId = testedNode?.id.orEmpty(),
                     testedNodeName = testedNode?.name.orEmpty(),
                     routingMode = settings.routingMode,
-                    dnsModuleSummary = dnsPathSummary
+                    dnsModuleSummary = dnsPathSummary,
+                    xrayDnsModuleResolved = xrayDnsModuleResolved
                 )
             }
         }.onFailure { err ->
