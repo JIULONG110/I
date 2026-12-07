@@ -191,6 +191,18 @@ jobs:
           done
           echo "All Release APKs verified against the expected certificate"
 
+      - name: 确认 1.0.69 可以原位升级到 1.0.70
+        if: github.ref == 'refs/tags/v1.0.70'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/iproxy-previous"
+          gh release download v1.0.69 --repo JIULONG110/I --pattern app-universal-release.apk --dir "${{ runner.temp }}/iproxy-previous"
+          bash scripts/verify-legacy-upgrade-compat.sh \
+            "${{ runner.temp }}/iproxy-previous/app-universal-release.apk" \
+            app/build/outputs/apk/release/app-universal-release.apk
+
       - name: 上传 app-debug.apk Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -441,7 +453,7 @@ jobs:
 
   upgrade-test:
     name: 旧版覆盖安装验证 (API ${{ matrix.api-level }})
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.0.70'
     needs: [ build ]
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -496,7 +508,7 @@ jobs:
 
   release:
     name: 发布 GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs['emulator-test'].result == 'success' && (github.ref == 'refs/tags/v1.0.70' || needs['upgrade-test'].result == 'success')
     needs: [ build, emulator-test, upgrade-test ]
     runs-on: ubuntu-latest
     permissions:
