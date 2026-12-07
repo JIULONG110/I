@@ -1,1014 +1,425 @@
 package com.iproxy.app.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPasteGo
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.iproxy.app.core.util.FormatUtils
-import com.iproxy.app.data.model.AppSettings
-import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.model.VpnStatus
-import com.iproxy.app.data.repository.LatencyTestProgress
-import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
-import com.iproxy.app.ui.components.GlassDivider
-import com.iproxy.app.ui.components.GlassEmptyStateCard
-import com.iproxy.app.ui.components.GlassLoadingBar
-import com.iproxy.app.ui.components.GlassSecondaryButton
-import com.iproxy.app.ui.components.GlassSmallIconButton
-import com.iproxy.app.ui.components.HorizontalGlassTube
-import com.iproxy.app.ui.components.HorizontalNodeTube
-import com.iproxy.app.ui.components.LiquidGlassCard
-import com.iproxy.app.ui.components.ProtoAccentSky
-import com.iproxy.app.ui.components.ProtoDividerBlue
-import com.iproxy.app.ui.components.ProtoTextMuted
-import com.iproxy.app.ui.components.ProtoTextPrimary
-import com.iproxy.app.ui.components.ProtoTextSecondary
-import com.iproxy.app.ui.components.ParticleFlowAxis
-import com.iproxy.app.ui.components.PrototypeRoutingModeCard
-import com.iproxy.app.ui.components.ProvideParticleAnimationClock
-import com.iproxy.app.ui.components.drawGlassCapsule3D
-import com.iproxy.app.ui.components.rememberReduceMotionState
-import com.iproxy.app.ui.theme.ConnectedGreen
-import com.iproxy.app.ui.theme.ErrorRed
-import com.iproxy.app.ui.theme.WarningAmber
+import com.iproxy.app.ui.edex.EdexFonts
+import com.iproxy.app.ui.edex.EdexGlobe
+import com.iproxy.app.ui.edex.EdexHomeLogic
+import com.iproxy.app.ui.edex.EdexSeries
+import com.iproxy.app.ui.edex.EdexSounds
+import com.iproxy.app.ui.edex.EdexTrace
+import com.iproxy.app.ui.edex.rememberEdexFonts
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 
+private val EdexBg = Color(0xFF05080D)
+private val EdexFg = Color(0xFFAACFD1)
+private val Rule = Color(0x4DAACFD1)
+
 /**
- * 首页连接仪表盘：竖直玻璃试管循环视频 + 实时网速 + 当前节点 + 分流卡
+ * Connect / home. The globe is the only power switch. Other pages stay on the pager.
  */
 @Composable
 fun HomeScreen(
     runtimeState: VpnRuntimeState,
-    nodes: List<ServerNode>,
     selectedNode: ServerNode?,
-    nodeCount: Int,
-    settings: AppSettings,
-    isTestingLatency: Boolean,
-    latencyTestProgress: LatencyTestProgress?,
-    onToggleConnect: () -> Unit,
-    onSelectNode: (String) -> Unit,
-    onOpenNodesTab: () -> Unit,
-    onTestAllNodes: () -> Unit,
-    onChangeRoutingMode: (RoutingMode) -> Unit,
-    onImportClipboard: () -> Unit,
-    onOpenQrScan: () -> Unit,
-    onOpenAddSub: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onToggleConnect: () -> Unit
 ) {
-    val isConnected = runtimeState.status == VpnStatus.CONNECTED
-    var elapsedMs by remember { mutableLongStateOf(0L) }
-    var showNodeModal by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val fonts = rememberEdexFonts()
+    val sounds = remember(context) { EdexSounds(context.applicationContext) }
+    DisposableEffect(sounds) { onDispose { sounds.release() } }
 
-    LaunchedEffect(isConnected, runtimeState.connectedSinceMs) {
-        if (isConnected && runtimeState.connectedSinceMs > 0L) {
-            while (true) {
-                elapsedMs = (System.currentTimeMillis() - runtimeState.connectedSinceMs).coerceAtLeast(0L)
-                delay(1000L)
+    val spinning = EdexHomeLogic.spins(runtimeState.status)
+    val stateLabel = EdexHomeLogic.stateLabel(runtimeState.status)
+    var previousStatus by remember { mutableStateOf<VpnStatus?>(null) }
+    LaunchedEffect(runtimeState.status) {
+        EdexHomeLogic.soundsFor(previousStatus, runtimeState.status).forEach { sounds.play(it) }
+        previousStatus = runtimeState.status
+    }
+
+    val upSeries = remember { EdexSeries() }
+    val downSeries = remember { EdexSeries() }
+    val upBps by rememberUpdatedState(runtimeState.uplinkSpeedBps)
+    val downBps by rememberUpdatedState(runtimeState.downlinkSpeedBps)
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        var lastTraffic = 0L
+        while (true) {
+            val now = System.currentTimeMillis()
+            clock = now
+            if (now - lastTraffic >= 1000L) {
+                lastTraffic = now
+                upSeries.append(now, EdexHomeLogic.mbps(upBps).toFloat())
+                downSeries.append(now, -EdexHomeLogic.mbps(downBps).toFloat())
             }
-        } else {
-            elapsedMs = 0L
+            delay(1000)
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val compactHeight = maxHeight < 780.dp
-        val narrowWidth = maxWidth < 360.dp
-        val sidePadding = if (narrowWidth) 13.dp else 18.dp
-        val heroSidePadding = (sidePadding - 14.dp).coerceAtLeast(2.dp)
-        val heroHeight = (maxHeight * 0.345f).coerceIn(
-            if (compactHeight) 224.dp else 250.dp,
-            306.dp
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 24.dp))
-
-            // 中央竖直玻璃试管视频：无声无缝循环，黑底裁进胶囊，点击仍切换连接
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = heroSidePadding)
-                    .padding(bottom = 8.dp)
-                    .height(heroHeight)
-            ) {
-                ReactorHeroCylinder(
-                    status = runtimeState.status,
-                    onClick = onToggleConnect,
-                    modifier = Modifier.fillMaxSize()
-                )
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EdexBg)
+    ) {
+        val vh = maxHeight / 100f
+        val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val globeH = minOf(maxWidth * 0.72f, maxHeight * 0.34f)
+        val connected = runtimeState.status == VpnStatus.CONNECTED || runtimeState.status == VpnStatus.LOCKED
+        val channel = when (runtimeState.status) {
+            VpnStatus.CONNECTED, VpnStatus.LOCKED -> {
+                val elapsed = (System.currentTimeMillis() - runtimeState.connectedSinceMs).coerceAtLeast(0L)
+                "ACTIVE ${com.iproxy.app.core.util.FormatUtils.formatDuration(elapsed)}"
             }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = sidePadding)
-            ) {
-                // 实时上传 / 下载流量与真实连接态指示卡
-                TrafficSummaryCard(
-                    runtimeState = runtimeState,
-                    elapsedMs = elapsedMs,
-                    compactHeight = compactHeight,
-                    onClick = {
-                        val tip = when (runtimeState.status) {
-                            VpnStatus.CONNECTED -> "安全通道运行中 · 已持续 ${FormatUtils.formatDuration(elapsedMs)}"
-                            VpnStatus.CONNECTING -> "正在建立安全加密通道..."
-                            VpnStatus.DISCONNECTING -> "正在断开安全加密通道..."
-                            VpnStatus.ERROR -> runtimeState.lastError ?: "连接出现异常，请检查节点设置"
-                            VpnStatus.LOCKED -> "网络已锁定，重连中 · 正在尝试第 ${runtimeState.reconnectAttempt} 次重连，流量不会明文直连"
-                            VpnStatus.DISCONNECTED -> "当前未连接，上传与下载速率已归零"
-                        }
-                        onShowMessage(tip)
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 当前节点与测速卡片
-                CurrentNodeCard(
-                    selectedNode = selectedNode,
-                    nodeCount = nodeCount,
-                    compactHeight = compactHeight,
-                    narrowWidth = narrowWidth,
-                    isTestingLatency = isTestingLatency,
-                    latencyTestProgress = latencyTestProgress,
-                    onCardClick = { showNodeModal = true },
-                    onSpeedTestClick = {
-                        if (nodes.isNotEmpty()) {
-                            onTestAllNodes()
-                        }
-                        showNodeModal = true
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 智能分流模式卡（选中与未选中均保持立体玻璃与快速流动蓝色星链粒子，清晰辨识当前模式）
-                PrototypeRoutingModeCard(
-                    routingMode = settings.routingMode,
-                    onSelectMode = onChangeRoutingMode,
-                    horizontalTubeStyle = true
-                )
-
-                if (!runtimeState.lastError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LiquidGlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 18.dp,
-                        accentBorder = ErrorRed,
-                        particleCount = 16
-                    ) {
-                        Text(
-                            text = "连接提示：${runtimeState.lastError}",
-                            color = Color(0xFFFCA5A5),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-
-                if (runtimeState.status == VpnStatus.LOCKED) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LiquidGlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 18.dp,
-                        accentBorder = WarningAmber,
-                        particleCount = 16
-                    ) {
-                        Text(
-                            text = "网络已锁定，重连中 · 正在尝试第 ${runtimeState.reconnectAttempt} 次重连，流量不会明文直连",
-                            color = Color(0xFFFDE68A),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.navigationBarsPadding())
-                Spacer(modifier = Modifier.height(112.dp))
-            }
+            VpnStatus.CONNECTING -> "LINKING"
+            VpnStatus.DISCONNECTING -> "CLOSING"
+            VpnStatus.ERROR -> "ERROR"
+            VpnStatus.DISCONNECTED -> "STANDBY"
         }
-    }
-
-    if (showNodeModal) {
-        NodeSelectorBottomSheet(
-            nodes = nodes,
-            selectedNodeId = selectedNode?.id,
-            isTestingLatency = isTestingLatency,
-            latencyTestProgress = latencyTestProgress,
-            onDismiss = { showNodeModal = false },
-            onSelectNode = { id ->
-                onSelectNode(id)
-                showNodeModal = false
-            },
-            onOpenNodesTab = {
-                showNodeModal = false
-                onOpenNodesTab()
-            },
-            onImportClipboard = {
-                showNodeModal = false
-                onImportClipboard()
-            },
-            onOpenQrScan = {
-                showNodeModal = false
-                onOpenQrScan()
-            },
-            onOpenAddSub = {
-                showNodeModal = false
-                onOpenAddSub()
-            }
-        )
-    }
-}
-
-/**
- * 首页竖直玻璃试管：同一位置播放裁好的无声循环视频，点击热区不变。
- */
-@Composable
-private fun ReactorHeroCylinder(
-    status: VpnStatus,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val stateLabel = when (status) {
-        VpnStatus.CONNECTED -> "已连接"
-        VpnStatus.CONNECTING -> "连接中"
-        VpnStatus.DISCONNECTING -> "正在断开"
-        VpnStatus.ERROR -> "异常"
-        VpnStatus.LOCKED -> "已锁定"
-        VpnStatus.DISCONNECTED -> "未连接"
-    }
-
-    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
-        val tubeHeight = (maxHeight * 0.94f).coerceIn(216.dp, 286.dp)
-        val tubeWidth = tubeHeight * (252f / 728f)
-
+        val nodeLine = selectedNode?.let { "${it.name} · ${it.protocol.scheme.uppercase()}" } ?: "--"
+        val latency = EdexHomeLogic.pingLabel(
+            runtimeState.status,
+            selectedNode?.latencyMs ?: runtimeState.lastLatencyMs
+        ).replace("ms", " ms")
         Box(
             modifier = Modifier
-                .size(width = tubeWidth, height = tubeHeight)
-                .clip(CircleShape)
-        ) {
-            VerticalTubeLoop(modifier = Modifier.fillMaxSize())
-        }
-
-
-        // 2. 透明无障碍触控热区（仅响应点击触发真实连接/断开，内部不绘制任何图标或文字）
-        val interactionSource = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .size(width = tubeWidth + 24.dp, height = tubeHeight)
-                .clip(CircleShape)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "玻璃试管主体，点击切换连接"
-                    stateDescription = stateLabel
-                }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClickLabel = "切换连接状态",
-                    onClick = onClick
-                )
-        )
-    }
-}
-
-@Composable
-private fun TrafficSummaryCard(
-    runtimeState: VpnRuntimeState,
-    elapsedMs: Long,
-    compactHeight: Boolean,
-    onClick: () -> Unit
-) {
-    val isConnected = runtimeState.status == VpnStatus.CONNECTED
-    val isTransitioning =
-        runtimeState.status == VpnStatus.CONNECTING || runtimeState.status == VpnStatus.DISCONNECTING
-    val statusDotColor = when (runtimeState.status) {
-        VpnStatus.CONNECTED -> Color(0xFF4BE8FF)
-        VpnStatus.CONNECTING, VpnStatus.DISCONNECTING, VpnStatus.LOCKED -> WarningAmber
-        VpnStatus.ERROR -> ErrorRed
-        VpnStatus.DISCONNECTED -> Color(0xFF8C72D8)
-    }
-    val statusHeadline = when (runtimeState.status) {
-        VpnStatus.CONNECTED -> "通道已开启 · ${FormatUtils.formatDuration(elapsedMs)}"
-        VpnStatus.CONNECTING -> "正在建立通道..."
-        VpnStatus.DISCONNECTING -> "正在断开通道..."
-        VpnStatus.ERROR -> "通道连接异常"
-        VpnStatus.LOCKED -> "网络已锁定 · 重连中"
-        VpnStatus.DISCONNECTED -> "待命中 · 未连接"
-    }
-
-    HorizontalGlassTube(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(71.dp),
-        active = isConnected || isTransitioning,
-        densityMultiplier = 0.38f,
-        timeOffsetSec = 0.3f,
-        darkness = 1.4f,
-        onClick = onClick
-    ) {
-        Column(
-            modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 5.dp),
-            verticalArrangement = Arrangement.Center
+                .padding(bottom = navPad + 28.dp)
+                .padding(horizontal = 10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 1.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
-                )
-                Text(
-                    text = statusHeadline,
-                    fontSize = 10.sp,
-                    fontWeight = if (isConnected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isConnected) Color(0xFFBFF5FF) else Color(0xFFB5A9D8),
-                    maxLines = 1
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TrafficColumn(
-                    isUpload = true,
-                    label = "上传速率",
-                    rate = FormatUtils.formatSpeed(runtimeState.uplinkSpeedBps),
-                    total = FormatUtils.formatBytes(runtimeState.totalUplinkBytes),
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(32.dp)
-                        .background(ProtoDividerBlue)
-                )
-                TrafficColumn(
-                    isUpload = false,
-                    label = "下载速率",
-                    rate = FormatUtils.formatSpeed(runtimeState.downlinkSpeedBps),
-                    total = FormatUtils.formatBytes(runtimeState.totalDownlinkBytes),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrafficColumn(
-    isUpload: Boolean,
-    label: String,
-    rate: String,
-    total: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Canvas(modifier = Modifier.size(12.dp)) {
-                val sx = size.width / 16f
-                val sy = size.height / 16f
-                val stroke = Stroke(width = 2.1f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                drawLine(
-                    color = ProtoAccentSky,
-                    start = Offset(8f * sx, if (isUpload) 13f * sy else 3f * sy),
-                    end = Offset(8f * sx, if (isUpload) 3f * sy else 13f * sy),
-                    strokeWidth = stroke.width,
-                    cap = StrokeCap.Round
-                )
-                val arrow = Path().apply {
-                    if (isUpload) {
-                        moveTo(4.2f * sx, 6.8f * sy)
-                        lineTo(8f * sx, 3f * sy)
-                        lineTo(11.8f * sx, 6.8f * sy)
-                    } else {
-                        moveTo(4.2f * sx, 9.2f * sy)
-                        lineTo(8f * sx, 13f * sy)
-                        lineTo(11.8f * sx, 9.2f * sy)
-                    }
+            Column(modifier = Modifier.fillMaxSize()) {
+                ModuleRule(vh)
+                Row(Modifier.fillMaxWidth().padding(horizontal = vh * 0.3f)) {
+                    Text("WORLD VIEW", style = titleStyle(fonts, vh, 1.25f), modifier = Modifier.weight(1f))
+                    Text("GLOBAL NETWORK MAP", style = bodyStyle(fonts, vh, 1.0f, 0.5f))
                 }
-                drawPath(path = arrow, color = ProtoAccentSky, style = stroke)
-            }
-            Text(
-                text = label,
-                fontSize = 10.5.sp,
-                color = Color(0xFFD5CEFA)
-            )
-        }
-        Spacer(modifier = Modifier.height(1.dp))
-        Text(
-            text = rate,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.35.sp,
-            color = ProtoTextPrimary,
-            maxLines = 1
-        )
-        Spacer(modifier = Modifier.height(1.dp))
-        Text(
-            text = "总计 $total",
-            fontSize = 9.sp,
-            color = Color(0xFFA89ED2),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun CurrentNodeCard(
-    selectedNode: ServerNode?,
-    nodeCount: Int,
-    compactHeight: Boolean,
-    narrowWidth: Boolean,
-    isTestingLatency: Boolean,
-    latencyTestProgress: LatencyTestProgress?,
-    onCardClick: () -> Unit,
-    onSpeedTestClick: () -> Unit
-) {
-    HorizontalGlassTube(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(73.dp),
-        active = false,
-        densityMultiplier = 0.38f,
-        timeOffsetSec = 1.4f,
-        darkness = 1.4f,
-        onClick = onCardClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    start = 24.dp,
-                    end = 24.dp,
-                    top = 5.dp,
-                    bottom = 5.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "当前节点（共 $nodeCount 个）",
-                    fontSize = 11.sp,
-                    color = ProtoTextSecondary
+                Row(Modifier.fillMaxWidth().padding(horizontal = vh * 0.3f, vertical = vh * 0.15f)) {
+                    Text("ENDPOINT LAT/LON", style = bodyStyle(fonts, vh, 1.0f, 0.5f), modifier = Modifier.weight(1f))
+                    Text(EdexHomeLogic.endpointLabel(runtimeState.status), style = bodyStyle(fonts, vh, 1.0f, 0.75f))
+                }
+                WorldView(
+                    vh = vh,
+                    globeH = globeH,
+                    spinning = spinning,
+                    stateLabel = stateLabel,
+                    sounds = sounds,
+                    onToggle = onToggleConnect,
+                    modifier = Modifier.height(globeH)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = selectedNode?.name ?: "暂无节点 · 点击导入",
-                    fontSize = 15.5.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ProtoTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                TrafficPanel(
+                    fonts = fonts,
+                    vh = vh,
+                    clock = clock,
+                    upSeries = upSeries,
+                    downSeries = downSeries,
+                    upBps = runtimeState.uplinkSpeedBps,
+                    downBps = runtimeState.downlinkSpeedBps,
+                    upBytes = runtimeState.totalUplinkBytes,
+                    downBytes = runtimeState.totalDownlinkBytes,
+                    modifier = Modifier.padding(top = vh * 0.4f)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.fillMaxWidth().padding(top = vh * 0.7f),
+                    horizontalArrangement = Arrangement.spacedBy(vh * 0.7f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .drawBehind {
-                                drawGlassCapsule3D(
-                                    cornerRadiusDp = 10.dp,
-                                    active = false,
-                                    innerBevelInsetDp = 1.5.dp
-                                )
-                            }
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = selectedNode?.badgeText() ?: "导入配置",
-                            fontSize = 9.5.sp,
-                            color = Color(0xFFD8D0FF),
-                            maxLines = 1
-                        )
-                    }
-                    if (selectedNode != null) {
-                        val latencyText = when {
-                            selectedNode.latencyMs == null -> "未测速"
-                            selectedNode.latencyMs <= 0L -> "超时"
-                            else -> "${selectedNode.latencyMs} ms"
+                    HomeStat("CHANNEL", channel, fonts, vh, Modifier.weight(1f))
+                    HomeStat("NODE", nodeLine, fonts, vh, Modifier.weight(1.3f))
+                    HomeStat("LATENCY", latency, fonts, vh, Modifier.weight(0.9f))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = vh * 0.6f),
+                    horizontalArrangement = Arrangement.spacedBy(vh * 0.55f)
+                ) {
+                    HomeAction(
+                        label = "DISCONNECT",
+                        emphasized = false,
+                        fonts = fonts,
+                        vh = vh,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            sounds.play("stdin")
+                            if (connected) onToggleConnect()
                         }
-                        val latencyColor = when {
-                            selectedNode.latencyMs == null -> Color(0xFFC2B7E8)
-                            selectedNode.latencyMs <= 0L -> Color(0xFFFCA5A5)
-                            selectedNode.latencyMs >= 500L -> WarningAmber
-                            else -> Color(0xFFC2B7E8)
+                    )
+                    HomeAction(
+                        label = if (connected) "CONNECTED" else "CONNECT",
+                        emphasized = true,
+                        fonts = fonts,
+                        vh = vh,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            sounds.play("stdin")
+                            if (!connected) onToggleConnect()
                         }
-                        Text(
-                            text = latencyText,
-                            fontSize = 9.5.sp,
-                            color = latencyColor,
-                            maxLines = 1
-                        )
-                    }
+                    )
                 }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            SpeedPillButton(
-                label = when {
-                    nodeCount == 0 -> "导入"
-                    isTestingLatency && latencyTestProgress != null ->
-                        "测速 ${latencyTestProgress.completed}/${latencyTestProgress.total}"
-                    isTestingLatency -> "测速中"
-                    else -> "全部测速"
-                },
-                isLoading = isTestingLatency,
-                narrowWidth = narrowWidth,
-                onClick = onSpeedTestClick
-            )
         }
     }
 }
 
 @Composable
-private fun SpeedPillButton(
-    label: String,
-    isLoading: Boolean,
-    narrowWidth: Boolean,
-    onClick: () -> Unit
+private fun WorldView(
+    vh: Dp,
+    globeH: Dp,
+    spinning: Boolean,
+    stateLabel: String,
+    sounds: EdexSounds,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    HorizontalGlassTube(
-        active = isLoading,
-        modifier = Modifier
-            .widthIn(min = if (narrowWidth) 82.dp else 94.dp)
-            .height(29.dp),
-        densityMultiplier = 0.95f,
-        timeOffsetSec = 2.2f,
-        intensity = if (isLoading) 1.15f else 0.88f,
-        radiusScale = 0.85f,
-        darkness = 1.4f,
-        bevelInset = 2.dp,
-        accentBorder = Color(0xD69D8CFF),
-        onClick = onClick,
-        clickEnabled = !isLoading,
-        clickRole = Role.Button
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = if (narrowWidth) 7.dp else 9.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isLoading) {
-                val transition = rememberInfiniteTransition(label = "speedPulse")
-                val dotAlpha by transition.animateFloat(
-                    initialValue = 1f,
-                    targetValue = 0.36f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(850, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "speedDotAlpha"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .graphicsLayer { alpha = dotAlpha }
-                        .clip(CircleShape)
-                        .background(Color(0xFF4BE8FF))
-                )
-            } else {
-                Canvas(modifier = Modifier.size(16.dp)) {
-                    val sx = size.width / 20f
-                    val sy = size.height / 20f
-                    val stroke = Stroke(width = 1.75f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    drawArc(
-                        color = Color(0xFFBDF9FF),
-                        startAngle = 152f,
-                        sweepAngle = 236f,
-                        useCenter = false,
-                        topLeft = Offset(3f * sx, 4f * sy),
-                        size = Size(14f * sx, 14f * sy),
-                        style = stroke
-                    )
-                    drawLine(
-                        color = Color(0xFFBDF9FF),
-                        start = Offset(10f * sx, 10f * sy),
-                        end = Offset(14f * sx, 6f * sy),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = Color(0xFFBDF9FF),
-                        start = Offset(4f * sx, 16f * sy),
-                        end = Offset(16f * sx, 16f * sy),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = Color(0xFFFFDDF6), radius = 1.15f * sx, center = Offset(10f * sx, 10f * sy))
-                }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = ProtoTextPrimary,
-                maxLines = 1
-            )
-        }
+    var ripple by remember { mutableIntStateOf(0) }
+    val rippleAnim = remember { Animatable(0f) }
+    LaunchedEffect(ripple) {
+        if (ripple == 0) return@LaunchedEffect
+        rippleAnim.snapTo(0f)
+        rippleAnim.animateTo(1f, tween(750))
     }
-}
-
-@Composable
-private fun NodeSelectorBottomSheet(
-    nodes: List<ServerNode>,
-    selectedNodeId: String?,
-    isTestingLatency: Boolean,
-    latencyTestProgress: LatencyTestProgress?,
-    onDismiss: () -> Unit,
-    onSelectNode: (String) -> Unit,
-    onOpenNodesTab: () -> Unit,
-    onImportClipboard: () -> Unit,
-    onOpenQrScan: () -> Unit,
-    onOpenAddSub: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ProvideParticleAnimationClock {
-            val reduceMotion = rememberReduceMotionState()
-            val nodeListState = rememberLazyListState()
-            LaunchedEffect(selectedNodeId, nodes) {
-                if (selectedNodeId != null && nodes.any { it.id == selectedNodeId }) {
-                    nodeListState.animateScrollToItem(0)
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val side = globeH.coerceAtMost(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.92f)
+        Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
+            EdexGlobe(
+                spinning = spinning,
+                onScan = { sounds.play("scan") },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (rippleAnim.value > 0f && rippleAnim.value < 1f) {
+                val radius = side * (0.08f + 0.84f * rippleAnim.value)
+                Canvas(modifier = Modifier.size(radius)) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 1f - rippleAnim.value),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
                 }
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xA601040A))
+                    .testTag("globe_power_switch")
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "地球仪电源开关，点击切换连接"
+                        stateDescription = stateLabel
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss
-                    ),
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = 460.dp)
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.76f)
-                        .clip(sheetShape)
-                        .drawBehind {
-                            drawGlassCapsule3D(
-                                cornerRadiusDp = 28.dp,
-                                active = false,
-                                elevated = true,
-                                accentBorder = Color(0xB39E8EFF),
-                                innerBevelInsetDp = 3.dp
-                            )
+                        onClick = {
+                            ripple++
+                            sounds.play("stdin")
+                            onToggle()
                         }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                ) {
-                    BlueConstellationParticlesCanvas(
-                        reduceMotion = reduceMotion,
-                        densityMultiplier = 0.52f,
-                        intensity = 0.62f,
-                        modifier = Modifier.matchParentSize()
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding()
-                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 20.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .size(width = 40.dp, height = 4.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xB89F8CFF))
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "选择节点",
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ProtoTextPrimary
-                            )
-                            GlassSmallIconButton(
-                                icon = Icons.Rounded.Close,
-                                contentDescription = "关闭",
-                                sizeDp = 34.dp,
-                                cornerRadius = 17.dp,
-                                onClick = onDismiss
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        GlassDivider()
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (isTestingLatency) {
-                            val completed = latencyTestProgress?.completed ?: 0
-                            val total = latencyTestProgress?.total ?: nodes.size
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "节点测速中 $completed / $total",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ProtoTextPrimary
-                                )
-                                latencyTestProgress?.let { progress ->
-                                    progress.latestNodeId?.let { id ->
-                                        val name = nodes.firstOrNull { it.id == id }?.name ?: "节点"
-                                        val latency = progress.latestLatencyMs
-                                        val result = if (latency == null || latency <= 0L) "超时" else "$latency ms"
-                                        Text(
-                                            text = "最近完成：$name · $result",
-                                            fontSize = 11.sp,
-                                            color = ProtoTextMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                GlassLoadingBar(
-                                    progress = if (total > 0) completed.toFloat() / total else null,
-                                    height = 25.dp,
-                                    denseParticles = true
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
-
-                        LazyColumn(
-                            state = nodeListState,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (nodes.isEmpty()) {
-                                item {
-                                    GlassEmptyStateCard(
-                                        title = "暂无可用节点",
-                                        subtitle = "您可以从剪贴板导入分享链接、扫描二维码或添加订阅链接。"
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            GlassSecondaryButton(onClick = onImportClipboard, modifier = Modifier.fillMaxWidth()) {
-                                                Icon(Icons.Rounded.ContentPasteGo, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text("从剪贴板导入")
-                                            }
-                                            GlassSecondaryButton(onClick = onOpenQrScan, modifier = Modifier.fillMaxWidth()) {
-                                                Icon(Icons.Rounded.QrCodeScanner, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text("扫描二维码导入")
-                                            }
-                                            GlassSecondaryButton(onClick = onOpenAddSub, modifier = Modifier.fillMaxWidth()) {
-                                                Icon(Icons.Rounded.AddLink, null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(17.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text("添加订阅链接")
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                items(nodes, key = { it.id }) { node ->
-                                    SelectorNodeTube(
-                                        modifier = Modifier.animateItem(),
-                                        node = node,
-                                        selected = node.id == selectedNodeId,
-                                        reduceMotion = reduceMotion,
-                                        onClick = { onSelectNode(node.id) }
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        GlassSecondaryButton(
-                            onClick = onOpenNodesTab,
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 10.dp,
-                            minHeight = 29.dp,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            denseParticles = true
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF4BE8FF), modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("管理全部节点与订阅", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun SelectorNodeTube(
-    modifier: Modifier = Modifier,
-    node: ServerNode,
-    selected: Boolean,
-    reduceMotion: Boolean,
+private fun HomeStat(label: String, value: String, fonts: EdexFonts, vh: Dp, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .border(width = 1.dp, color = EdexFg.copy(alpha = 0.28f))
+            .padding(horizontal = vh * 0.7f, vertical = vh * 0.55f)
+    ) {
+        Text(label, style = bodyStyle(fonts, vh, 0.85f, 0.55f), maxLines = 1)
+        Text(value, style = titleStyle(fonts, vh, 1.15f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HomeAction(
+    label: String,
+    emphasized: Boolean,
+    fonts: EdexFonts,
+    vh: Dp,
+    modifier: Modifier,
     onClick: () -> Unit
 ) {
-    HorizontalNodeTube(
-        nodeId = node.id,
-        selected = selected,
+    Box(
         modifier = modifier
-            .fillMaxWidth()
-            .height(53.dp),
-        onClick = onClick
+            .border(1.dp, if (emphasized) EdexFg else EdexFg.copy(alpha = 0.45f))
+            .background(if (emphasized) EdexFg.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = vh * 0.85f),
+        contentAlignment = Alignment.Center
     ) {
+        Text(label, style = titleStyle(fonts, vh, 1.05f, if (emphasized) 1f else 0.55f))
+    }
+}
+
+@Composable
+private fun TrafficPanel(
+    fonts: EdexFonts,
+    vh: Dp,
+    clock: Long,
+    upSeries: EdexSeries,
+    downSeries: EdexSeries,
+    upBps: Long,
+    downBps: Long,
+    upBytes: Long,
+    downBytes: Long,
+    modifier: Modifier = Modifier
+) {
+    var widthPx by remember { mutableIntStateOf(0) }
+    Column(modifier = modifier.fillMaxWidth()) {
+        ModuleRule(vh)
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f)) {
+            Text("NETWORK TRAFFIC", style = titleStyle(fonts, vh, 1.3f), modifier = Modifier.weight(1f))
+            Text(
+                EdexHomeLogic.trafficHeader(upBps, downBps),
+                style = bodyStyle(fonts, vh, 1.0f, 0.7f),
+                maxLines = 1
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = vh * 0.35f)) {
+            Text("TOTAL", style = bodyStyle(fonts, vh, 1.0f, 0.5f), modifier = Modifier.weight(1f))
+            Text(EdexHomeLogic.trafficTotal(upBytes, downBytes), style = bodyStyle(fonts, vh, 1.0f, 0.55f))
+        }
+        val window = (widthPx * 70L).coerceAtLeast(8_000L)
+        val up = upSeries.points(clock, window, 1000L)
+        val down = downSeries.points(clock, window, 1000L)
+        val peak = maxOf(
+            up.maxOfOrNull { it.second } ?: 0f,
+            down.maxOfOrNull { -it.second } ?: 0f,
+            0.5f
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 17.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(84.dp)
+                .padding(top = 4.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = node.name,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ProtoTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .onSizeChanged { widthPx = it.width }
+            ) {
+                EdexTrace(
+                    series = listOf(up),
+                    nowMs = clock,
+                    windowMs = window,
+                    minY = 0f,
+                    maxY = peak,
+                    showGrid = true,
+                    millisPerLine = 5000L,
+                    topDashed = true,
+                    bottomDashed = false,
+                    topSolid = false,
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                val latency = when {
-                    node.latencyMs == null -> "未测速"
-                    node.latencyMs <= 0L -> "超时"
-                    else -> "${node.latencyMs} ms"
-                }
-                Text(
-                    text = "${node.badgeText()} · ${node.displayAddressSummary()} · $latency",
-                    fontSize = 9.5.sp,
-                    color = Color(0xFFC2B7E8),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                EdexTrace(
+                    series = listOf(down),
+                    nowMs = clock,
+                    windowMs = window,
+                    minY = -peak,
+                    maxY = 0f,
+                    showGrid = true,
+                    millisPerLine = 5000L,
+                    topDashed = false,
+                    bottomDashed = true,
+                    topSolid = true,
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .drawBehind {
-                        drawGlassCapsule3D(
-                            cornerRadiusDp = 9.dp,
-                            active = selected,
-                            innerBevelInsetDp = 1.5.dp
-                        )
-                    },
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.width(52.dp).fillMaxHeight().padding(start = 4.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                BlueConstellationParticlesCanvas(
-                    flowAxis = ParticleFlowAxis.HORIZONTAL,
-                    denseParticles = true,
-                    reduceMotion = reduceMotion,
-                    densityMultiplier = 0.95f,
-                    intensity = if (selected) 1.12f else 0.78f,
-                    radiusScale = 0.62f,
-                    modifier = Modifier.matchParentSize().padding(2.dp).clip(CircleShape)
-                )
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "已选中",
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
+                Text(formatPeak(peak), style = bodyStyle(fonts, vh, 0.85f, 0.8f))
+                Text("0.00", style = bodyStyle(fonts, vh, 0.85f, 0.8f))
+                Text(formatPeak(-peak), style = bodyStyle(fonts, vh, 0.85f, 0.8f))
             }
         }
     }
 }
 
 @Composable
-fun LatencyBadge(latencyMs: Long?, fontSize: TextUnit = 14.sp) {
-    val (text, color) = when {
-        latencyMs == null -> "未测速" to ProtoTextMuted
-        latencyMs <= 0 -> "超时" to ErrorRed
-        latencyMs < 200 -> "$latencyMs ms" to ConnectedGreen
-        latencyMs < 500 -> "$latencyMs ms" to WarningAmber
-        else -> "$latencyMs ms" to ErrorRed
+private fun ModuleRule(vh: Dp) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(vh * 0.9f)) {
+        val stroke = (vh * 0.092f).toPx().coerceAtLeast(1f)
+        val tick = (vh * 0.833f).toPx()
+        drawLine(Rule, Offset(0f, stroke / 2f), Offset(size.width, stroke / 2f), stroke)
+        drawLine(Rule, Offset(stroke / 2f, 0f), Offset(stroke / 2f, tick), stroke)
+        drawLine(Rule, Offset(size.width - stroke / 2f, 0f), Offset(size.width - stroke / 2f, tick), stroke)
     }
-    Text(
-        text = text,
-        fontSize = fontSize,
-        fontWeight = FontWeight.SemiBold,
-        color = color
-    )
 }
+
+private fun titleStyle(fonts: EdexFonts, vh: Dp, sizeVh: Float, alpha: Float = 1f) = TextStyle(
+    fontFamily = fonts.medium,
+    fontSize = (vh.value * sizeVh).sp,
+    letterSpacing = (vh.value * 0.09f).sp,
+    color = EdexFg.copy(alpha = alpha),
+    shadow = Shadow(EdexFg.copy(alpha = 0.35f * alpha), blurRadius = vh.value * 5f),
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
+private fun bodyStyle(fonts: EdexFonts, vh: Dp, sizeVh: Float, alpha: Float) = TextStyle(
+    fontFamily = fonts.light,
+    fontSize = (vh.value * sizeVh).sp,
+    letterSpacing = (vh.value * 0.08f).sp,
+    color = EdexFg.copy(alpha = alpha),
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
+private fun formatPeak(value: Float): String = String.format(Locale.US, "%.2f", value)

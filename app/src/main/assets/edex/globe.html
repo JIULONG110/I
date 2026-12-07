@@ -1,0 +1,131 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
+#gwrap{position:absolute;inset:0;background:transparent}
+#gwrap canvas{
+  width:100%!important;height:100%!important;display:block;background:transparent;
+  opacity:.32;transition:opacity .35s linear;
+  filter:drop-shadow(0 0 12px rgba(170,207,209,.45));
+}
+#gwrap.live canvas{opacity:1}
+</style>
+<script src="encom-globe.js"></script>
+<script src="grid.js"></script>
+</head>
+<body>
+<div id="gwrap"></div>
+<script>
+(function () {
+  var spinning = false;
+  var freezeAngle = null;
+  var G = null;
+  var booted = false;
+
+  function tell(method, arg) {
+    try {
+      if (window.Android && typeof Android[method] === "function") {
+        if (arg === undefined) Android[method]();
+        else Android[method](String(arg));
+      }
+    } catch (e) {}
+  }
+
+  window.setSpinning = function (on) {
+    spinning = !!on;
+    var wrap = document.getElementById("gwrap");
+    if (wrap) wrap.className = spinning ? "live" : "";
+    if (!G || !G.camera) return;
+    if (spinning) freezeAngle = null;
+    else if (freezeAngle == null) freezeAngle = G.cameraAngle;
+  };
+
+  function placeCamera(angle) {
+    var dist = G.cameraDistance;
+    G.cameraAngle = angle;
+    G.camera.position.x = dist * Math.cos(angle) * Math.cos(G.viewAngle);
+    G.camera.position.y = Math.sin(G.viewAngle) * dist;
+    G.camera.position.z = dist * Math.sin(angle) * Math.cos(G.viewAngle);
+    G.camera.lookAt(G.scene.position);
+    G.renderer.render(G.scene, G.camera);
+  }
+
+  function frame() {
+    requestAnimationFrame(frame);
+    if (!G || !G.camera) return;
+    if (spinning) {
+      G.tick();
+      return;
+    }
+    var angle = freezeAngle != null ? freezeAngle : G.cameraAngle;
+    G.tick();
+    placeCamera(angle);
+  }
+
+  function boot() {
+    if (booted) return;
+    var w = window.innerWidth || document.documentElement.clientWidth;
+    var h = window.innerHeight || document.documentElement.clientHeight;
+    if (w < 8 || h < 8) {
+      requestAnimationFrame(boot);
+      return;
+    }
+    var geo = window.__ENCOM_GRID;
+    if (!geo || !geo.tiles || !window.ENCOM || !ENCOM.Globe) {
+      tell("onError", "globe assets missing");
+      return;
+    }
+    booted = true;
+    try {
+      G = new ENCOM.Globe(w, h, {
+        font: "United Sans Medium",
+        data: [],
+        tiles: geo.tiles,
+        baseColor: "#000000",
+        markerColor: "#aacfd1",
+        pinColor: "#aacfd1",
+        satelliteColor: "#aacfd1",
+        scale: 1.1,
+        viewAngle: 0.630,
+        dayLength: 1000 * 45,
+        introLinesDuration: 2000,
+        introLinesColor: "#aacfd1",
+        maxPins: 8,
+        maxMarkers: 4
+      });
+      document.getElementById("gwrap").appendChild(G.domElement);
+      G.init("#05080d", function () {
+        var c = [];
+        for (var i = 0; i < 2; i++) {
+          for (var j = 0; j < 3; j++) {
+            c.push({
+              lat: 50 * i - 30 + 15 * Math.random(),
+              lon: 120 * j - 120 + 30 * i,
+              altitude: Math.random() * 0.4 + 1.3
+            });
+          }
+        }
+        try { G.addConstellation(c); } catch (e) {}
+        freezeAngle = spinning ? null : G.cameraAngle;
+        window.setSpinning(spinning);
+        tell("onReady");
+      });
+      requestAnimationFrame(frame);
+    } catch (err) {
+      tell("onError", err && err.message ? err.message : "globe init failed");
+    }
+  }
+
+  window.onerror = function (msg) { tell("onError", msg); };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

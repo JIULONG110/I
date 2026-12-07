@@ -19,16 +19,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,6 +54,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -53,7 +64,12 @@ import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.ColdOpenSplash
 import com.iproxy.app.ui.components.ColdOpenSplashGate
 import com.iproxy.app.ui.components.LiquidBackdrop
-import com.iproxy.app.ui.components.LiquidBottomNavBar
+import com.iproxy.app.ui.edex.EdexChrome
+import com.iproxy.app.ui.edex.EdexNodesPage
+import com.iproxy.app.ui.edex.EdexPageDots
+import com.iproxy.app.ui.edex.EdexRoutingPage
+import com.iproxy.app.ui.edex.EdexSettingsPage
+import com.iproxy.app.ui.edex.EdexSounds
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.screens.HomeScreen
@@ -115,7 +131,17 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsState()
     val signatureMismatch by viewModel.signatureMismatch.collectAsState()
 
-    var currentTab by remember { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerSounds = remember { EdexSounds(context.applicationContext) }
+    DisposableEffect(pagerSounds) { onDispose { pagerSounds.release() } }
+    var lastPagerPage by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != lastPagerPage) {
+            pagerSounds.play("panels")
+            lastPagerPage = pagerState.currentPage
+        }
+    }
+    var pendingPage by remember { mutableStateOf<Int?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
     var showPerAppSelector by remember { mutableStateOf(false) }
     var openSubDialogOnNodes by remember { mutableStateOf(false) }
@@ -155,6 +181,13 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.refreshBatteryOptimizationState()
+    }
+
+    LaunchedEffect(showQrScanner, showPerAppSelector, showColdOpenSplash, pendingPage) {
+        val page = pendingPage ?: return@LaunchedEffect
+        if (showQrScanner || showPerAppSelector || showColdOpenSplash) return@LaunchedEffect
+        pagerState.scrollToPage(page)
+        pendingPage = null
     }
 
     LaunchedEffect(showColdOpenSplash) {
@@ -258,7 +291,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                             onScanned = { scanned ->
                                 showQrScanner = false
                                 viewModel.importFromText(scanned)
-                                currentTab = 1
+                                pendingPage = 1
                             },
                             onScanError = { err ->
                                 scope.launch { snackbarHostState.showSnackbar(err) }
@@ -277,61 +310,61 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                         )
                     }
                     else -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when (currentTab) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF05080D))) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsTopHeight(WindowInsets.statusBars),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "I  ·  PROXY",
+                                    color = Color(0xFFAACFD1),
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                            EdexChrome(page = pagerState.currentPage)
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .testTag("main_pager"),
+                                beyondViewportPageCount = 1
+                            ) { page ->
+                                when (page) {
                                 0 -> HomeScreen(
                                     runtimeState = runtimeState,
-                                    nodes = nodes,
                                     selectedNode = selectedNode,
-                                    nodeCount = nodes.size,
-                                    settings = settings,
-                                    isTestingLatency = isTestingLatency,
-                                    latencyTestProgress = latencyTestProgress,
-                                    onToggleConnect = { viewModel.toggleConnection() },
-                                    onSelectNode = { viewModel.selectNode(it) },
-                                    onOpenNodesTab = { currentTab = 1 },
-                                    onTestAllNodes = { viewModel.measureAllNodes() },
-                                    onChangeRoutingMode = { viewModel.setRoutingMode(it) },
-                                    onImportClipboard = { importFromClipboard() },
-                                    onOpenQrScan = { showQrScanner = true },
-                                    onOpenAddSub = {
-                                        openSubDialogOnNodes = true
-                                        currentTab = 1
-                                    },
-                                    onShowMessage = { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
+                                    onToggleConnect = { viewModel.toggleConnection() }
                                 )
-                                1 -> NodesScreen(
+                                1 -> EdexNodesPage(
                                     nodes = nodes,
                                     subscriptions = subscriptions,
                                     selectedNodeId = selectedNodeId,
                                     isTestingLatency = isTestingLatency,
                                     latencyTestProgress = latencyTestProgress,
-                                    isRefreshingSubs = isRefreshingSubs,
-                                    showAddSubDialogInitial = openSubDialogOnNodes,
-                                    onDismissAddSubInitial = { openSubDialogOnNodes = false },
                                     onSelectNode = { viewModel.selectNode(it) },
                                     onSaveNode = { viewModel.saveNode(it) },
                                     onDeleteNode = { viewModel.deleteNode(it) },
-                                    onMeasureSingle = { viewModel.measureSingleNode(it) },
                                     onMeasureAll = { viewModel.measureAllNodes() },
+                                    onMeasureSingle = { viewModel.measureSingleNode(it) },
                                     onClearUnreachable = { viewModel.clearUnreachableNodes() },
                                     onImportClipboard = { importFromClipboard() },
                                     onImportRawText = { viewModel.importFromText(it) },
-                                    onShowMessage = { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    },
                                     onOpenQrScan = { showQrScanner = true },
                                     onAddSubscription = { n, u, a -> viewModel.addSubscription(n, u, a) },
                                     onUpdateSubscription = { id, n, u, a -> viewModel.updateSubscription(id, n, u, a) },
+                                    onDeleteSubscription = { viewModel.deleteSubscription(it) },
                                     onRefreshSubscription = { viewModel.refreshSubscription(it) },
                                     onRefreshAllSubscriptions = { viewModel.refreshAllSubscriptions() },
-                                    onDeleteSubscription = { viewModel.deleteSubscription(it) },
-                                    onExportShareLink = { viewModel.exportNodeShareLink(it) },
-                                    onCopyText = { text, tip -> copyToClipboard(text, tip) }
+                                    onCopyText = { text, tip -> copyToClipboard(text, tip) },
+                                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                    onExportShareLink = { viewModel.exportNodeShareLink(it) }
                                 )
-                                2 -> RulesAndLogsScreen(
+                                2 -> EdexRoutingPage(
                                     settings = settings,
                                     logs = logs,
                                     isUpdatingGeo = isUpdatingGeo,
@@ -350,34 +383,31 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     },
                                     onClearLogs = { viewModel.clearLogs() }
                                 )
-                                3 -> SettingsScreen(
+                                3 -> EdexSettingsPage(
                                     settings = settings,
                                     isCheckingUpdate = isCheckingUpdate,
                                     batteryOptimizationIgnored = batteryOptimizationIgnored,
                                     isCheckingLeak = isCheckingLeak,
                                     leakCheckResult = leakCheckResult,
                                     leakCheckError = leakCheckError,
+                                    runtimeState = runtimeState,
+                                    playbackCapture = playbackCapture,
                                     isCheckingNetflix = isCheckingNetflix,
                                     netflixReachability = netflixReachability,
                                     netflixCheckError = netflixCheckError,
-                                    selectedNodeName = selectedNode?.name,
-                                    runtimeState = runtimeState,
-                                    vpnConnected = runtimeState.status == com.iproxy.app.data.model.VpnStatus.CONNECTED,
-                                    playbackCapture = playbackCapture,
-                                    playbackReports = playbackReports,
-                                    onStartPlaybackCapture = viewModel::startPlaybackCapture,
-                                    onMarkFirstFrame = viewModel::markPlaybackFirstFrame,
-                                    onTogglePlaybackBuffer = viewModel::togglePlaybackBuffer,
-                                    onFinishPlaybackCapture = viewModel::finishPlaybackCapture,
-                                    onPreferBestPlaybackNode = viewModel::preferBestPlaybackNode,
                                     onRunLeakCheck = { viewModel.runLeakCheck() },
-                                    onCheckNetflixWebsite = viewModel::checkNetflixWebsite,
                                     onRequestBatteryOptimization = { viewModel.requestBatteryOptimization() },
                                     onUpdateSettings = { viewModel.updateSettings(it) },
                                     onSetMuxEnabled = { viewModel.setMuxEnabled(it) },
                                     onSetMuxConcurrency = { viewModel.setMuxConcurrency(it) },
                                     onSetTcpFastOpen = { viewModel.setTcpFastOpen(it) },
                                     onCheckUpdate = { viewModel.checkForAppUpdate(silentIfLatest = false) },
+                                    onCheckNetflix = { viewModel.checkNetflixWebsite() },
+                                    onStartPlayback = { viewModel.startPlaybackCapture() },
+                                    onMarkFirstFrame = { viewModel.markPlaybackFirstFrame() },
+                                    onTogglePlaybackBuffer = { viewModel.togglePlaybackBuffer() },
+                                    onFinishPlayback = { viewModel.finishPlaybackCapture() },
+                                    onPreferBestPlayback = { viewModel.preferBestPlaybackNode() },
                                     onExportBackup = { viewModel.exportBackupJson() },
                                     onImportBackup = { viewModel.importBackupJson(it) },
                                     onCopyText = { text, tip -> copyToClipboard(text, tip) },
@@ -385,14 +415,25 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
                                 )
+                                }
                             }
+                            }
+
+                            EdexPageDots(
+                                page = pagerState.currentPage,
+                                pageCount = 4,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 4.dp)
+                            )
 
                             SnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 98.dp, start = 20.dp, end = 20.dp)
+                                    .padding(bottom = 36.dp, start = 20.dp, end = 20.dp)
                             ) { data ->
                                 val reduceMotion = rememberReduceMotionState()
                                 val toastShape = RoundedCornerShape(20.dp)
@@ -427,11 +468,6 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 }
                             }
 
-                            LiquidBottomNavBar(
-                                currentTab = currentTab,
-                                onSelectTab = { currentTab = it },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
                         }
                     }
                 }
