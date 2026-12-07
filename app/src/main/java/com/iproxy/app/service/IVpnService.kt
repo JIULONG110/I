@@ -799,6 +799,7 @@ class IVpnService : VpnService() {
             var previousRx = TrafficStats.getUidRxBytes(Process.myUid())
             val generation = activeCoreGeneration
             var lastWatchdogMs = SystemClock.elapsedRealtime()
+            var lastTrafficSampleMs = lastWatchdogMs
             val powerManager = getSystemService(PowerManager::class.java)
 
             while (isActive) {
@@ -832,13 +833,16 @@ class IVpnService : VpnService() {
                     previousTx = tx
                     previousRx = rx
                 }
+                val sampledAtMs = SystemClock.elapsedRealtime()
+                val sampleDurationMs = (sampledAtMs - lastTrafficSampleMs).coerceAtLeast(1L)
+                lastTrafficSampleMs = sampledAtMs
                 totalUp += sampleUp
                 totalDown += sampleDown
 
                 updateState(
                     _runtimeState.value.copy(
-                        uplinkSpeedBps = sampleUp,
-                        downlinkSpeedBps = sampleDown,
+                        uplinkSpeedBps = (sampleUp.toDouble() * 1000.0 / sampleDurationMs).toLong(),
+                        downlinkSpeedBps = (sampleDown.toDouble() * 1000.0 / sampleDurationMs).toLong(),
                         totalUplinkBytes = totalUp,
                         totalDownlinkBytes = totalDown
                     )
