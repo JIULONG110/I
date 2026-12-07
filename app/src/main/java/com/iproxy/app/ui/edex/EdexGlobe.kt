@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +23,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 private val GlobeTint = Color(0xFFAACFD1)
@@ -55,13 +57,15 @@ internal fun EdexGlobe(
 ) {
     val context = LocalContext.current
     val tiles = remember { loadTileCenters(context) }
+    val skipAnim = remember { shouldSkipEdexWebView() }
     val spinningNow by rememberUpdatedState(spinning)
     var angle by remember { mutableStateOf(0.4) }
-    var intro by remember { mutableStateOf(0f) }
-    var dim by remember { mutableStateOf(1f) }
-    var scanPlayed by remember { mutableStateOf(false) }
+    var intro by remember { mutableStateOf(if (skipAnim) 1f else 0f) }
+    var dim by remember { mutableStateOf(if (skipAnim) 0.32f else 1f) }
+    var scanPlayed by remember { mutableStateOf(skipAnim) }
 
     LaunchedEffect(Unit) {
+        if (skipAnim) return@LaunchedEffect
         var last = 0L
         var elapsedMs = 0f
         var frozen = angle
@@ -70,19 +74,23 @@ internal fun EdexGlobe(
             val dtMs = if (last == 0L) 0f else (now - last) / 1_000_000f
             last = now
             elapsedMs += dtMs
-            intro = (elapsedMs / INTRO_MS).coerceIn(0f, 1f)
+            val introT = (elapsedMs / INTRO_MS).coerceIn(0f, 1f)
+            if (intro != introT) intro = introT
             if (!scanPlayed && elapsedMs >= SCAN_AT_MS) {
                 scanPlayed = true
                 onScan()
             }
-            val live = intro < 1f || spinningNow
+            val live = introT < 1f || spinningNow
             if (live) {
                 angle += (dtMs / 1000.0) * (DEGREES_PER_SECOND * PI / 180.0)
                 frozen = angle
-            } else {
-                angle = frozen
             }
-            dim = if (intro < 1f || spinningNow) 1f else 0.32f
+            val nextDim = if (live) 1f else 0.32f
+            if (dim != nextDim) dim = nextDim
+            if (!live) {
+                snapshotFlow { spinningNow }.first { it }
+                last = 0L
+            }
         }
     }
 

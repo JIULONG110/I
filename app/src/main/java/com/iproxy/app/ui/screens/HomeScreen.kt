@@ -133,7 +133,7 @@ fun HomeScreen(
                 }
                 percents.forEachIndexed { index, value -> cpuSeries[index].append(now, value) }
             }
-            delay(80)
+            delay(1000)
         }
     }
 
