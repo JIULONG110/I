@@ -11,6 +11,14 @@ import org.junit.jupiter.api.Test
 class AppUpdateManagerTest {
 
     @Test
+    fun `release trust anchor rejects missing or unexpected signer`() {
+        val cert = "A".repeat(64)
+        assertFalse(AppUpdateManager.signerMatchesTrustAnchor(emptySet(), cert))
+        assertFalse(AppUpdateManager.signerMatchesTrustAnchor(setOf("B".repeat(64)), cert))
+        assertTrue(AppUpdateManager.signerMatchesTrustAnchor(setOf(cert), cert))
+    }
+
+    @Test
     fun `isRemoteVersionNewer handles semver comparisons accurately`() {
         assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.1", "1.0.0"))
         assertTrue(AppUpdateManager.isRemoteVersionNewer("1.1.0", "1.0.9"))
@@ -39,15 +47,12 @@ class AppUpdateManagerTest {
         val pickedX86 = AppUpdateManager.selectBestApkAsset(assets, arrayOf("x86"))
         assertEquals("app-universal-release.apk", pickedX86?.name)
 
-        // Fallback to debug when release is still unsigned (backward compatibility with old releases)
+        // Debug APKs use a separate key and must never be offered as an in-app update.
         val debugOnlyAssets = listOf(
             ReleaseAsset("app-arm64-v8a-release-unsigned.apk", "https://example.com/unsigned.apk", 100),
             ReleaseAsset("app-arm64-v8a-debug.apk", "https://example.com/v8-debug.apk", 300)
         )
-        assertEquals(
-            "app-arm64-v8a-debug.apk",
-            AppUpdateManager.selectBestApkAsset(debugOnlyAssets, arrayOf("arm64-v8a"))?.name
-        )
+        assertNull(AppUpdateManager.selectBestApkAsset(debugOnlyAssets, arrayOf("arm64-v8a")))
 
         val onlyUnsigned = listOf(
             ReleaseAsset("app-arm64-v8a-release-unsigned.apk", "https://example.com/u.apk", 100)

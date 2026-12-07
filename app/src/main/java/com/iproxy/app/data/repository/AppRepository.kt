@@ -8,6 +8,7 @@ import com.google.gson.JsonParser
 import com.iproxy.app.core.parser.ShareLinkParser
 import com.iproxy.app.core.parser.SubscriptionParser
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.CoreNodeEligibility
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.FormatUtils
@@ -16,6 +17,8 @@ import com.iproxy.app.core.util.HttpSecurity.hardenHttpsRedirects
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
+import com.iproxy.app.core.util.NetflixReachability
+import com.iproxy.app.core.util.NetflixSiteProbe
 import com.iproxy.app.core.util.PlaybackNodeRanker
 import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.xray.XrayConfigGenerator
@@ -171,6 +174,17 @@ class AppRepository(
     val selectedNodeIdFlow: StateFlow<String?> = storage.selectedNodeIdFlow
     val settingsFlow: Flow<AppSettings> = storage.settingsFlow
 
+    /** Tests the Netflix website through the active local SOCKS inbound; no catalog claim. */
+    suspend fun checkNetflixReachability(): Result<NetflixReachability> = withContext(Dispatchers.IO) {
+        runCatching {
+            val state = IVpnService.runtimeState.value
+            check(state.status == VpnStatus.CONNECTED) { "请先连接节点" }
+            val nodeId = requireNotNull(state.activeNodeId) { "当前节点未知" }
+            val settings = storage.readSettingsSnapshotSync()
+            NetflixSiteProbe.check(settings.socksPort, nodeId)
+        }
+    }
+
     fun selectNode(nodeId: String) {
         synchronized(nodeWriteLock) {
             val current = storage.readNodesSync()
@@ -261,25 +275,28 @@ class AppRepository(
     /** Reorders by observed playback quality; changes selection only while disconnected. */
     fun preferBestPlaybackNode(): ServerNode? = synchronized(nodeWriteLock) {
         val settings = storage.readSettingsSnapshotSync()
+        val nowMs = System.currentTimeMillis()
         val sorted = storage.readNodesSync().sortedWith(
             compareBy<ServerNode> { !isPlaybackEligible(it, settings) }
-                .then(PlaybackNodeRanker.comparator(System.currentTimeMillis()))
+                .then(PlaybackNodeRanker.comparator(nowMs))
         )
-        storage.saveNodesSync(sorted)
-        val best = sorted.firstOrNull { isPlaybackEligible(it, settings) && it.latencyMs != null && it.latencyMs > 0L }
-        if (best != null && IVpnService.runtimeState.value.status in setOf(VpnStatus.DISCONNECTED, VpnStatus.ERROR)) {
+        val best = sorted.firstOrNull {
+            isPlaybackEligible(it, settings) && it.latencyMs != null && it.latencyMs > 0L &&
+                it.lastTestedAt > 0L && nowMs >= it.lastTestedAt &&
+                nowMs - it.lastTestedAt <= 7L * 24 * 60 * 60 * 1000
+        }
+        val maySelect = IVpnService.runtimeState.value.status in setOf(VpnStatus.DISCONNECTED, VpnStatus.ERROR)
+        val frontId = if (maySelect && best != null) best.id else storage.getSelectedNodeIdSync()
+        val front = sorted.firstOrNull { it.id == frontId }
+        storage.saveNodesSync(if (front == null) sorted else listOf(front) + sorted.filterNot { it.id == frontId })
+        if (best != null && maySelect) {
             storage.setSelectedNodeIdSync(best.id)
         }
         best
     }
 
     private fun isPlaybackEligible(node: ServerNode, settings: AppSettings): Boolean {
-        if (settings.proxyCore != ProxyCore.SING_BOX) return true
-        if (node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN,
-                ProtocolType.SHADOWSOCKS, ProtocolType.HYSTERIA2, ProtocolType.SOCKS, ProtocolType.HTTP)) return false
-        return node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN) ||
-            node.network in setOf(TransportNetwork.TCP, TransportNetwork.RAW, TransportNetwork.WS,
-                TransportNetwork.GRPC, TransportNetwork.HTTPUPGRADE, TransportNetwork.QUIC)
+        return CoreNodeEligibility.supports(node, settings.proxyCore)
     }
 
     /**
@@ -1172,8 +1189,8 @@ class AppRepository(
                         dnsServers = listOf(settings.remoteDns),
                         dnsMeasured = false,
                         directIp = directIp ?: "",
-                        verdict = LeakVerdict.LEAK_DETECTED,
-                        verdictReason = "SOCKS 隧道不可达",
+                        verdict = LeakVerdict.UNKNOWN,
+                        verdictReason = "SOCKS 隧道不可达，无法验证流量是否泄漏",
                         dnsVerdict = DnsVerdict.NOT_MEASURED,
                         dnsVerdictReason = "隧道已死，未测 DNS",
                         dnsResolverIp = "",

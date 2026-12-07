@@ -106,6 +106,9 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val isCheckingLeak by viewModel.isCheckingLeak.collectAsState()
     val leakCheckResult by viewModel.leakCheckResult.collectAsState()
     val leakCheckError by viewModel.leakCheckError.collectAsState()
+    val isCheckingNetflix by viewModel.isCheckingNetflix.collectAsState()
+    val netflixReachability by viewModel.netflixReachability.collectAsState()
+    val netflixCheckError by viewModel.netflixCheckError.collectAsState()
     val isDownloadingUpdate by viewModel.isDownloadingUpdate.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val updateDownloadError by viewModel.updateDownloadError.collectAsState()
@@ -354,7 +357,11 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     isCheckingLeak = isCheckingLeak,
                                     leakCheckResult = leakCheckResult,
                                     leakCheckError = leakCheckError,
+                                    isCheckingNetflix = isCheckingNetflix,
+                                    netflixReachability = netflixReachability,
+                                    netflixCheckError = netflixCheckError,
                                     selectedNodeName = selectedNode?.name,
+                                    runtimeState = runtimeState,
                                     vpnConnected = runtimeState.status == com.iproxy.app.data.model.VpnStatus.CONNECTED,
                                     playbackCapture = playbackCapture,
                                     playbackReports = playbackReports,
@@ -364,6 +371,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                     onFinishPlaybackCapture = viewModel::finishPlaybackCapture,
                                     onPreferBestPlaybackNode = viewModel::preferBestPlaybackNode,
                                     onRunLeakCheck = { viewModel.runLeakCheck() },
+                                    onCheckNetflixWebsite = viewModel::checkNetflixWebsite,
                                     onRequestBatteryOptimization = { viewModel.requestBatteryOptimization() },
                                     onUpdateSettings = { viewModel.updateSettings(it) },
                                     onSetMuxEnabled = { viewModel.setMuxEnabled(it) },

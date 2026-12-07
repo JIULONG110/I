@@ -127,7 +127,12 @@ class DnsLeakVerdictTest {
             directMode = false,
             remoteDnsRisk = domesticRisk
         )
-        assertEquals(DnsVerdict.LEAK_DETECTED, withRisk.verdict)
+        assertEquals(DnsVerdict.NOT_MEASURED, withRisk.verdict)
+        val provenLeak = DnsVerdict.decideWithDiagnostics(
+            exitIp = "203.0.113.10", dnsIp = "198.51.100.20", directIp = "198.51.100.20",
+            directMode = false, remoteDnsRisk = domesticRisk
+        )
+        assertEquals(DnsVerdict.LEAK_DETECTED, provenLeak.verdict)
 
         val withModuleFail = DnsVerdict.decideWithDiagnostics(
             exitIp = "203.0.113.10",

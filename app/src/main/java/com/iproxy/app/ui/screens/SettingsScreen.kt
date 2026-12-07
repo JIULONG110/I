@@ -48,14 +48,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
 import com.iproxy.app.core.util.BackupFileCodec
+import com.iproxy.app.core.util.ConnectionDiagnosticReport
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
+import com.iproxy.app.core.util.NetflixReachability
 import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.ui.MainViewModel
 import com.iproxy.app.ui.components.GlassActionButton
@@ -91,7 +94,11 @@ fun SettingsScreen(
     isCheckingLeak: Boolean,
     leakCheckResult: LeakCheckResult?,
     leakCheckError: String?,
+    isCheckingNetflix: Boolean,
+    netflixReachability: NetflixReachability?,
+    netflixCheckError: String?,
     selectedNodeName: String?,
+    runtimeState: VpnRuntimeState,
     vpnConnected: Boolean,
     playbackCapture: MainViewModel.PlaybackCaptureState?,
     playbackReports: List<PlaybackReport>,
@@ -101,6 +108,7 @@ fun SettingsScreen(
     onFinishPlaybackCapture: () -> Unit,
     onPreferBestPlaybackNode: () -> Unit,
     onRunLeakCheck: () -> Unit,
+    onCheckNetflixWebsite: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSetMuxEnabled: (Boolean) -> Unit,
@@ -210,7 +218,7 @@ fun SettingsScreen(
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingToggleRow(
                 title = "sing-box 内核",
-                subtitle = "使用 sing-box 处理代理连接；关闭时使用 Xray",
+                subtitle = "开启后用 sing-box；当前不支持 FakeDNS 与自定义分流规则，关闭时用 Xray",
                 checked = settings.proxyCore == ProxyCore.SING_BOX,
                 onCheckedChange = { enabled ->
                     if (enabled && (settings.enableFakeDns || settings.customDirectRules.isNotBlank() ||
@@ -229,7 +237,7 @@ fun SettingsScreen(
             )
             SettingToggleRow(
                 title = "网络锁",
-                subtitle = "意外断开时保持拦截流量、只走加密通道重连",
+                subtitle = "意外断开时尽量保持 TUN 拦截；完整断网保护请在系统 VPN 设置中开启始终开启与阻止无 VPN 连接",
                 checked = settings.killSwitch,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(killSwitch = v) } }
             )
@@ -259,7 +267,7 @@ fun SettingsScreen(
             )
             SettingToggleRow(
                 title = "FakeDNS 加速",
-                subtitle = "减少 DNS 查询延迟，提升网页首包速度",
+                subtitle = if (settings.proxyCore == ProxyCore.SING_BOX) "当前 sing-box 内核不支持；请切换 Xray" else "减少 DNS 查询延迟，提升网页首包速度",
                 checked = settings.enableFakeDns,
                 onCheckedChange = { enabled ->
                     if (enabled && settings.proxyCore == ProxyCore.SING_BOX) {
@@ -343,6 +351,17 @@ fun SettingsScreen(
                 ) {
                     Text(if (isCheckingLeak) "正在并发检测…" else "检测连接状态", fontWeight = FontWeight.SemiBold)
                 }
+                GlassSecondaryButton(
+                    onClick = {
+                        onCopyText(
+                            ConnectionDiagnosticReport.create(runtimeState, settings, leakCheckResult, leakCheckError),
+                            "已复制脱敏连接诊断报告"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("复制脱敏诊断报告", fontWeight = FontWeight.SemiBold)
+                }
                 if (isCheckingLeak) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -394,7 +413,7 @@ fun SettingsScreen(
                         DnsVerdict.NOT_MEASURED -> if (leakCheckResult.dnsModuleResolved) {
                             "DNS · 解析正常，出口未验证" to Color(0xFFFBBF24)
                         } else {
-                            "DNS · 未测出" to Color(0xFFFBBF24)
+                            "DNS · 无法验证" to Color(0xFFFBBF24)
                         }
                     }
                     Text(
@@ -408,6 +427,13 @@ fun SettingsScreen(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = ProtoTextSubtle
+                    )
+                    Text(
+                        "主 DNS 模块解析：${if (leakCheckResult.dnsModuleResolved) "已验证" else "未证实"} · " +
+                            "DNS 出口 IP：${if (leakCheckResult.dnsMeasured) "已实测" else "未测出"}",
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = ProtoTextMuted
                     )
                     if (leakCheckResult.dnsModuleResolved && !leakCheckResult.dnsMeasured) {
                         Text(
@@ -644,6 +670,50 @@ fun SettingsScreen(
                         onClick = onTogglePlaybackBuffer
                     )
                     UtilityActionRow(title = "结束并保存记录", onClick = onFinishPlaybackCapture)
+                }
+                GlassDivider()
+                SettingToggleRow(
+                    title = "连接前优选播放节点",
+                    subtitle = "仅在手动发起连接时，从已测速节点中优选；默认关闭",
+                    checked = settings.autoPreferPlaybackNode,
+                    onCheckedChange = { enabled -> onUpdateSettings { it.copy(autoPreferPlaybackNode = enabled) } }
+                )
+                SettingToggleRow(
+                    title = "重连失败时尝试备用节点",
+                    subtitle = "需开启自动重连；失败后选择近期测通的备用节点，播放中可能中断",
+                    checked = settings.autoFallbackNode,
+                    onCheckedChange = { enabled ->
+                        if (enabled && !settings.autoReconnect) {
+                            onShowMessage("请先开启断线后自动重连")
+                        } else {
+                            onUpdateSettings { it.copy(autoFallbackNode = enabled) }
+                        }
+                    }
+                )
+                GlassDivider()
+                UtilityActionRow(
+                    title = if (isCheckingNetflix) "正在检查 Netflix 网站…" else "检查 Netflix 网站连通性",
+                    subtitle = "只测网站是否响应，不代表片库或影片播放权限",
+                    enabled = vpnConnected && !isCheckingNetflix,
+                    onClick = onCheckNetflixWebsite
+                )
+                if (netflixReachability != null && netflixReachability.nodeId == runtimeState.activeNodeId) {
+                    Text(
+                        netflixReachability.summary,
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = ProtoTextSubtle
+                    )
+                }
+                if (netflixCheckError != null) {
+                    Text(
+                        "网站检查失败：$netflixCheckError",
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = Color(0xFFFCA5A5)
+                    )
                 }
                 GlassDivider()
                 UtilityActionRow(

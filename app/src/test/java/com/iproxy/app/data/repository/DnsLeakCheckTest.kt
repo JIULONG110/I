@@ -182,7 +182,7 @@ class DnsLeakCheckTest {
         )
         assertTrue(result.isSuccess)
         val check = result.getOrThrow()
-        assertEquals(LeakVerdict.LEAK_DETECTED, check.verdict)
+        assertEquals(LeakVerdict.UNKNOWN, check.verdict)
         assertEquals(DnsVerdict.NOT_MEASURED, check.dnsVerdict)
         assertEquals("", check.dnsResolverIp)
     }

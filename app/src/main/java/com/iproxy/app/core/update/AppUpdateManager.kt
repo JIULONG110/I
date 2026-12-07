@@ -315,14 +315,23 @@ class AppUpdateManager(private val context: Context) {
     private fun verifyApkForInstall(apkFile: File): ApkCompatibilityResult {
         val archiveInfo = readPackageArchiveInfo(apkFile)
             ?: return ApkCompatibilityResult.Invalid("安装包解析失败，文件可能已损坏或不完整")
+        val archiveSigners = extractSignerSha256Set(archiveInfo)
+        val trustedSigner = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P &&
+            BuildConfig.EXPECTED_RELEASE_SIGNER_SHA256.isNotBlank()) {
+            LEGACY_SIGNER_SHA256
+        } else {
+            BuildConfig.EXPECTED_RELEASE_SIGNER_SHA256
+        }
+        if (!signerMatchesTrustAnchor(archiveSigners, trustedSigner)) {
+            return ApkCompatibilityResult.Invalid("安装包不是受信任的正式发布签名")
+        }
         val installedInfo = readInstalledPackageInfo()
-            ?: return ApkCompatibilityResult.Compatible
+            ?: return ApkCompatibilityResult.Invalid("无法读取当前安装包签名信息")
 
         val archivePackage = archiveInfo.packageName.orEmpty()
-        val installedPackage = installedInfo.packageName ?: context.packageName
+        val installedPackage = installedInfo.packageName
         val archiveVersionCode = readLongVersionCode(archiveInfo)
         val installedVersionCode = readLongVersionCode(installedInfo)
-        val archiveSigners = extractSignerSha256Set(archiveInfo)
         val installedSigners = extractSignerSha256Set(installedInfo)
 
         return evaluateInstallCompatibility(
@@ -415,9 +424,6 @@ class AppUpdateManager(private val context: Context) {
                 signingInfo.apkContentsSigners?.forEach { sig ->
                     result += sha256Hex(sig.toByteArray())
                 }
-                signingInfo.signingCertificateHistory?.forEach { sig ->
-                    result += sha256Hex(sig.toByteArray())
-                }
             }
         }
         if (result.isEmpty()) {
@@ -480,6 +486,10 @@ class AppUpdateManager(private val context: Context) {
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val GITHUB_OWNER = "JIULONG110"
         private const val GITHUB_REPO = "I"
+        // API 26-27 can only verify the legacy v2 signer in the rotation bridge APK.
+        private const val LEGACY_SIGNER_SHA256 = "F9824C445C379D297B1F4149D6A9C3BA5069DA24AAF31A114970B54531AA72A2"
+        internal fun signerMatchesTrustAnchor(signers: Set<String>, expected: String): Boolean =
+            signers.isNotEmpty() && (expected.isBlank() || expected in signers)
         const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
         private const val RELEASES_LATEST_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
@@ -637,28 +647,19 @@ class AppUpdateManager(private val context: Context) {
         ): ReleaseAsset? {
             val installableApks = assets.filter {
                 it.name.endsWith(".apk", ignoreCase = true) &&
+                    it.name.contains("-release", ignoreCase = true) &&
                     !it.name.contains("unsigned", ignoreCase = true)
             }
             if (installableApks.isEmpty()) return null
 
-            // 同架构优先选择已签名的 Release 包，其次回退 Debug 包
-            val orderedCandidates = installableApks.sortedBy { asset ->
-                val lower = asset.name.lowercase()
-                when {
-                    "-release" in lower -> 0
-                    "-debug" in lower -> 1
-                    else -> 2
-                }
-            }
-
             for (abi in supportedAbis) {
-                val match = orderedCandidates.firstOrNull { matchesAbiToken(it.name, abi) }
+                val match = installableApks.firstOrNull { matchesAbiToken(it.name, abi) }
                 if (match != null) return match
             }
 
-            return orderedCandidates.firstOrNull {
+            return installableApks.firstOrNull {
                 matchesAbiToken(it.name, "universal")
-            } ?: orderedCandidates.firstOrNull()
+            }
         }
 
         internal fun matchesAbiToken(fileName: String, abi: String): Boolean {

@@ -90,13 +90,14 @@ enum class DnsVerdict {
                     "当前为直连模式，不适用泄漏判断"
                 )
             }
+            val base = decide(exitIp = exitIp, dnsIp = dnsIp, directIp = directIp, directMode = false)
+            if (base.verdict == LEAK_DETECTED) return base
             if (!remoteDnsRisk.isNullOrBlank()) {
                 return DnsVerdictResult(
-                    LEAK_DETECTED,
-                    remoteDnsRisk
+                    NOT_MEASURED,
+                    "DNS 配置有风险：$remoteDnsRisk；未取得实际泄漏证据"
                 )
             }
-            val base = decide(exitIp = exitIp, dnsIp = dnsIp, directIp = directIp, directMode = false)
             if (base.verdict == NOT_LEAKED && !dnsModuleError.isNullOrBlank()) {
                 return DnsVerdictResult(
                     NOT_MEASURED,

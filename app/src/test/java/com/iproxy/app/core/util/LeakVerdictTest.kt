@@ -6,19 +6,19 @@ import org.junit.jupiter.api.Test
 class LeakVerdictTest {
 
     @Test
-    fun `SOCKS 不可达就是泄漏`() {
+    fun `SOCKS 不可达无法证明泄漏`() {
         val result = LeakVerdict.decide(socksReachable = false, exitIp = null, directIp = null)
-        assertEquals(LeakVerdict.LEAK_DETECTED, result.verdict)
+        assertEquals(LeakVerdict.UNKNOWN, result.verdict)
     }
 
     @Test
-    fun `SOCKS 不可达优先于一切_即使两个 IP 看起来不同也报泄漏`() {
+    fun `SOCKS 不可达优先于旧的 IP 结果`() {
         val result = LeakVerdict.decide(
             socksReachable = false,
             exitIp = "203.0.113.10",
             directIp = "198.51.100.20"
         )
-        assertEquals(LeakVerdict.LEAK_DETECTED, result.verdict)
+        assertEquals(LeakVerdict.UNKNOWN, result.verdict)
     }
 
     @Test

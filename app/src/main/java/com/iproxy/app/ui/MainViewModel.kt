@@ -10,7 +10,9 @@ import com.iproxy.app.core.update.AppUpdateInfo
 import com.iproxy.app.core.update.AppUpdateManager
 import com.iproxy.app.core.update.InstallLaunchResult
 import com.iproxy.app.core.util.CoreLogBuffer
+import com.iproxy.app.core.util.CoreNodeEligibility
 import com.iproxy.app.core.util.PlaybackReport
+import com.iproxy.app.core.util.NetflixReachability
 import com.iproxy.app.core.util.PlaybackSessionTracker
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
@@ -101,6 +103,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _leakCheckError = MutableStateFlow<String?>(null)
     val leakCheckError: StateFlow<String?> = _leakCheckError.asStateFlow()
+    private val _isCheckingNetflix = MutableStateFlow(false)
+    val isCheckingNetflix: StateFlow<Boolean> = _isCheckingNetflix.asStateFlow()
+    private val _netflixReachability = MutableStateFlow<NetflixReachability?>(null)
+    val netflixReachability: StateFlow<NetflixReachability?> = _netflixReachability.asStateFlow()
+    private val _netflixCheckError = MutableStateFlow<String?>(null)
+    val netflixCheckError: StateFlow<String?> = _netflixCheckError.asStateFlow()
 
     // 上一次做过泄漏自检的连接会话签名（节点 + 连接时间 + 关键网络/DNS/分流配置）；切换任意一项都会自动重测
     private var lastAutoLeakCheckSignature: String? = null
@@ -166,6 +174,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runtimeState.collect { state ->
+                if (state.activeNodeId != null && state.activeNodeId != selectedNodeId.value) {
+                    repository.storage.refreshFromMmkv()
+                }
                 playbackTracker?.let { tracker ->
                     tracker.sample(state, System.currentTimeMillis())
                     updatePlaybackCapture()
@@ -431,13 +442,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startConnectionFlow() {
         if (VpnCoreSwitcher.isSwitching()) return
-        val node = selectedNode.value
+        val curSettings = settings.value
+        if (curSettings.autoPreferPlaybackNode) {
+            repository.preferBestPlaybackNode()
+        }
+        val node = repository.storage.getSelectedNodeSync()
         if (node == null) {
             emitToast("请先导入或添加一个节点")
             return
         }
         val app = getApplication<Application>()
-        val curSettings = settings.value
         if (!curSettings.proxyOnlyMode && VpnService.prepare(app) != null) {
             _requestVpnPermissionEvent.tryEmit(Unit)
             return
@@ -501,6 +515,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 var coreChanged = false
                 var previousCore = ProxyCore.XRAY
                 val wasTunnelActive = isTunnelActive()
+                val currentSettings = settings.value
+                val requestedSettings = transform(currentSettings).sanitized()
+                if (currentSettings.proxyCore != requestedSettings.proxyCore &&
+                    requestedSettings.proxyCore == ProxyCore.SING_BOX) {
+                    val selected = repository.storage.getSelectedNodeSync()
+                    if (selected != null && !CoreNodeEligibility.supports(selected, ProxyCore.SING_BOX)) {
+                        emitToast("当前节点暂不支持 sing-box，请先切换到兼容节点")
+                        return@withLock
+                    }
+                    if (requestedSettings.enableFakeDns || requestedSettings.customDirectRules.isNotBlank() ||
+                        requestedSettings.customProxyRules.isNotBlank() || requestedSettings.customBlockRules.isNotBlank()) {
+                        emitToast("sing-box 暂不支持 FakeDNS 与自定义规则，请先关闭或清空")
+                        return@withLock
+                    }
+                }
                 repository.storage.updateSettings { cur ->
                     val next = transform(cur).sanitized()
                     previousCore = cur.proxyCore
@@ -748,6 +777,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
             } finally {
                 _isCheckingLeak.value = false
+            }
+        }
+    }
+
+    fun checkNetflixWebsite() {
+        if (_isCheckingNetflix.value) return
+        viewModelScope.launch {
+            _isCheckingNetflix.value = true
+            _netflixReachability.value = null
+            _netflixCheckError.value = null
+            try {
+                repository.checkNetflixReachability()
+                    .onSuccess { result ->
+                        if (runtimeState.value.activeNodeId == result.nodeId) {
+                            _netflixReachability.value = result
+                        }
+                    }
+                    .onFailure { _netflixCheckError.value = it.message ?: "Netflix 网站检测失败" }
+            } finally {
+                _isCheckingNetflix.value = false
             }
         }
     }

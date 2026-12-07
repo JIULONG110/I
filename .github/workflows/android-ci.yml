@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -60,39 +60,22 @@ jobs:
             exit 1
           fi
 
-      - name: 配置持久化签名密钥
-        id: signing
+      - name: 发布签名迁移门禁
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_SIGNER_SHA256: ${{ secrets.ANDROID_EXPECTED_SIGNER_SHA256 }}
+          SIGNING_MIGRATION_APPROVED: ${{ secrets.ANDROID_SIGNING_MIGRATION_APPROVED }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            KEYSTORE_FILE="${{ runner.temp }}/iproxy-signing.p12"
-            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
-            KEY_ALIAS_TRIMMED=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')
-            KEYSTORE_PASS_TRIMMED=$(printf '%s' "$KEYSTORE_PASS" | tr -d '\r\n')
-            KEY_PASS_TRIMMED=$(printf '%s' "$KEY_PASS" | tr -d '\r\n')
-
-            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASS_TRIMMED" -alias "$KEY_ALIAS_TRIMMED" >/dev/null
-            echo "Using Secrets keystore for alias: $KEY_ALIAS_TRIMMED"
-
-            {
-              echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE"
-              echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASS_TRIMMED"
-              echo "ANDROID_KEY_ALIAS=$KEY_ALIAS_TRIMMED"
-              echo "ANDROID_KEY_PASSWORD=$KEY_PASS_TRIMMED"
-            } >> "$GITHUB_ENV"
-            exit 0
-          fi
-
-          if [ ! -f app/signing/iproxy.p12 ]; then
-            echo "::error::未找到仓库持久化签名文件 app/signing/iproxy.p12 且未配置 Secrets！"
+          if [ "$SIGNING_MIGRATION_APPROVED" != "true" ] ||
+             [[ ! "$EXPECTED_SIGNER_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::签名迁移未验证或新证书指纹无效；禁止自动发布"
             exit 1
           fi
-          keytool -list -keystore app/signing/iproxy.p12 -storepass "iproxy2026release" -alias "iproxy" >/dev/null
-          echo "Using unified repository keystore: app/signing/iproxy.p12"
+          if [ "${EXPECTED_SIGNER_SHA256^^}" = "F9824C445C379D297B1F4149D6A9C3BA5069DA24AAF31A114970B54531AA72A2" ]; then
+            echo "::error::公开过的旧签名证书不能继续签发新版本"
+            exit 1
+          fi
+          echo "ANDROID_EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER_SHA256" >> "$GITHUB_ENV"
 
       - name: 下载核心组件并运行单元测试
         env:
@@ -123,6 +106,66 @@ jobs:
             cp app/build/outputs/apk/debug/app-universal-debug.apk app/build/outputs/apk/debug/app-debug.apk
           fi
 
+      - name: 使用 v3 lineage 签名 Release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NEW_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OLD_KEYSTORE_B64: ${{ secrets.ANDROID_OLD_KEYSTORE_BASE64 }}
+          ANDROID_OLD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_OLD_KEYSTORE_PASSWORD }}
+          ANDROID_OLD_KEY_ALIAS: ${{ secrets.ANDROID_OLD_KEY_ALIAS }}
+          ANDROID_OLD_KEY_PASSWORD: ${{ secrets.ANDROID_OLD_KEY_PASSWORD }}
+          LINEAGE_B64: ${{ secrets.ANDROID_SIGNING_LINEAGE_BASE64 }}
+        run: |
+          set -euo pipefail
+          for name in NEW_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS \
+                      ANDROID_KEY_PASSWORD OLD_KEYSTORE_B64 ANDROID_OLD_KEYSTORE_PASSWORD \
+                      ANDROID_OLD_KEY_ALIAS ANDROID_OLD_KEY_PASSWORD LINEAGE_B64; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::签名 Secret 缺失: $name"
+              exit 1
+            fi
+          done
+          export ANDROID_KEYSTORE_PATH="${{ runner.temp }}/iproxy-new-signing.p12"
+          export ANDROID_OLD_KEYSTORE_PATH="${{ runner.temp }}/iproxy-old-signing.p12"
+          export ANDROID_SIGNING_LINEAGE_PATH="${{ runner.temp }}/iproxy-signing-lineage.bin"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH" "$ANDROID_OLD_KEYSTORE_PATH" "$ANDROID_SIGNING_LINEAGE_PATH"' EXIT
+          umask 077
+          printf '%s' "$NEW_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          printf '%s' "$OLD_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$ANDROID_OLD_KEYSTORE_PATH"
+          printf '%s' "$LINEAGE_B64" | tr -d '\r\n ' | base64 -d > "$ANDROID_SIGNING_LINEAGE_PATH"
+          keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          keytool -list -keystore "$ANDROID_OLD_KEYSTORE_PATH" -storepass:env ANDROID_OLD_KEYSTORE_PASSWORD -alias "$ANDROID_OLD_KEY_ALIAS" >/dev/null
+          bash scripts/sign-release-with-lineage.sh
+
+      - name: 校验 Release 签名
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          EXPECTED_SIGNER_SHA256: ${{ secrets.ANDROID_EXPECTED_SIGNER_SHA256 }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -r | head -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found"
+            exit 1
+          fi
+          if ls app/build/outputs/apk/release/*unsigned*.apk 1>/dev/null 2>&1; then
+            echo "::error::检测到未签名 Release APK，终止发布！"
+            exit 1
+          fi
+
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "Verifying $apk ..."
+            CERTS=$("$APKSIGNER" verify --min-sdk-version 28 --print-certs "$apk")
+            if ! printf '%s\n' "$CERTS" | tr '[:lower:]' '[:upper:]' | grep -Fq "${EXPECTED_SIGNER_SHA256^^}"; then
+              echo "::error::$apk 的新签名证书指纹不匹配"
+              exit 1
+            fi
+            "$APKSIGNER" verify --min-sdk-version 26 --max-sdk-version 27 "$apk" >/dev/null
+          done
+          echo "All Release APKs verified against the expected certificate"
+
       - name: 上传 app-debug.apk Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -136,48 +179,6 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*-*.apk
-
-      - name: 校验 Release 与 Debug 签名一致性
-        run: |
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -r | head -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found"
-            exit 1
-          fi
-          if ls app/build/outputs/apk/release/*unsigned*.apk 1>/dev/null 2>&1; then
-            echo "::error::检测到未签名 Release APK，终止发布！"
-            exit 1
-          fi
-
-          REL_SHA=""
-          for apk in app/build/outputs/apk/release/*.apk; do
-            echo "Verifying $apk ..."
-            SHA=$("$APKSIGNER" verify --print-certs "$apk" | grep "SHA-256 digest" | head -n1)
-            echo "  $SHA"
-            if [ -z "$SHA" ]; then
-              echo "::error::$apk 签名验证失败"
-              exit 1
-            fi
-            if [ -z "$REL_SHA" ]; then
-              REL_SHA="$SHA"
-            elif [ "$REL_SHA" != "$SHA" ]; then
-              echo "::error::Release APK 之间签名指纹不一致！"
-              exit 1
-            fi
-          done
-
-          for apk in app/build/outputs/apk/debug/*.apk; do
-            DBG_SHA=$("$APKSIGNER" verify --print-certs "$apk" | grep "SHA-256 digest" | head -n1)
-            if [ "$REL_SHA" != "$DBG_SHA" ]; then
-              echo "::error::Debug APK 与 Release APK 签名不一致，可能导致日后无法直接覆盖更新！"
-              exit 1
-            fi
-          done
-          echo "All Release and Debug APKs verified with unified certificate: $REL_SHA"
-
-      - name: 清理临时签名文件
-        if: always()
-        run: rm -f "${{ runner.temp }}/iproxy-signing.p12"
 
   emulator-test:
     name: 模拟器 UI 导航回归测试
@@ -235,7 +236,9 @@ jobs:
           rm -f /tmp/live-logcat.txt /tmp/android-test-logcat.txt
           adb logcat -v threadtime </dev/null >/tmp/live-logcat.txt 2>&1 &
           LOGCAT_PID=$!
-          timeout -k 15 240 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8" </dev/null >/tmp/android-test.log 2>&1
+          timeout 45 adb install -r app/build/outputs/apk/debug/app-universal-debug.apk </dev/null
+          timeout 15 adb shell cmd appops set com.iproxy.app ACTIVATE_VPN allow </dev/null
+          timeout -k 15 600 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8" </dev/null >/tmp/android-test.log 2>&1
           RC=${?}
           kill "$LOGCAT_PID" >/dev/null 2>&1 || true
           wait "$LOGCAT_PID" >/dev/null 2>&1 || true
@@ -411,11 +414,49 @@ jobs:
           name: android-test-report
           path: app/build/reports/androidTests/connected/debug/
 
-  release:
-    name: 发布 GitHub Release
+  upgrade-test:
+    name: 旧版覆盖安装验证 (API ${{ matrix.api-level }})
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [ build ]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 28, 33]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: I-Android-APKs
+          path: release-apks
+      - name: 下载上一个公开版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/iproxy-previous
+          gh release download v1.0.69 --repo JIULONG110/I --pattern app-universal-release.apk --dir /tmp/iproxy-previous
+      - name: 验证原位升级
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: default
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          script: bash scripts/verify-signing-upgrade.sh /tmp/iproxy-previous/app-universal-release.apk release-apks/release/app-universal-release.apk
+
+  release:
+    name: 发布 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build, emulator-test, upgrade-test ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: 下载构建产物
@@ -429,5 +470,4 @@ jobs:
         with:
           files: |
             release-apks/release/*.apk
-            release-apks/debug/*.apk
           generate_release_notes: true

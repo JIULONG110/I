@@ -96,7 +96,7 @@ class AppRepositoryLeakCheckTest {
     }
 
     @Test
-    fun `隧道已死_SOCKS端口关闭_报泄漏而不是失败`() = runBlocking {
+    fun `隧道已死_SOCKS端口关闭_报告无法验证而不是失败`() = runBlocking {
         val result = repository.runLeakCheck(
             ipApiUrl = directUrl(proxiedServer),
             directIpApiUrl = directUrl(directServer),
@@ -105,8 +105,8 @@ class AppRepositoryLeakCheckTest {
         )
         assertTrue(result.isSuccess, "隧道已死时也必须返回成功结果带结论，而不是失败")
         val check = result.getOrThrow()
-        assertEquals(LeakVerdict.LEAK_DETECTED, check.verdict)
-        assertEquals("SOCKS 隧道不可达", check.verdictReason)
+        assertEquals(LeakVerdict.UNKNOWN, check.verdict)
+        assertTrue(check.verdictReason.contains("无法验证"))
         assertEquals(DIRECT_IP, check.directIp)
     }
 
@@ -220,7 +220,7 @@ class AppRepositoryLeakCheckTest {
         assertTrue(result.isSuccess)
         val check = result.getOrThrow()
         assertEquals(LeakVerdict.NOT_LEAKED, check.verdict)
-        assertEquals(DnsVerdict.LEAK_DETECTED, check.dnsVerdict)
+        assertEquals(DnsVerdict.NOT_MEASURED, check.dnsVerdict)
         assertEquals("香港高速", check.testedNodeName)
         assertEquals(RoutingMode.RULE_BYPASS_CN, check.routingMode)
         assertTrue(check.dnsModuleSummary.contains("223.5.5.5"))

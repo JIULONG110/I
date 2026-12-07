@@ -48,6 +48,8 @@ data class AppSettings(
     val perAppMode: PerAppMode = PerAppMode.DISABLED,
     val selectedAppPackages: Set<String> = emptySet(),
     val autoReconnect: Boolean = true,
+    val autoPreferPlaybackNode: Boolean = false,
+    val autoFallbackNode: Boolean = false,
     val killSwitch: Boolean = false,
     val autoBootConnect: Boolean = false,
     val customDirectRules: String = "",
@@ -76,7 +78,9 @@ data class AppSettings(
         customBlockRules = (customBlockRules as String?) ?: "",
         geoDbVersion = (geoDbVersion as String?) ?: "",
         muxConcurrency = if (muxConcurrency in 1..128) muxConcurrency else 8,
-        tcpFastOpen = (tcpFastOpen as Boolean?) ?: false
+        tcpFastOpen = (tcpFastOpen as Boolean?) ?: false,
+        autoPreferPlaybackNode = (autoPreferPlaybackNode as Boolean?) ?: false,
+        autoFallbackNode = (autoFallbackNode as Boolean?) ?: false
     )
 
     /**

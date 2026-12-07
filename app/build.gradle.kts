@@ -20,8 +20,13 @@ android {
         applicationId = "com.iproxy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 169
-        versionName = "1.0.69"
+        versionCode = 170
+        versionName = "1.0.70"
+        val releaseSigner = System.getenv("ANDROID_EXPECTED_SIGNER_SHA256").orEmpty().trim()
+        require(releaseSigner.isEmpty() || releaseSigner.matches(Regex("[0-9a-fA-F]{64}"))) {
+            "ANDROID_EXPECTED_SIGNER_SHA256 must be a 64-character hex digest"
+        }
+        buildConfigField("String", "EXPECTED_RELEASE_SIGNER_SHA256", "\"${releaseSigner.uppercase()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -35,40 +40,24 @@ android {
             keystorePropsFile.inputStream().use { load(it) }
         }
     }
-    val repoDefaultKeystore = project.file("signing/iproxy.p12")
     val signingStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
         ?: keystoreProps.getProperty("storeFile")
     val envStoreFile = signingStorePath?.let { path ->
         val f = file(path)
         if (f.isFile) f else rootProject.file(path).takeIf { it.isFile }
     }
-    val useExternalSigning = envStoreFile != null &&
+    val hasPersistentSigning = envStoreFile != null &&
         !(System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")).isNullOrBlank() &&
         !(System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")).isNullOrBlank() &&
         !(System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")).isNullOrBlank()
-
-    val signingStoreFile = if (useExternalSigning) envStoreFile else repoDefaultKeystore.takeIf { it.isFile }
-    val signingStorePassword = if (useExternalSigning) {
-        System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
-    } else {
-        "iproxy2026release"
-    }
-    val signingKeyAlias = if (useExternalSigning) {
-        System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
-    } else {
-        "iproxy"
-    }
-    val signingKeyPassword = if (useExternalSigning) {
-        System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
-    } else {
-        "iproxy2026release"
-    }
-    val hasPersistentSigning = signingStoreFile != null
+    val signingStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+    val signingKeyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
+    val signingKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
 
     signingConfigs {
         if (hasPersistentSigning) {
             create("appSigning") {
-                storeFile = signingStoreFile
+                storeFile = envStoreFile
                 storePassword = signingStorePassword
                 keyAlias = signingKeyAlias
                 keyPassword = signingKeyPassword
@@ -84,16 +73,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (hasPersistentSigning) {
+            if (hasPersistentSigning && System.getenv("ANDROID_SIGNING_LINEAGE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("appSigning")
             }
         }
-        debug {
-            isMinifyEnabled = false
-            if (hasPersistentSigning) {
-                signingConfig = signingConfigs.getByName("appSigning")
-            }
-        }
+        debug { isMinifyEnabled = false }
     }
 
     splits {

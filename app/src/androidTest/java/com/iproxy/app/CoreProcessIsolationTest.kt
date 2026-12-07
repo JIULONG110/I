@@ -1,6 +1,7 @@
 package com.iproxy.app
 
 import android.content.ComponentName
+import android.net.VpnService
 import android.os.Process
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -26,6 +27,65 @@ import java.net.ServerSocket
 /** Native cores run outside the UI process; state events return to the UI process. */
 @RunWith(AndroidJUnit4::class)
 class CoreProcessIsolationTest {
+    @Test
+    fun realTunSurvivesBothCoreTransitions() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(VpnService.prepare(context) == null) {
+            "CI must grant ACTIVATE_VPN before the real TUN regression test"
+        }
+        val storage = AppStorage(context)
+        val savedSettings = storage.getSettingsOnce()
+        val savedNodes = storage.readNodesSync()
+        val savedNodeId = storage.getSelectedNodeIdSync()
+        val node = ServerNode(name = "真实 TUN 测试", protocol = ProtocolType.SOCKS,
+            server = "127.0.0.1", port = 9)
+        fun freePort() = ServerSocket(0).use { it.localPort }
+        val socksPort = freePort()
+        var httpPort = freePort()
+        while (httpPort == socksPort || httpPort == socksPort + 2) httpPort = freePort()
+        try {
+            storage.saveNodesSync(listOf(node))
+            storage.setSelectedNodeIdSync(node.id)
+            storage.updateSettings { it.copy(proxyCore = ProxyCore.XRAY,
+                routingMode = RoutingMode.GLOBAL_PROXY, blockAds = false,
+                proxyOnlyMode = false, autoReconnect = false,
+                socksPort = socksPort, httpPort = httpPort) }
+            IVpnService.start(context)
+            withTimeout(35_000) {
+                while (IVpnService.runtimeState.value.status != VpnStatus.CONNECTED) {
+                    check(IVpnService.runtimeState.value.status != VpnStatus.ERROR) {
+                        IVpnService.runtimeState.value.lastError.orEmpty()
+                    }
+                    delay(50)
+                }
+            }
+            assertEquals("Xray", IVpnService.runtimeState.value.coreVersion)
+
+            storage.updateSettings { it.copy(proxyCore = ProxyCore.SING_BOX) }
+            assertTrue(VpnCoreSwitcher.request(context, ProxyCore.XRAY, reconnect = true))
+            withTimeout(45_000) {
+                while (IVpnService.runtimeState.value.status != VpnStatus.CONNECTED ||
+                    IVpnService.runtimeState.value.coreVersion != "sing-box") delay(50)
+            }
+            withTimeout(5_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
+
+            storage.updateSettings { it.copy(proxyCore = ProxyCore.XRAY) }
+            assertTrue(VpnCoreSwitcher.request(context, ProxyCore.SING_BOX, reconnect = true))
+            withTimeout(45_000) {
+                while (IVpnService.runtimeState.value.status != VpnStatus.CONNECTED ||
+                    IVpnService.runtimeState.value.coreVersion != "Xray") delay(50)
+            }
+        } finally {
+            withTimeout(5_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
+            IVpnService.stop(context)
+            storage.updateSettings { savedSettings }
+            storage.saveNodesSync(savedNodes)
+            storage.setSelectedNodeIdSync(savedNodeId)
+            VpnCoreSwitcher.request(context, savedSettings.proxyCore, reconnect = false)
+            withTimeout(10_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
+        }
+    }
+
     @Test
     fun vpnCoreAndStateReceiverRunInSeparateProcesses() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -91,6 +151,15 @@ class CoreProcessIsolationTest {
             }
             assertNotEquals(secondVpnPid, com.iproxy.app.service.VpnProcessBridge.vpnProcessPid(context))
             assertEquals(uiPid, Process.myPid())
+
+            withTimeout(5_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
+            // FakeDNS is intentionally unsupported by sing-box; switching must restore Xray.
+            storage.updateSettings { it.copy(proxyCore = ProxyCore.SING_BOX, enableFakeDns = true) }
+            assertTrue(VpnCoreSwitcher.request(context, ProxyCore.XRAY, reconnect = true))
+            withTimeout(85_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
+            assertEquals(ProxyCore.XRAY, storage.getSettingsOnce().proxyCore)
+            assertEquals(VpnStatus.CONNECTED, IVpnService.runtimeState.value.status)
+            assertEquals("Xray", IVpnService.runtimeState.value.coreVersion)
         } finally {
             withTimeout(5_000) {
                 while (VpnCoreSwitcher.isSwitching()) delay(50)

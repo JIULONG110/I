@@ -22,8 +22,8 @@ enum class LeakVerdict {
         fun decide(socksReachable: Boolean, exitIp: String?, directIp: String?): LeakVerdictResult {
             if (!socksReachable) {
                 return LeakVerdictResult(
-                    LEAK_DETECTED,
-                    "SOCKS 隧道不可达"
+                    UNKNOWN,
+                    "SOCKS 隧道不可达，无法验证流量是否泄漏"
                 )
             }
             val exit = exitIp?.trim().orEmpty()
