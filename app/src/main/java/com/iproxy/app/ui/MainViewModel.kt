@@ -14,6 +14,7 @@ import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.util.PlaybackSessionTracker
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
@@ -24,6 +25,7 @@ import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.data.repository.LatencyTestProgress
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.service.IQuickTileService
+import com.iproxy.app.service.VpnCoreSwitcher
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -41,6 +43,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.Locale
 
@@ -402,6 +406,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectNode(nodeId: String) {
         repository.selectNode(nodeId)
         IQuickTileService.requestTileSync(getApplication())
+        if (VpnCoreSwitcher.isSwitching()) return
         // 若当前已处于连接状态，切换节点后自动热重连以立即生效；
         // 锁定态同样热重连（服务侧会先取消锁的重连循环）
         if (isTunnelActive()) {
@@ -411,6 +416,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleConnection() {
+        if (VpnCoreSwitcher.isSwitching()) {
+            emitToast("内核正在切换，请稍候")
+            return
+        }
         val current = runtimeState.value.status
         if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING || current == VpnStatus.LOCKED) {
             settingsReapplyJob?.cancel()
@@ -421,6 +430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startConnectionFlow() {
+        if (VpnCoreSwitcher.isSwitching()) return
         val node = selectedNode.value
         if (node == null) {
             emitToast("请先导入或添加一个节点")
@@ -468,6 +478,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRoutingMode(mode: RoutingMode) {
         viewModelScope.launch {
+            if (VpnCoreSwitcher.isSwitching()) return@launch
             repository.storage.updateSettings { it.copy(routingMode = mode) }
             if (isTunnelActive()) {
                 settingsReapplyJob?.cancel()
@@ -477,33 +488,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val settingsUpdateMutex = Mutex()
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
-            var changedRequiresReapply = false
-            var coreChanged = false
-            repository.storage.updateSettings { cur ->
-                val next = transform(cur).sanitized()
-                if (next.requiresTunnelReapplyComparedTo(cur)) {
-                    changedRequiresReapply = true
+            settingsUpdateMutex.withLock {
+                if (VpnCoreSwitcher.isSwitching()) {
+                    emitToast("内核正在切换，请稍候")
+                    return@withLock
                 }
-                coreChanged = next.proxyCore != cur.proxyCore
-                next
-            }
-            if (coreChanged) {
-                settingsReapplyJob?.cancel()
-                val app = getApplication<Application>()
-                if (isTunnelActive()) IVpnService.stop(app)
-                runCatching { CoreSwitchRestartActivity.restart(app) }
-                    .onFailure { emitToast("内核已切换，请重新打开应用后连接") }
-                return@launch
-            }
-            if (changedRequiresReapply && isTunnelActive()) {
-                settingsReapplyJob?.cancel()
-                settingsReapplyJob = viewModelScope.launch {
-                    delay(450)
-                    if (isTunnelActive()) {
-                        IVpnService.reapply(getApplication())
-                        emitToast("新配置已热重载生效")
+                var changedRequiresReapply = false
+                var coreChanged = false
+                var previousCore = ProxyCore.XRAY
+                val wasTunnelActive = isTunnelActive()
+                repository.storage.updateSettings { cur ->
+                    val next = transform(cur).sanitized()
+                    previousCore = cur.proxyCore
+                    if (next.requiresTunnelReapplyComparedTo(cur)) {
+                        changedRequiresReapply = true
+                    }
+                    coreChanged = next.proxyCore != cur.proxyCore
+                    next
+                }
+                if (coreChanged) {
+                    settingsReapplyJob?.cancel()
+                    val app = getApplication<Application>()
+                    if (!VpnCoreSwitcher.request(app, previousCore, wasTunnelActive)) {
+                        emitToast("内核正在切换，请稍候")
+                    }
+                    return@withLock
+                }
+                if (changedRequiresReapply && isTunnelActive()) {
+                    settingsReapplyJob?.cancel()
+                    settingsReapplyJob = viewModelScope.launch {
+                        delay(450)
+                        if (isTunnelActive()) {
+                            IVpnService.reapply(getApplication())
+                            emitToast("新配置已热重载生效")
+                        }
                     }
                 }
             }

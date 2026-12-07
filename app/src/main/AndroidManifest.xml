@@ -43,16 +43,11 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.CoreSwitchRestartActivity"
-            android:exported="false"
-            android:process=":core_switch"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
         <!-- 核心 VPN 服务 -->
         <service
             android:name=".service.IVpnService"
             android:exported="false"
+            android:process=":vpn"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
@@ -62,6 +57,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn" />
         </service>
+
+        <receiver
+            android:name=".service.VpnProcessEventReceiver"
+            android:exported="false" />
 
         <!-- 开机自动连接 -->
         <receiver

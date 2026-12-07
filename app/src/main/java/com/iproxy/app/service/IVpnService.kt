@@ -108,6 +108,11 @@ class IVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceContext = applicationContext
+        runtimeEpoch = VpnProcessBridge.epoch(this)
+        CoreLogBuffer.setRelay { level, tag, message ->
+            VpnProcessBridge.publishLog(applicationContext, level, tag, message)
+        }
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         ensureNotificationChannel()
@@ -118,6 +123,10 @@ class IVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_CORE_SWITCH_STOP -> {
+                stopForCoreSwitch()
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 val ticket = commandTicket.incrementAndGet()
                 stopVpnTunnel(ticket)
@@ -202,6 +211,8 @@ class IVpnService : VpnService() {
         reconnectJob?.cancel()
         reconnectWakeChannel.close()
         stopVpnTunnelSync()
+        CoreLogBuffer.setRelay(null)
+        serviceContext = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -860,6 +871,25 @@ class IVpnService : VpnService() {
         }
     }
 
+    /** Releases the TUN and native core before recycling only the VPN process. */
+    private fun stopForCoreSwitch() {
+        userRequestedStop = true
+        plannedSwitch = true
+        networkRecoveryJob?.cancel()
+        reconnectJob?.cancel()
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                stopVpnTunnelSync(resetState = false)
+                stopForegroundCompat()
+                stopSelf()
+                VpnProcessBridge.announceSwitchExit(applicationContext)
+                if (VpnProcessBridge.isCurrentVpnProcess(this@IVpnService)) {
+                    Process.killProcess(Process.myPid())
+                }
+            }
+        }
+    }
+
     /** 只停转发层（hev + Xray 核心），TUN 不动，用于网络锁重连。 */
     private fun stopForwardingSync() {
         statsJob?.cancel()
@@ -1302,12 +1332,41 @@ class IVpnService : VpnService() {
         const val ACTION_START = "com.iproxy.app.action.START"
         const val ACTION_STOP = "com.iproxy.app.action.STOP"
         const val ACTION_REAPPLY = "com.iproxy.app.action.REAPPLY"
+        const val ACTION_CORE_SWITCH_STOP = "com.iproxy.app.action.CORE_SWITCH_STOP"
 
         private val _runtimeState = MutableStateFlow(VpnRuntimeState())
         val runtimeState: StateFlow<VpnRuntimeState> = _runtimeState.asStateFlow()
+        @Volatile private var serviceContext: Context? = null
+        @Volatile private var runtimeEpoch: Long = 0L
 
         private fun updateState(newState: VpnRuntimeState) {
             _runtimeState.value = newState
+            serviceContext?.let { context ->
+                runCatching { VpnProcessBridge.publishState(context, newState, runtimeEpoch) }
+                    .onFailure { CoreLogBuffer.w(TAG, "跨进程状态同步失败: ${it.message}") }
+            }
+        }
+
+        internal fun acceptRemoteState(state: VpnRuntimeState) {
+            _runtimeState.value = state
+        }
+
+        fun restoreRuntimeState(context: Context) {
+            _runtimeState.value = VpnProcessBridge.restoredState(context)
+        }
+
+        fun showSwitchingState() {
+            _runtimeState.value = _runtimeState.value.copy(
+                status = VpnStatus.CONNECTING,
+                uplinkSpeedBps = 0,
+                downlinkSpeedBps = 0
+            )
+        }
+
+        fun stopForCoreSwitch(context: Context) {
+            context.startService(Intent(context, IVpnService::class.java).apply {
+                action = ACTION_CORE_SWITCH_STOP
+            })
         }
 
         fun start(context: Context) {
@@ -1319,6 +1378,7 @@ class IVpnService : VpnService() {
 
         /** 计划内重建隧道：用新设置/新规则库重启一次，重启期间不触发网络锁与重连循环。 */
         fun reapply(context: Context) {
+            if (VpnCoreSwitcher.isSwitching()) return
             val intent = Intent(context, IVpnService::class.java).apply {
                 action = ACTION_REAPPLY
             }

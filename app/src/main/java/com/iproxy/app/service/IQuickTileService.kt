@@ -26,6 +26,7 @@ class IQuickTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (VpnCoreSwitcher.isSwitching()) return
         val currentStatus = IVpnService.runtimeState.value.status
         if (currentStatus == VpnStatus.CONNECTED || currentStatus == VpnStatus.CONNECTING || currentStatus == VpnStatus.LOCKED) {
             IVpnService.stop(applicationContext)

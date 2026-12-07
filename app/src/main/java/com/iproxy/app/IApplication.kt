@@ -3,6 +3,8 @@ package com.iproxy.app
 import android.app.Application
 import android.os.Build
 import com.iproxy.app.worker.SubscriptionSyncWorker
+import com.iproxy.app.service.IVpnService
+import com.iproxy.app.service.VpnCoreSwitcher
 import com.tencent.mmkv.MMKV
 import java.io.File
 
@@ -19,6 +21,8 @@ class IApplication : Application() {
         }
         if (processName != null && processName != packageName) return
         MMKV.initialize(this)
+        IVpnService.restoreRuntimeState(this)
+        VpnCoreSwitcher.resumePending(this)
         SubscriptionSyncWorker.schedule(this, intervalHours = 12L)
     }
 }

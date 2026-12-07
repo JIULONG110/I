@@ -21,6 +21,11 @@ object CoreLogBuffer {
 
     private val _logsFlow = MutableStateFlow<List<LogEntry>>(emptyList())
     val logsFlow: StateFlow<List<LogEntry>> = _logsFlow.asStateFlow()
+    @Volatile private var relay: ((String, String, String) -> Unit)? = null
+
+    fun setRelay(callback: ((String, String, String) -> Unit)?) {
+        relay = callback
+    }
 
     fun i(tag: String, message: String) = append("INFO", tag, message)
 
@@ -40,6 +45,7 @@ object CoreLogBuffer {
             queue.addLast(LogEntry(level = level, tag = tag, message = sanitized))
             _logsFlow.value = queue.toList()
         }
+        runCatching { relay?.invoke(level, tag, sanitized) }
     }
 
     fun clear() {
