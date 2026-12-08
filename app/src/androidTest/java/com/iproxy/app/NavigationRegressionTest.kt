@@ -3,6 +3,7 @@ package com.iproxy.app
 import android.Manifest
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -106,7 +107,11 @@ class NavigationRegressionTest {
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("暂无节点", substring = true)).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("选择节点").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
+        SystemClock.sleep(200L)
         Espresso.pressBack()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("选择节点").fetchSemanticsNodes().isEmpty()
@@ -120,7 +125,11 @@ class NavigationRegressionTest {
         composeRule.onNode(hasText("手动导入") and hasClickAction()).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("添加节点或订阅").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("从剪贴板导入分享链接").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
+        SystemClock.sleep(250L)
         Espresso.pressBack()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("从剪贴板导入分享链接").fetchSemanticsNodes().isEmpty()
