@@ -11,9 +11,6 @@ import com.iproxy.app.core.update.AppUpdateManager
 import com.iproxy.app.core.update.InstallLaunchResult
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.CoreNodeEligibility
-import com.iproxy.app.core.util.PlaybackReport
-import com.iproxy.app.core.util.NetflixReachability
-import com.iproxy.app.core.util.PlaybackSessionTracker
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.ProxyCore
@@ -55,13 +52,6 @@ import java.util.Locale
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    data class PlaybackCaptureState(
-        val nodeName: String,
-        val elapsedMs: Long,
-        val firstFrameMarked: Boolean,
-        val buffering: Boolean
-    )
-
     private val repository = AppRepository(application)
     private val updateManager = AppUpdateManager(application)
 
@@ -81,12 +71,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         list.firstOrNull { it.id == id } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    private var playbackTracker: PlaybackSessionTracker? = null
-    private val _playbackCapture = MutableStateFlow<PlaybackCaptureState?>(null)
-    val playbackCapture: StateFlow<PlaybackCaptureState?> = _playbackCapture.asStateFlow()
-    private val _playbackReports = MutableStateFlow(repository.recentPlaybackReports())
-    val playbackReports: StateFlow<List<PlaybackReport>> = _playbackReports.asStateFlow()
-
     private val _isTestingLatency = MutableStateFlow(false)
     val isTestingLatency: StateFlow<Boolean> = _isTestingLatency.asStateFlow()
 
@@ -103,12 +87,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _leakCheckError = MutableStateFlow<String?>(null)
     val leakCheckError: StateFlow<String?> = _leakCheckError.asStateFlow()
-    private val _isCheckingNetflix = MutableStateFlow(false)
-    val isCheckingNetflix: StateFlow<Boolean> = _isCheckingNetflix.asStateFlow()
-    private val _netflixReachability = MutableStateFlow<NetflixReachability?>(null)
-    val netflixReachability: StateFlow<NetflixReachability?> = _netflixReachability.asStateFlow()
-    private val _netflixCheckError = MutableStateFlow<String?>(null)
-    val netflixCheckError: StateFlow<String?> = _netflixCheckError.asStateFlow()
 
     // 上一次做过泄漏自检的连接会话签名（节点 + 连接时间 + 关键网络/DNS/分流配置）；切换任意一项都会自动重测
     private var lastAutoLeakCheckSignature: String? = null
@@ -177,10 +155,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (state.activeNodeId != null && state.activeNodeId != selectedNodeId.value) {
                     repository.storage.refreshFromMmkv()
                 }
-                playbackTracker?.let { tracker ->
-                    tracker.sample(state, System.currentTimeMillis())
-                    updatePlaybackCapture()
-                }
                 if (state.status == VpnStatus.CONNECTED && initialCheckFailed && !hasCompletedUpdateCheck) {
                     checkForAppUpdate(silentIfLatest = true)
                 }
@@ -229,67 +203,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
-    }
-
-    private fun updatePlaybackCapture() {
-        _playbackCapture.value = playbackTracker?.let { tracker ->
-            PlaybackCaptureState(
-                tracker.nodeName,
-                (System.currentTimeMillis() - tracker.startedAtMs).coerceAtLeast(0),
-                tracker.hasFirstFrame,
-                tracker.isBuffering
-            )
-        }
-    }
-
-    fun startPlaybackCapture() {
-        val state = runtimeState.value
-        if (state.status != VpnStatus.CONNECTED || state.activeNodeId == null) {
-            emitToast("请先连接节点，再开始播放体验记录")
-            return
-        }
-        if (playbackTracker != null) return
-        playbackTracker = PlaybackSessionTracker(
-            state.activeNodeId, state.activeNodeName.orEmpty(),
-            state.coreVersion, System.currentTimeMillis(), state.totalDownlinkBytes
-        )
-        updatePlaybackCapture()
-        emitToast("开始记录；看到首帧和发生缓冲时请手动标记")
-    }
-
-    fun markPlaybackFirstFrame() {
-        playbackTracker?.firstFrame(System.currentTimeMillis())
-        updatePlaybackCapture()
-    }
-
-    fun togglePlaybackBuffer() {
-        playbackTracker?.let { tracker ->
-            if (tracker.isBuffering) tracker.endBuffer(System.currentTimeMillis())
-            else tracker.startBuffer(System.currentTimeMillis())
-        }
-        updatePlaybackCapture()
-    }
-
-    fun finishPlaybackCapture() {
-        val tracker = playbackTracker ?: return
-        val now = System.currentTimeMillis()
-        tracker.sample(runtimeState.value, now)
-        val report = tracker.finish(now)
-        playbackTracker = null
-        _playbackCapture.value = null
-        repository.recordPlaybackReport(report)
-        _playbackReports.value = repository.recentPlaybackReports()
-        emitToast("播放体验已保存；可用“播放优选”比较节点")
-    }
-
-    fun preferBestPlaybackNode() {
-        val wasConnected = runtimeState.value.status == VpnStatus.CONNECTED
-        val best = repository.preferBestPlaybackNode()
-        emitToast(when {
-            best == null -> "请先完成节点测速"
-            wasConnected -> "已按播放稳定性排序；当前连接不会被切换"
-            else -> "已优选节点：${best.name}"
-        })
     }
 
     private fun buildLeakCheckSignature(state: VpnRuntimeState, curSettings: AppSettings): String? {
@@ -443,9 +356,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startConnectionFlow() {
         if (VpnCoreSwitcher.isSwitching()) return
         val curSettings = settings.value
-        if (curSettings.autoPreferPlaybackNode) {
-            repository.preferBestPlaybackNode()
-        }
         val node = repository.storage.getSelectedNodeSync()
         if (node == null) {
             emitToast("请先导入或添加一个节点")
@@ -777,26 +687,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
             } finally {
                 _isCheckingLeak.value = false
-            }
-        }
-    }
-
-    fun checkNetflixWebsite() {
-        if (_isCheckingNetflix.value) return
-        viewModelScope.launch {
-            _isCheckingNetflix.value = true
-            _netflixReachability.value = null
-            _netflixCheckError.value = null
-            try {
-                repository.checkNetflixReachability()
-                    .onSuccess { result ->
-                        if (runtimeState.value.activeNodeId == result.nodeId) {
-                            _netflixReachability.value = result
-                        }
-                    }
-                    .onFailure { _netflixCheckError.value = it.message ?: "Netflix 网站检测失败" }
-            } finally {
-                _isCheckingNetflix.value = false
             }
         }
     }

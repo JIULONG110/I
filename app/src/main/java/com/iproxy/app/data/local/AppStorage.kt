@@ -8,7 +8,6 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.iproxy.app.data.model.AppSettings
-import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.Subscription
 import com.tencent.mmkv.MMKV
@@ -106,21 +105,6 @@ class AppStorage(private val context: Context) {
         return nodes.firstOrNull { it.id == id } ?: nodes.firstOrNull()
     }
 
-    fun readPlaybackReportsSync(): List<PlaybackReport> {
-        val raw = mmkv.decodeString(KEY_PLAYBACK_REPORTS) ?: return emptyList()
-        val type = object : TypeToken<List<PlaybackReport>>() {}.type
-        return runCatching {
-            gson.fromJson<List<PlaybackReport>>(raw, type).orEmpty().filter {
-                it.durationMs >= 0 && (it.nodeId as String?).orEmpty().isNotBlank()
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    fun addPlaybackReportSync(report: PlaybackReport) {
-        val recent = (listOf(report) + readPlaybackReportsSync()).take(20)
-        mmkv.encode(KEY_PLAYBACK_REPORTS, gson.toJson(recent))
-    }
-
     fun saveSettingsSnapshotSync(settings: AppSettings) {
         mmkv.encode(KEY_SETTINGS_SNAPSHOT, gson.toJson(settings))
     }
@@ -215,7 +199,6 @@ class AppStorage(private val context: Context) {
         private const val KEY_SETTINGS_SNAPSHOT = "settings_snapshot_json"
         private const val KEY_GEO_ASSETS_APP_VERSION = "geo_assets_app_version"
         private const val KEY_GEO_DB_UPDATED_AT = "geo_db_updated_at_ms"
-        private const val KEY_PLAYBACK_REPORTS = "playback_reports_json"
         private val KEY_SETTINGS_JSON = stringPreferencesKey("settings_json")
     }
 }

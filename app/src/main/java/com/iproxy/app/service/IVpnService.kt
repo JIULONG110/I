@@ -26,7 +26,6 @@ import com.google.gson.JsonParser
 import com.iproxy.app.BuildConfig
 import com.iproxy.app.R
 import com.iproxy.app.core.util.CoreLogBuffer
-import com.iproxy.app.core.util.BackupNodeSelector
 import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.core.util.ReconnectPolicy
 import com.iproxy.app.core.xray.XrayConfigGenerator
@@ -617,7 +616,6 @@ class IVpnService : VpnService() {
         reconnectJob = serviceScope.launch {
             try {
                 var lockedMode = preserveTun
-                var failoverAttempted = false
                 while (isActive) {
                     val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
                     if (userRequestedStop || plannedSwitch) break
@@ -662,13 +660,6 @@ class IVpnService : VpnService() {
                         }
                     }
                     if (_runtimeState.value.status == VpnStatus.CONNECTED) break
-                    if (!failoverAttempted && settings.autoFallbackNode &&
-                        activeUnderlyingNetwork != null &&
-                        (attempt >= 3 || _runtimeState.value.status == VpnStatus.ERROR) &&
-                        trySelectBackupNode(settings)) {
-                        failoverAttempted = true
-                        continue
-                    }
                     if (_runtimeState.value.status == VpnStatus.ERROR) break
                     if (userRequestedStop || plannedSwitch) break
                 }
@@ -677,18 +668,6 @@ class IVpnService : VpnService() {
             }
         }
     }
-
-    private fun trySelectBackupNode(settings: AppSettings): Boolean = runCatching {
-        val storage = AppStorage(applicationContext)
-        val nodes = storage.readNodesSync()
-        val backup = BackupNodeSelector.choose(
-            nodes, storage.getSelectedNodeIdSync(), settings, System.currentTimeMillis()
-        ) ?: return@runCatching false
-        storage.saveNodesSync(listOf(backup) + nodes.filterNot { it.id == backup.id })
-        storage.setSelectedNodeIdSync(backup.id)
-        CoreLogBuffer.w(TAG, "当前节点重连失败，准备尝试备用节点 [${backup.name}]")
-        true
-    }.onFailure { CoreLogBuffer.w(TAG, "备用节点选择失败：${it.message}") }.getOrDefault(false)
 
     /**
      * 看门狗入口：连接态下核心/隧道意外死亡时触发（需在 lifecycleMutex 保护下调用）。
