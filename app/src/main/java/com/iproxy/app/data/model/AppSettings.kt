@@ -56,7 +56,15 @@ data class AppSettings(
     val customProxyRules: String = "",
     val customBlockRules: String = "",
     val geoDbVersion: String = "",
-    val geoDbUpdatedAtMs: Long = 0L
+    val geoDbUpdatedAtMs: Long = 0L,
+    val aiShieldEnabled: Boolean = false,
+    val aiDedicatedNodeId: String = "",
+    val blockQuicAndLeakPorts: Boolean = false,
+    val aiIncludeGoogleAuthDomains: Boolean = false,
+    val aiHardFailClosed: Boolean = true,
+    val aiPinnedExitIp: String = "",
+    val aiCircuitTripped: Boolean = false,
+    val aiCircuitTrippedReason: String = ""
 ) {
     /**
      * 防止 Gson UnsafeAllocator 在读取旧版本/残缺 JSON 时注入 null，并兜底非法端口与 MTU。
@@ -80,8 +88,22 @@ data class AppSettings(
         muxConcurrency = if (muxConcurrency in 1..128) muxConcurrency else 8,
         tcpFastOpen = (tcpFastOpen as Boolean?) ?: false,
         autoPreferPlaybackNode = (autoPreferPlaybackNode as Boolean?) ?: false,
-        autoFallbackNode = (autoFallbackNode as Boolean?) ?: false
+        autoFallbackNode = (autoFallbackNode as Boolean?) ?: false,
+        aiShieldEnabled = (aiShieldEnabled as Boolean?) ?: false,
+        aiDedicatedNodeId = (aiDedicatedNodeId as String?) ?: "",
+        blockQuicAndLeakPorts = (blockQuicAndLeakPorts as Boolean?) ?: false,
+        aiIncludeGoogleAuthDomains = (aiIncludeGoogleAuthDomains as Boolean?) ?: false,
+        aiHardFailClosed = (aiHardFailClosed as Boolean?) ?: true,
+        aiPinnedExitIp = (aiPinnedExitIp as String?) ?: "",
+        aiCircuitTripped = (aiCircuitTripped as Boolean?) ?: false,
+        aiCircuitTrippedReason = (aiCircuitTrippedReason as String?) ?: ""
     )
+
+    /** 判断是否启用了应用内网络锁（含 AI 防封护盾强行联动）。 */
+    fun isNetworkLockEffective(): Boolean = killSwitch || aiShieldEnabled
+
+    /** 判断是否强制屏蔽 QUIC HTTP/3、WebRTC STUN 与 Private DNS DoT 等泄漏端口。 */
+    fun shouldBlockLeakPorts(): Boolean = aiShieldEnabled || blockQuicAndLeakPorts
 
     /**
      * 判断两次配置之间是否改变了核心/TUN/分流相关参数（需要热重载隧道以生效）。
@@ -109,6 +131,12 @@ data class AppSettings(
             perAppPackagesChanged ||
             customDirectRules != other.customDirectRules ||
             customProxyRules != other.customProxyRules ||
-            customBlockRules != other.customBlockRules
+            customBlockRules != other.customBlockRules ||
+            aiShieldEnabled != other.aiShieldEnabled ||
+            aiDedicatedNodeId != other.aiDedicatedNodeId ||
+            blockQuicAndLeakPorts != other.blockQuicAndLeakPorts ||
+            aiIncludeGoogleAuthDomains != other.aiIncludeGoogleAuthDomains ||
+            aiHardFailClosed != other.aiHardFailClosed ||
+            aiCircuitTripped != other.aiCircuitTripped
     }
 }

@@ -524,14 +524,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         emitToast("当前节点暂不支持 sing-box，请先切换到兼容节点")
                         return@withLock
                     }
-                    if (requestedSettings.enableFakeDns || requestedSettings.customDirectRules.isNotBlank() ||
-                        requestedSettings.customProxyRules.isNotBlank() || requestedSettings.customBlockRules.isNotBlank()) {
-                        emitToast("sing-box 暂不支持 FakeDNS 与自定义规则，请先关闭或清空")
+                    if (requestedSettings.enableFakeDns ||
+                        (requestedSettings.aiShieldEnabled && requestedSettings.aiDedicatedNodeId.isNotBlank()) ||
+                        requestedSettings.customDirectRules.isNotBlank() ||
+                        requestedSettings.customProxyRules.isNotBlank() ||
+                        requestedSettings.customBlockRules.isNotBlank()
+                    ) {
+                        emitToast("sing-box 暂不支持 FakeDNS、自定义规则与独立 AI 出口，请先关闭或清空")
                         return@withLock
                     }
                 }
                 repository.storage.updateSettings { cur ->
-                    val next = transform(cur).sanitized()
+                    val rawNext = transform(cur).sanitized()
+                    val next = if (rawNext.aiDedicatedNodeId != cur.aiDedicatedNodeId) {
+                        rawNext.copy(
+                            aiPinnedExitIp = "",
+                            aiCircuitTripped = false,
+                            aiCircuitTrippedReason = ""
+                        )
+                    } else {
+                        rawNext
+                    }
                     previousCore = cur.proxyCore
                     if (next.requiresTunnelReapplyComparedTo(cur)) {
                         changedRequiresReapply = true

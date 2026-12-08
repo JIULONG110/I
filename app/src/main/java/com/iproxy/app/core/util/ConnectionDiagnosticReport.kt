@@ -26,6 +26,18 @@ object ConnectionDiagnosticReport {
         appendLine("内核：${settings.proxyCore.title} · 状态：${state.status}")
         appendLine("模式：${settings.routingMode.title} · VPN：${if (settings.proxyOnlyMode) "关闭（本地代理）" else "开启"}")
         appendLine("自动重连：${settings.autoReconnect} · 应用内网络锁：${settings.killSwitch}")
+        val aiShieldMode = when {
+            !settings.aiShieldEnabled -> "关闭"
+            settings.aiDedicatedNodeId.isNotBlank() -> "开启（独立 AI 固定出口）"
+            else -> "开启（跟随主出口）"
+        }
+        val aiCircuitState = when {
+            !settings.aiShieldEnabled -> "未启用"
+            settings.aiCircuitTripped -> "已触发硬熔断"
+            settings.aiHardFailClosed -> "正常待命（硬熔断开启）"
+            else -> "正常待命"
+        }
+        appendLine("AI 防封护盾：$aiShieldMode · 熔断状态：$aiCircuitState")
         appendLine("连接前优选：${settings.autoPreferPlaybackNode} · 备用节点：${settings.autoFallbackNode}")
         appendLine("重连次数：${state.reconnectAttempt} · 最近延迟：${state.lastLatencyMs ?: "未测"}")
         appendLine("连接错误类别：${errorCategory(state.lastError)}")

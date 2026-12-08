@@ -1,6 +1,7 @@
 package com.iproxy.app.core.singbox
 
 import com.google.gson.Gson
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.data.model.AppSettings
@@ -23,6 +24,9 @@ internal object SingBoxConfigGenerator {
         ruleDir: File? = null
     ): String {
         require(!settings.enableFakeDns) { "sing-box 模式尚未支持 FakeDNS；请关闭 FakeDNS 或切回 Xray" }
+        require(!(settings.aiShieldEnabled && settings.aiDedicatedNodeId.isNotBlank())) {
+            "sing-box 模式暂不支持独立 AI 固定出口；请清空 AI 专属节点或切回 Xray 内核"
+        }
         require(settings.customDirectRules.isBlank() && settings.customProxyRules.isBlank() && settings.customBlockRules.isBlank()) {
             "sing-box 模式尚未支持自定义分流规则；请清空规则或切回 Xray"
         }
@@ -38,6 +42,27 @@ internal object SingBoxConfigGenerator {
         val ruleSets = mutableListOf<Map<String, Any>>()
 
         if (settings.routingMode != RoutingMode.DIRECT) {
+            if (settings.shouldBlockLeakPorts()) {
+                rules += mapOf(
+                    "network" to "udp",
+                    "port" to AiShieldPolicy.BLOCKED_UDP_PORTS,
+                    "action" to "reject"
+                )
+                rules += mapOf(
+                    "network" to "tcp",
+                    "port" to AiShieldPolicy.BLOCKED_TCP_PORTS,
+                    "action" to "reject"
+                )
+            }
+            if (settings.aiShieldEnabled && settings.aiHardFailClosed && settings.aiCircuitTripped) {
+                rules += mapOf(
+                    "domain_suffix" to AiShieldPolicy.aiDomains(settings.aiIncludeGoogleAuthDomains),
+                    "action" to "reject"
+                )
+            }
+            if (!settings.enableIpv6) {
+                rules += mapOf("ip_cidr" to listOf("::/0"), "action" to "reject")
+            }
             rules += mapOf("ip_is_private" to true, "action" to "route", "outbound" to "direct")
             if (settings.blockAds || settings.routingMode == RoutingMode.RULE_BYPASS_CN) {
                 val dir = requireNotNull(ruleDir) { "sing-box 规则数据库尚未安装" }
@@ -48,16 +73,12 @@ internal object SingBoxConfigGenerator {
                 }
                 if (settings.blockAds) {
                     addRuleSet("ads", "geosite-category-ads-all.srs")
-                    rules.add(0, mapOf("rule_set" to listOf("ads"), "action" to "reject"))
+                    rules += mapOf("rule_set" to listOf("ads"), "action" to "reject")
                 }
                 if (settings.routingMode == RoutingMode.RULE_BYPASS_CN) {
                     addRuleSet("geosite-cn", "geosite-cn.srs")
                     addRuleSet("geoip-cn", "geoip-cn.srs")
-                    rules.add(0, mapOf("action" to "sniff"))
                     rules += mapOf("rule_set" to listOf("geosite-cn", "geoip-cn"), "action" to "route", "outbound" to "direct")
-                }
-                if (ruleSets.isNotEmpty() && rules.none { it["action"] == "sniff" }) {
-                    rules.add(0, mapOf("action" to "sniff"))
                 }
             }
         }

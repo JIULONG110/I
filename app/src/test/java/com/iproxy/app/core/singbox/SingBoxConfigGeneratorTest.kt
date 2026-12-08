@@ -1,6 +1,7 @@
 package com.iproxy.app.core.singbox
 
 import com.google.gson.JsonParser
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.data.repository.FakeDnsServer
 import com.iproxy.app.data.repository.Socks5Stub
@@ -209,6 +210,62 @@ class SingBoxConfigGeneratorTest {
     }
 
     @Test
+    fun `ai shield leak port blocks and ipv6 reject rules match sing-box 1_14 schema and reject dedicated ai node`() {
+        val node = ServerNode(
+            name = "hy2", protocol = ProtocolType.HYSTERIA2,
+            server = "hy.example", port = 443, passwordOrUuid = "secret"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            SingBoxConfigGenerator.generate(
+                node,
+                AppSettings(
+                    routingMode = RoutingMode.GLOBAL_PROXY,
+                    blockAds = false,
+                    aiShieldEnabled = true,
+                    aiDedicatedNodeId = "us-dedicated"
+                )
+            )
+        }
+
+        val generated = JsonParser.parseString(
+            SingBoxConfigGenerator.generate(
+                node,
+                AppSettings(
+                    routingMode = RoutingMode.GLOBAL_PROXY,
+                    blockAds = false,
+                    enableIpv6 = false,
+                    aiShieldEnabled = true,
+                    aiHardFailClosed = true,
+                    aiCircuitTripped = true
+                )
+            )
+        ).asJsonObject
+        val rulesArr = generated.getAsJsonObject("route").getAsJsonArray("rules")
+        assertTrue(rulesArr.any { rule ->
+            val obj = rule.asJsonObject
+            obj.get("ip_cidr")?.asJsonArray?.any { it.asString == "::/0" } == true &&
+                obj.get("action")?.asString == "reject"
+        })
+        assertTrue(rulesArr.any { rule ->
+            val obj = rule.asJsonObject
+            obj.get("network")?.asString == "udp" &&
+                obj.get("port")?.asJsonArray?.map { it.asInt } == AiShieldPolicy.BLOCKED_UDP_PORTS &&
+                obj.get("action")?.asString == "reject"
+        })
+        assertTrue(rulesArr.any { rule ->
+            val obj = rule.asJsonObject
+            obj.get("network")?.asString == "tcp" &&
+                obj.get("port")?.asJsonArray?.map { it.asInt } == AiShieldPolicy.BLOCKED_TCP_PORTS &&
+                obj.get("action")?.asString == "reject"
+        })
+        assertTrue(rulesArr.any { rule ->
+            val obj = rule.asJsonObject
+            obj.get("domain_suffix")?.asJsonArray?.any { it.asString == "claude.ai" } == true &&
+                obj.get("action")?.asString == "reject"
+        })
+    }
+
+    @Test
     fun `official sing-box validates generated DNS and outbound schema when CLI is available`() {
         val binary = System.getenv("SING_BOX_CHECK_BINARY") ?: return
         val bundledRules = listOf(File("src/main/assets/singbox"), File("app/src/main/assets/singbox"))
@@ -230,7 +287,15 @@ class SingBoxConfigGeneratorTest {
         )
         val cases = nodes.map { node -> node to AppSettings(routingMode = RoutingMode.GLOBAL_PROXY,
             blockAds = false, remoteDns = "https://dns.google/dns-query") } +
-            (nodes[4] to AppSettings(routingMode = RoutingMode.RULE_BYPASS_CN))
+            (nodes[4] to AppSettings(routingMode = RoutingMode.RULE_BYPASS_CN)) +
+            (nodes[0] to AppSettings(
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                enableIpv6 = false,
+                aiShieldEnabled = true,
+                blockQuicAndLeakPorts = true,
+                aiHardFailClosed = true,
+                aiCircuitTripped = true
+            ))
         cases.forEachIndexed { index, (node, settings) ->
             val configFile = File(rules, "config-$index.json")
             configFile.writeText(SingBoxConfigGenerator.generate(node, settings, ruleDir = bundledRules))

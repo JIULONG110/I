@@ -3,6 +3,7 @@ package com.iproxy.app.core.xray
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.PolicyStrategy
 import com.iproxy.app.data.model.ProtocolType
@@ -494,5 +495,145 @@ class XrayConfigGeneratorTest {
         val speedCfg = XrayConfigGenerator.generateSpeedTestConfig(customNode, AppSettings())
         val speedRoot = JsonParser.parseString(speedCfg).asJsonObject
         assertFalse(speedRoot.has("inbounds"), "测速配置不得开启自定义入站监听以免暴露端口或冲突")
+    }
+
+    @Test
+    fun `AI Shield binds ai-proxy outbound dns-ai server and leak port blocks before main rules`() {
+        val mainNode = ServerNode(
+            id = "hk-main",
+            name = "HK Main",
+            protocol = ProtocolType.VLESS,
+            server = "hk-main.example.com",
+            port = 443,
+            passwordOrUuid = "uuid-hk"
+        )
+        val relay = ServerNode(
+            id = "sg-relay",
+            name = "SG Relay",
+            protocol = ProtocolType.SOCKS,
+            server = "sg-relay.example.com",
+            port = 1080
+        )
+        val usLanding = ServerNode(
+            id = "us-res",
+            name = "US Residential",
+            protocol = ProtocolType.VLESS,
+            server = "us-res.example.com",
+            port = 443,
+            passwordOrUuid = "uuid-us"
+        )
+        val aiChain = ServerNode(
+            id = "ai-chain",
+            name = "SG -> US AI",
+            protocol = ProtocolType.PROXY_CHAIN,
+            server = "chain",
+            port = 443,
+            childNodeIds = listOf("sg-relay", "us-res")
+        )
+        val allNodes = listOf(mainNode, relay, usLanding, aiChain)
+
+        val settings = AppSettings(
+            routingMode = RoutingMode.RULE_BYPASS_CN,
+            aiShieldEnabled = true,
+            aiDedicatedNodeId = "ai-chain",
+            aiIncludeGoogleAuthDomains = true,
+            remoteDns = "https://1.1.1.1/dns-query"
+        )
+
+        val collectedHosts = XrayConfigGenerator.collectTargetHosts(mainNode, allNodes, settings)
+        assertTrue(collectedHosts.contains("hk-main.example.com"))
+        assertTrue(collectedHosts.contains("sg-relay.example.com"))
+        assertTrue(collectedHosts.contains("us-res.example.com"))
+
+        val root = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(mainNode, settings, emptyMap(), allNodes)
+        ).asJsonObject
+
+        val outbounds = root.getAsJsonArray("outbounds").associateBy { it.asJsonObject.get("tag").asString }
+        assertNotNull(outbounds["ai-proxy"], "应生成 ai-proxy 独立出站")
+        assertNotNull(outbounds["chain-ai-proxy-1"], "链式 AI 落地应保留前置跳点")
+        assertEquals(
+            "chain-ai-proxy-1",
+            outbounds["ai-proxy"]!!.asJsonObject.getAsJsonObject("streamSettings").getAsJsonObject("sockopt").get("dialerProxy").asString
+        )
+
+        val dnsServers = root.getAsJsonObject("dns").getAsJsonArray("servers")
+        val dnsAi = dnsServers[0].asJsonObject
+        assertEquals("dns-ai", dnsAi.get("tag").asString)
+        assertEquals("https://1.1.1.1/dns-query", dnsAi.get("address").asString)
+        val dnsAiDomains = dnsAi.getAsJsonArray("domains").map { it.asString }
+        assertEquals(AiShieldPolicy.xrayAiDomains(true), dnsAiDomains)
+
+        val rules = root.getAsJsonObject("routing").getAsJsonArray("rules")
+        val dnsAiRuleIdx = rules.indexOfFirst {
+            it.asJsonObject.getAsJsonArray("inboundTag")?.any { tag -> tag.asString == "dns-ai" } == true
+        }
+        assertTrue(dnsAiRuleIdx >= 0)
+        assertEquals("ai-proxy", rules[dnsAiRuleIdx].asJsonObject.get("outboundTag").asString)
+
+        val udpBlockRule = rules.firstOrNull {
+            it.asJsonObject.get("network")?.asString == "udp" &&
+                it.asJsonObject.get("port")?.asString == AiShieldPolicy.BLOCKED_UDP_PORTS_SPEC
+        }
+        assertNotNull(udpBlockRule)
+        assertEquals("block", udpBlockRule!!.asJsonObject.get("outboundTag").asString)
+
+        val tcpBlockRule = rules.firstOrNull {
+            it.asJsonObject.get("network")?.asString == "tcp" &&
+                it.asJsonObject.get("port")?.asString == AiShieldPolicy.BLOCKED_TCP_PORTS_SPEC
+        }
+        assertNotNull(tcpBlockRule)
+        assertEquals("block", tcpBlockRule!!.asJsonObject.get("outboundTag").asString)
+
+        val aiRouteIdx = rules.indexOfFirst {
+            it.asJsonObject.get("outboundTag")?.asString == "ai-proxy" &&
+                it.asJsonObject.getAsJsonArray("domain")?.any { d -> d.asString == "domain:claude.ai" } == true
+        }
+        val cnRouteIdx = rules.indexOfFirst {
+            it.asJsonObject.getAsJsonArray("ip")?.any { ip -> ip.asString == "geoip:cn" } == true
+        }
+        assertTrue(aiRouteIdx in 0 until cnRouteIdx, "AI 域名规则必须排在 CN 分流主规则之前")
+
+        // 高危硬熔断触发后，AI 域名必须强制转向 block
+        val trippedRoot = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(
+                mainNode,
+                settings.copy(aiHardFailClosed = true, aiCircuitTripped = true),
+                emptyMap(),
+                allNodes
+            )
+        ).asJsonObject
+        val trippedRules = trippedRoot.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertTrue(
+            trippedRules.any {
+                it.asJsonObject.get("outboundTag")?.asString == "block" &&
+                    it.asJsonObject.getAsJsonArray("domain")?.any { d -> d.asString == "domain:openai.com" } == true
+            }
+        )
+        assertFalse(
+            trippedRules.any {
+                it.asJsonObject.get("outboundTag")?.asString == "ai-proxy" &&
+                    it.asJsonObject.has("domain")
+            }
+        )
+
+        // 策略组与 CUSTOM_JSON 不得作为 ai-proxy 专属出口
+        val policyGroup = ServerNode(
+            id = "pg-invalid",
+            name = "PG",
+            protocol = ProtocolType.POLICY_GROUP,
+            server = "pg",
+            port = 443,
+            childNodeIds = listOf("us-res")
+        )
+        val invalidRoot = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(
+                mainNode,
+                settings.copy(aiDedicatedNodeId = "pg-invalid"),
+                emptyMap(),
+                allNodes + policyGroup
+            )
+        ).asJsonObject
+        assertFalse(invalidRoot.getAsJsonArray("outbounds").any { it.asJsonObject.get("tag").asString == "ai-proxy" })
     }
 }

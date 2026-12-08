@@ -9,6 +9,7 @@ import com.iproxy.app.data.model.ProtocolType
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.sun.net.httpserver.HttpServer
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -245,6 +246,66 @@ class AppRepositoryLeakCheckTest {
 
         val plain = AppRepository.parsePlainIpGeoInfo("  203.0.113.10\n")
         assertEquals("203.0.113.10", plain?.publicIp)
+    }
+
+    @Test
+    fun `AI防封护盾自检自动基线化出口IP并在IP漂移或禁用地区时触发硬熔断`() = runBlocking {
+        val settingsState = MutableStateFlow(
+            AppSettings(
+                socksPort = socks.port,
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                aiShieldEnabled = true,
+                aiHardFailClosed = true
+            )
+        )
+        val storage = mockk<AppStorage>()
+        every { storage.readSettingsSnapshotSync() } answers { settingsState.value }
+        every { storage.nodesFlow } returns MutableStateFlow(emptyList())
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow(null)
+        every { storage.settingsFlow } returns settingsState
+        coEvery { storage.updateSettings(any()) } coAnswers {
+            val transform = firstArg<(AppSettings) -> AppSettings>()
+            settingsState.value = transform(settingsState.value).sanitized()
+        }
+
+        val repo = AppRepository(mockk<Context>(), storage)
+
+        // 1. 首次合规检测写入基线 IP
+        val firstCheck = repo.runLeakCheck(
+            ipApiUrl = directUrl(proxiedServer),
+            directIpApiUrl = directUrl(directServer),
+            socksPort = socks.port,
+            dnsSocksPort = socks.port,
+            dnsResolverHost = "127.0.0.1",
+            dnsResolverPort = dns.port
+        )
+        assertTrue(firstCheck.isSuccess)
+        assertEquals(EXIT_IP, settingsState.value.aiPinnedExitIp)
+        assertEquals(false, settingsState.value.aiCircuitTripped)
+
+        // 2. 切换专属节点会清空旧基线并复位熔断
+        val driftedServer = fakeIpApi("203.0.113.77")
+        try {
+            val driftCheck = repo.runLeakCheck(
+                ipApiUrl = directUrl(driftedServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                dnsSocksPort = socks.port,
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = dns.port
+            )
+            assertTrue(driftCheck.isSuccess)
+            assertEquals(true, settingsState.value.aiCircuitTripped)
+            assertTrue(settingsState.value.aiCircuitTrippedReason.contains("AI 出口 IP 发生漂移"))
+
+            repo.setAiDedicatedNode("us-dedicated-2")
+            assertEquals("us-dedicated-2", settingsState.value.aiDedicatedNodeId)
+            assertEquals("", settingsState.value.aiPinnedExitIp)
+            assertEquals(false, settingsState.value.aiCircuitTripped)
+        } finally {
+            driftedServer.stop(0)
+        }
     }
 
     /** 返回写死 IP 的假 ip-api：只认 status=success，其余字段填固定值。 */

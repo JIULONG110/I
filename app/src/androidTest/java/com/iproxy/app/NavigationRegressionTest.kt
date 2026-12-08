@@ -156,6 +156,14 @@ class NavigationRegressionTest {
         composeRule.onNode(hasText("FakeDNS 加速", substring = true)).performClick()
         composeRule.waitForIdle()
 
+        // 滚动到系统 VPN 锁网按钮上方，使「开启 AI 防封护盾」开关避开悬浮底栏后验活切回关闭态
+        composeRule.onNode(hasText("打开系统 VPN 锁网设置", substring = true)).performScrollTo()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("开启 AI 防封护盾", substring = true)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("开启 AI 防封护盾", substring = true)).performClick()
+        composeRule.waitForIdle()
+
         // 先滚动到「核心引擎」行，使上方的「保存网络参数」按钮位于 ~200dp 高度以上，彻底避开底部悬浮导航栏
         composeRule.onNode(hasText("核心引擎:", substring = true)).performScrollTo()
         composeRule.waitForIdle()

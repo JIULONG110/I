@@ -1,8 +1,12 @@
 package com.iproxy.app.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +31,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
+import com.iproxy.app.core.util.AiRiskLevel
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.BackupFileCodec
 import com.iproxy.app.core.util.ConnectionDiagnosticReport
 import com.iproxy.app.core.util.DnsVerdict
@@ -58,6 +66,7 @@ import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
+import com.iproxy.app.data.model.ServerNode
 import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.repository.LeakCheckResult
 import com.iproxy.app.ui.MainViewModel
@@ -89,6 +98,7 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    nodes: List<ServerNode> = emptyList(),
     isCheckingUpdate: Boolean,
     batteryOptimizationIgnored: Boolean?,
     isCheckingLeak: Boolean,
@@ -129,6 +139,7 @@ fun SettingsScreen(
     var mtuStr by remember(settings.vpnMtu) { mutableStateOf(settings.vpnMtu.toString()) }
     var speedUrl by remember(settings.speedTestUrl) { mutableStateOf(settings.speedTestUrl) }
     var showImportBackupDialog by remember { mutableStateOf(false) }
+    var showAiNodePickerDialog by remember { mutableStateOf(false) }
     var isExportingBackup by remember { mutableStateOf(false) }
     var isImportingBackup by remember { mutableStateOf(false) }
     val isBackupBusy = isExportingBackup || isImportingBackup
@@ -221,9 +232,11 @@ fun SettingsScreen(
                 subtitle = "开启后用 sing-box；当前不支持 FakeDNS 与自定义分流规则，关闭时用 Xray",
                 checked = settings.proxyCore == ProxyCore.SING_BOX,
                 onCheckedChange = { enabled ->
-                    if (enabled && (settings.enableFakeDns || settings.customDirectRules.isNotBlank() ||
+                    if (enabled && (settings.enableFakeDns ||
+                            (settings.aiShieldEnabled && settings.aiDedicatedNodeId.isNotBlank()) ||
+                            settings.customDirectRules.isNotBlank() ||
                             settings.customProxyRules.isNotBlank() || settings.customBlockRules.isNotBlank())) {
-                        onShowMessage("请先关闭 FakeDNS 并清空自定义规则，再切换 sing-box")
+                        onShowMessage("请先关闭 FakeDNS、清空自定义规则与 AI 专属固定出口，再切换 sing-box")
                     } else {
                         onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
                     }
@@ -337,6 +350,169 @@ fun SettingsScreen(
                         color = ProtoTextSubtle
                     )
                 }
+            }
+        }
+
+        // 2.5 AI 防封护盾（Claude / ChatGPT / Gemini）
+        val eligibleAiNodes = remember(nodes) {
+            nodes.filter(AiShieldPolicy::isEligibleDedicatedNode)
+        }
+        val selectedAiNode = remember(eligibleAiNodes, settings.aiDedicatedNodeId) {
+            eligibleAiNodes.firstOrNull { it.id == settings.aiDedicatedNodeId }
+        }
+        val aiNodeSubtitle = when {
+            settings.proxyCore == ProxyCore.SING_BOX && settings.aiDedicatedNodeId.isNotBlank() ->
+                "当前为 sing-box 内核，暂不支持独立 AI 固定出口；请切回 Xray 内核"
+            selectedAiNode != null ->
+                "已固定：${selectedAiNode.name}（${selectedAiNode.badgeText()}）"
+            settings.aiDedicatedNodeId.isNotBlank() ->
+                "已选专属节点暂不可用，请重新选择或跟随主节点"
+            else ->
+                "当前：跟随主节点（点击可固定静态节点或链式代理落地）"
+        }
+        val effectiveLeakPortBlock = settings.shouldBlockLeakPorts()
+
+        Text(
+            "AI 防封护盾（Claude / ChatGPT / Gemini）",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = ProtoTextPrimary,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        )
+
+        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 24, seedOffsetSec = 1.1f) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (settings.aiCircuitTripped) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x28F87171))
+                            .border(1.dp, Color(0x99F87171), RoundedCornerShape(16.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "AI 硬熔断已触发 · 已阻断 AI 访问",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                            }
+                            Text(
+                                text = settings.aiCircuitTrippedReason.ifBlank {
+                                    "检测到禁用地区或 AI 出口 IP 漂移，已强制阻断以保护账号。"
+                                },
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = ProtoTextPrimary
+                            )
+                            GlassSecondaryButton(
+                                onClick = {
+                                    onUpdateSettings {
+                                        it.copy(
+                                            aiCircuitTripped = false,
+                                            aiCircuitTrippedReason = "",
+                                            aiPinnedExitIp = ""
+                                        )
+                                    }
+                                    onShowMessage("已解除 AI 硬熔断并清除旧出口基线")
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("确认当前出口安全并解除熔断", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                SettingToggleRow(
+                    title = "开启 AI 防封护盾",
+                    subtitle = "自动联动漫游网络锁、协议防泄漏与防 IP 漂移，并将三大 AI 域名及 DNS 绑定到同出口",
+                    checked = settings.aiShieldEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(aiShieldEnabled = enabled) }
+                    }
+                )
+
+                UtilityActionRow(
+                    title = "AI 专属固定出口",
+                    subtitle = aiNodeSubtitle,
+                    onClick = {
+                        if (settings.proxyCore == ProxyCore.SING_BOX) {
+                            onShowMessage("sing-box 内核暂不支持独立 AI 固定出口，请切回 Xray 内核")
+                        }
+                        showAiNodePickerDialog = true
+                    }
+                )
+
+                SettingToggleRow(
+                    title = "高危自动硬熔断（Fail-Closed）",
+                    subtitle = "命中受限地区或出口 IP 漂移时自动拦截所有 AI 流量，宁断网不裸露",
+                    checked = settings.aiHardFailClosed,
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(aiHardFailClosed = enabled) }
+                    }
+                )
+
+                SettingToggleRow(
+                    title = "Gemini 联动 Google 登录域",
+                    subtitle = "将 accounts.google.com 与 oauth2.googleapis.com 一并绑定到 AI 专属出口",
+                    checked = settings.aiIncludeGoogleAuthDomains,
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(aiIncludeGoogleAuthDomains = enabled) }
+                    }
+                )
+
+                SettingToggleRow(
+                    title = "协议防泄漏加固（QUIC / DoT / STUN）",
+                    subtitle = if (settings.aiShieldEnabled) {
+                        "AI 防封护盾已开启，协议防泄漏加固自动强制生效（拦截 UDP 443/3478/5349/19302 与 TCP 853）"
+                    } else {
+                        "屏蔽 HTTP/3 QUIC、WebRTC STUN 与系统 Private DNS DoT，防止绕过代理规则"
+                    },
+                    checked = effectiveLeakPortBlock,
+                    onCheckedChange = { enabled ->
+                        if (!enabled && settings.aiShieldEnabled) {
+                            onShowMessage("AI 防封护盾开启期间，协议防泄漏加固自动强制生效")
+                        } else {
+                            onUpdateSettings { it.copy(blockQuicAndLeakPorts = enabled) }
+                        }
+                    }
+                )
+
+                GlassDivider()
+
+                GlassSecondaryButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_VPN_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }.onFailure {
+                            onShowMessage("无法打开系统 VPN 设置，请手动在系统网络设置中开启")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("打开系统 VPN 锁网设置", fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    text = "建议在系统 VPN 设置中为「I」开启「始终开启的 VPN」和「阻止未使用 VPN 的连接」，补齐重启或系统杀后台瞬间的最后一层防护。",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = ProtoTextSubtle
+                )
             }
         }
 
@@ -503,6 +679,57 @@ fun SettingsScreen(
                             fontSize = 11.sp,
                             lineHeight = 17.sp,
                             color = ProtoTextSubtle
+                        )
+                    }
+                    val aiRisk = remember(leakCheckResult) {
+                        AiShieldPolicy.evaluateExitRisk(
+                            country = leakCheckResult.country,
+                            ipPurity = leakCheckResult.ipPurity,
+                            ipTrustScore = leakCheckResult.ipTrustScore,
+                            dnsVerdict = leakCheckResult.dnsVerdict,
+                            leakVerdict = leakCheckResult.verdict
+                        )
+                    }
+                    val aiRiskColor = when (aiRisk.level) {
+                        AiRiskLevel.SAFE -> Color(0xFF4ADE80)
+                        AiRiskLevel.CAUTION -> Color(0xFFFBBF24)
+                        AiRiskLevel.HIGH_RISK -> Color(0xFFF87171)
+                        AiRiskLevel.UNKNOWN -> Color(0xFFFBBF24)
+                    }
+                    val envWarning = remember { AiShieldPolicy.inspectDeviceEnvironment() }
+                    GlassDivider()
+                    Text(
+                        text = "AI 风控评估 · ${aiRisk.title}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = aiRiskColor
+                    )
+                    Text(
+                        text = aiRisk.reason,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = ProtoTextSubtle
+                    )
+                    Text(
+                        text = aiRisk.advice,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = ProtoTextMuted
+                    )
+                    if (selectedAiNode != null && selectedAiNode.id != leakCheckResult.testedNodeId) {
+                        Text(
+                            text = "提示：上方测得的是当前主出口；AI 域名当前固定通过专属节点「${selectedAiNode.name}」分流。",
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = Color(0xFF79D1FF)
+                        )
+                    }
+                    if (!envWarning.isNullOrBlank()) {
+                        Text(
+                            text = envWarning,
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp,
+                            color = Color(0xFFFBBF24)
                         )
                     }
                 }
@@ -950,6 +1177,129 @@ fun SettingsScreen(
                     }
                 ) {
                     Text("确认恢复", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    if (showAiNodePickerDialog) {
+        GlassDialog(
+            onDismissRequest = { showAiNodePickerDialog = false },
+            title = "选择 AI 专属固定出口",
+            content = {
+                if (settings.proxyCore == ProxyCore.SING_BOX) {
+                    Text(
+                        text = "提示：当前使用 sing-box 内核，暂不支持独立 AI 固定出口；请先关闭 sing-box 开关切回 Xray。",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = Color(0xFFFBBF24)
+                    )
+                } else {
+                    Text(
+                        text = "支持静态节点、链式代理（PROXY_CHAIN）与自定义出站；切换出口后会自动清空旧的基线 IP。",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = ProtoTextMuted
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassTubeRow(
+                        minHeight = 58.dp,
+                        active = settings.aiDedicatedNodeId.isBlank(),
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    aiDedicatedNodeId = "",
+                                    aiPinnedExitIp = "",
+                                    aiCircuitTripped = false,
+                                    aiCircuitTrippedReason = ""
+                                )
+                            }
+                            showAiNodePickerDialog = false
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "跟随主节点（不单独分流）",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ProtoTextPrimary
+                            )
+                            Text(
+                                text = "AI 流量随主代理出口一起转发",
+                                fontSize = 11.sp,
+                                color = ProtoTextMuted
+                            )
+                        }
+                    }
+                    if (eligibleAiNodes.isEmpty()) {
+                        Text(
+                            text = "暂无可选的静态节点或链式落地节点，请先在「节点」页添加。",
+                            fontSize = 12.sp,
+                            color = ProtoTextMuted,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        eligibleAiNodes.forEach { candidate ->
+                            val selected = settings.aiDedicatedNodeId == candidate.id
+                            GlassTubeRow(
+                                minHeight = 62.dp,
+                                active = selected,
+                                onClick = {
+                                    if (settings.proxyCore == ProxyCore.SING_BOX) {
+                                        onShowMessage("请先切回 Xray 内核再启用独立 AI 固定出口")
+                                    } else {
+                                        onUpdateSettings {
+                                            it.copy(
+                                                aiDedicatedNodeId = candidate.id,
+                                                aiPinnedExitIp = "",
+                                                aiCircuitTripped = false,
+                                                aiCircuitTrippedReason = ""
+                                            )
+                                        }
+                                        showAiNodePickerDialog = false
+                                    }
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = candidate.name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ProtoTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${candidate.badgeText()} · ${candidate.displayAddressSummary()}",
+                                        fontSize = 11.sp,
+                                        color = if (selected) Color(0xFF4BE8FF) else ProtoTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            buttons = {
+                GlassGhostButton(onClick = { showAiNodePickerDialog = false }) {
+                    Text("关闭")
                 }
             }
         )

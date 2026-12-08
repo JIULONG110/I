@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.DnsLeakCheck
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.PolicyStrategy
@@ -50,6 +51,7 @@ object XrayConfigGenerator {
 
     private data class BuiltProxyPlan(
         val outbounds: List<JsonObject>,
+        val hasAiOutbound: Boolean = false,
         val balancerTag: String? = null,
         val balancers: JsonArray = JsonArray(),
         val observatory: JsonObject? = null,
@@ -102,7 +104,7 @@ object XrayConfigGenerator {
         plan.burstObservatory?.let { root.add("burstObservatory", it) }
 
         // 6. DNS 与可选 FakeDNS
-        root.add("dns", buildDns(settings, resolvedHosts))
+        root.add("dns", buildDns(settings, resolvedHosts, hasAiOutbound = plan.hasAiOutbound))
         if (settings.enableFakeDns) {
             root.add("fakedns", JsonArray().apply {
                 add(JsonObject().apply {
@@ -272,12 +274,23 @@ object XrayConfigGenerator {
     }
 
     /**
-     * 收集当前节点及其组合子节点所需预解析的全部非 IP 服务器域名
+     * 收集当前节点及其组合子节点（以及 AI 防封护盾专属出口节点）所需预解析的全部非 IP 服务器域名
      */
-    fun collectTargetHosts(node: ServerNode, allNodes: List<ServerNode> = emptyList()): List<String> {
+    fun collectTargetHosts(
+        node: ServerNode,
+        allNodes: List<ServerNode> = emptyList(),
+        settings: AppSettings? = null
+    ): List<String> {
         val nodeMap = allNodes.associateBy { it.id }
         val result = linkedSetOf<String>()
-        collectTargetHostsRecursive(node, nodeMap, allNodes, linkedSetOf(), result)
+        val visitedIds = linkedSetOf<String>()
+        collectTargetHostsRecursive(node, nodeMap, allNodes, visitedIds, result)
+        if (settings != null && settings.aiShieldEnabled && settings.aiDedicatedNodeId.isNotBlank()) {
+            val aiNode = nodeMap[settings.aiDedicatedNodeId.trim()]
+            if (aiNode != null && AiShieldPolicy.isEligibleDedicatedNode(aiNode)) {
+                collectTargetHostsRecursive(aiNode, nodeMap, allNodes, visitedIds, result)
+            }
+        }
         return result.toList()
     }
 
@@ -505,6 +518,7 @@ object XrayConfigGenerator {
         allNodes: List<ServerNode>
     ): BuiltProxyPlan {
         val nodeMap = allNodes.associateBy { it.id }
+        val aiOutbounds = buildAiDedicatedOutbounds(settings, resolvedHosts, nodeMap)
 
         if (node.protocol == ProtocolType.POLICY_GROUP) {
             val members = resolvePolicyGroupMembers(node, nodeMap, allNodes, linkedSetOf(node.id))
@@ -519,8 +533,11 @@ object XrayConfigGenerator {
                     visitedIds = linkedSetOf(node.id),
                     baseTag = "proxy",
                     dialerProxyTag = null
+                ) + aiOutbounds
+                return BuiltProxyPlan(
+                    outbounds = singleOutbounds,
+                    hasAiOutbound = aiOutbounds.isNotEmpty()
                 )
-                return BuiltProxyPlan(outbounds = singleOutbounds)
             }
 
             val combinedOutbounds = mutableListOf<JsonObject>()
@@ -592,7 +609,8 @@ object XrayConfigGenerator {
             }
 
             return BuiltProxyPlan(
-                outbounds = combinedOutbounds,
+                outbounds = combinedOutbounds + aiOutbounds,
+                hasAiOutbound = aiOutbounds.isNotEmpty(),
                 balancerTag = PROXY_BALANCER_TAG,
                 balancers = JsonArray().apply { add(balancerObj) },
                 observatory = observatory,
@@ -608,8 +626,36 @@ object XrayConfigGenerator {
             visitedIds = linkedSetOf(),
             baseTag = "proxy",
             dialerProxyTag = null
+        ) + aiOutbounds
+        return BuiltProxyPlan(
+            outbounds = outbounds,
+            hasAiOutbound = aiOutbounds.isNotEmpty()
         )
-        return BuiltProxyPlan(outbounds = outbounds)
+    }
+
+    private fun buildAiDedicatedOutbounds(
+        settings: AppSettings,
+        resolvedHosts: Map<String, List<String>>,
+        nodeMap: Map<String, ServerNode>
+    ): List<JsonObject> {
+        if (!settings.aiShieldEnabled || settings.routingMode == RoutingMode.DIRECT) return emptyList()
+        val dedicatedId = settings.aiDedicatedNodeId.trim()
+        if (dedicatedId.isEmpty()) return emptyList()
+        val aiNode = nodeMap[dedicatedId] ?: return emptyList()
+        if (!AiShieldPolicy.isEligibleDedicatedNode(aiNode)) return emptyList()
+        if (aiNode.protocol == ProtocolType.PROXY_CHAIN) {
+            val hops = resolveProxyChainHops(aiNode, nodeMap, linkedSetOf(aiNode.id))
+            if (hops.isEmpty()) return emptyList()
+        }
+        return buildOutboundsForTarget(
+            target = aiNode,
+            settings = settings,
+            resolvedHosts = resolvedHosts,
+            nodeMap = nodeMap,
+            visitedIds = linkedSetOf(),
+            baseTag = "ai-proxy",
+            dialerProxyTag = null
+        )
     }
 
     private fun resolvePolicyGroupMembers(
@@ -1283,14 +1329,26 @@ object XrayConfigGenerator {
 
     private fun buildDns(
         settings: AppSettings,
-        resolvedHosts: Map<String, List<String>> = emptyMap()
+        resolvedHosts: Map<String, List<String>> = emptyMap(),
+        hasAiOutbound: Boolean = false
     ): JsonObject {
         val servers = JsonArray()
+        val remoteDns = settings.remoteDns.ifBlank { "1.1.1.1" }
+        val directDns = settings.directDns.ifBlank { "223.5.5.5" }
+
+        // AI 专属 DNS 优先绑定至 dns-ai，并在路由中固定导流至 ai-proxy，保证解析出口与业务出口 100% 同 IP、同地区
+        if (settings.aiShieldEnabled && hasAiOutbound && settings.routingMode != RoutingMode.DIRECT) {
+            servers.add(JsonObject().apply {
+                addProperty("tag", "dns-ai")
+                addProperty("address", remoteDns)
+                add("domains", JsonArray().apply {
+                    AiShieldPolicy.xrayAiDomains(settings.aiIncludeGoogleAuthDomains).forEach { add(it) }
+                })
+            })
+        }
         if (settings.enableFakeDns) {
             servers.add("fakedns")
         }
-        val remoteDns = settings.remoteDns.ifBlank { "1.1.1.1" }
-        val directDns = settings.directDns.ifBlank { "223.5.5.5" }
 
         if (settings.routingMode == RoutingMode.RULE_BYPASS_CN) {
             servers.add(JsonObject().apply {
@@ -1359,11 +1417,33 @@ object XrayConfigGenerator {
                     addProperty("outboundTag", "direct")
                 })
             }
+            if (settings.aiShieldEnabled && plan.hasAiOutbound) {
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    add("inboundTag", JsonArray().apply { add("dns-ai") })
+                    addProperty("outboundTag", "ai-proxy")
+                })
+            }
             rules.add(JsonObject().apply {
                 addProperty("type", "field")
                 add("inboundTag", JsonArray().apply { add("dns-module") })
                 assignProxyTarget(this, balancerTag)
             })
+            if (settings.shouldBlockLeakPorts()) {
+                // 屏蔽 QUIC HTTP/3、WebRTC STUN (UDP 443/3478/5349/19302) 与 Private DNS DoT (TCP 853)
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    addProperty("network", "udp")
+                    addProperty("port", AiShieldPolicy.BLOCKED_UDP_PORTS_SPEC)
+                    addProperty("outboundTag", "block")
+                })
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    addProperty("network", "tcp")
+                    addProperty("port", AiShieldPolicy.BLOCKED_TCP_PORTS_SPEC)
+                    addProperty("outboundTag", "block")
+                })
+            }
         }
 
         // 1. 用户自定义屏蔽规则
@@ -1376,6 +1456,23 @@ object XrayConfigGenerator {
                 add("domain", JsonArray().apply { add("geosite:category-ads-all") })
                 addProperty("outboundTag", "block")
             })
+        }
+
+        // 2.5 AI 防封护盾硬熔断与专属出口绑定（优先于用户自定义规则与默认分流规则）
+        if (settings.routingMode != RoutingMode.DIRECT && settings.aiShieldEnabled) {
+            val aiTargetTag = when {
+                settings.aiHardFailClosed && settings.aiCircuitTripped -> "block"
+                plan.hasAiOutbound -> "ai-proxy"
+                else -> null
+            }
+            if (aiTargetTag != null) {
+                val aiDomains = AiShieldPolicy.xrayAiDomains(settings.aiIncludeGoogleAuthDomains)
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    add("domain", JsonArray().apply { aiDomains.forEach { add(it) } })
+                    addProperty("outboundTag", aiTargetTag)
+                })
+            }
         }
 
         // 3. 用户自定义直连与代理规则

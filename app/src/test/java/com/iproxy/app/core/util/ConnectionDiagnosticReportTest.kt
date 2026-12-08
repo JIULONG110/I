@@ -22,10 +22,19 @@ class ConnectionDiagnosticReportTest {
             verdict = LeakVerdict.UNKNOWN, verdictReason = "", dnsVerdict = DnsVerdict.NOT_MEASURED,
             dnsVerdictReason = "", dnsResolverIp = "", dnsServerId = "", checkedAtMs = 1L
         )
-        val report = ConnectionDiagnosticReport.create(state, AppSettings(), check, null, nowMs = 1L)
+        val settings = AppSettings(
+            aiShieldEnabled = true,
+            aiDedicatedNodeId = "secret-ai-node.example.com",
+            aiPinnedExitIp = "203.0.113.88",
+            aiCircuitTripped = true,
+            aiCircuitTrippedReason = "出口 IP 漂移"
+        )
+        val report = ConnectionDiagnosticReport.create(state, settings, check, null, nowMs = 1L)
         assertTrue(report.contains("连接错误类别：连接超时"))
         assertTrue(report.contains("DNS 出口实测：未测出"))
-        for (secret in listOf("私人节点", "secret.example.com", "token=", "203.0.113.5", "198.51.100.3")) {
+        assertTrue(report.contains("AI 防封护盾：开启（独立 AI 固定出口）"))
+        assertTrue(report.contains("已触发硬熔断"))
+        for (secret in listOf("私人节点", "secret.example.com", "token=", "203.0.113.5", "198.51.100.3", "secret-ai-node.example.com", "203.0.113.88")) {
             assertFalse(report.contains(secret), "Report leaked: $secret")
         }
     }

@@ -7,6 +7,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.iproxy.app.core.parser.ShareLinkParser
 import com.iproxy.app.core.parser.SubscriptionParser
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.CoreLogBuffer
 import com.iproxy.app.core.util.CoreNodeEligibility
 import com.iproxy.app.core.util.DnsLeakCheck
@@ -198,6 +199,23 @@ class AppRepository(
                 storage.saveNodesSync(reordered)
             }
             storage.setSelectedNodeIdSync(nodeId)
+        }
+    }
+
+    /** 切换 AI 专属固定出口节点，并自动清空旧的出口基线 IP 与硬熔断状态。 */
+    suspend fun setAiDedicatedNode(nodeId: String) {
+        storage.updateSettings { cur ->
+            val trimmed = nodeId.trim()
+            if (cur.aiDedicatedNodeId == trimmed) {
+                cur
+            } else {
+                cur.copy(
+                    aiDedicatedNodeId = trimmed,
+                    aiPinnedExitIp = "",
+                    aiCircuitTripped = false,
+                    aiCircuitTrippedReason = ""
+                )
+            }
         }
     }
 
@@ -1263,6 +1281,56 @@ class AppRepository(
                     dnsModule = dnsModule,
                     remoteDnsRisk = remoteDnsRisk
                 )
+
+                val hasActiveSeparateAiNode = settings.routingMode != RoutingMode.DIRECT &&
+                    settings.aiShieldEnabled &&
+                    settings.aiDedicatedNodeId.isNotBlank() &&
+                    settings.aiDedicatedNodeId != testedNode?.id &&
+                    currentNodes.firstOrNull { it.id == settings.aiDedicatedNodeId }
+                        ?.let(AiShieldPolicy::isEligibleDedicatedNode) == true
+
+                if (!isDirectMode &&
+                    settings.aiShieldEnabled &&
+                    settings.aiHardFailClosed &&
+                    exitGeo.publicIp.isNotBlank() &&
+                    !hasActiveSeparateAiNode
+                ) {
+                    var shouldReapplyForTrip = false
+                    storage.updateSettings { cur ->
+                        if (!cur.aiShieldEnabled || !cur.aiHardFailClosed || cur.routingMode == RoutingMode.DIRECT) {
+                            return@updateSettings cur
+                        }
+                        val tripReason = AiShieldPolicy.evaluateCircuitTripReason(
+                            country = exitGeo.country,
+                            currentExitIp = exitGeo.publicIp,
+                            pinnedExitIp = cur.aiPinnedExitIp
+                        )
+                        when {
+                            tripReason != null -> {
+                                if (!cur.aiCircuitTripped || cur.aiCircuitTrippedReason != tripReason) {
+                                    if (!cur.aiCircuitTripped) shouldReapplyForTrip = true
+                                    cur.copy(
+                                        aiCircuitTripped = true,
+                                        aiCircuitTrippedReason = tripReason
+                                    )
+                                } else {
+                                    cur
+                                }
+                            }
+                            cur.aiPinnedExitIp.isBlank() -> {
+                                cur.copy(aiPinnedExitIp = exitGeo.publicIp.trim())
+                            }
+                            else -> cur
+                        }
+                    }
+                    if (shouldReapplyForTrip) {
+                        val vpnStatus = IVpnService.runtimeState.value.status
+                        if (vpnStatus == VpnStatus.CONNECTED || vpnStatus == VpnStatus.CONNECTING || vpnStatus == VpnStatus.LOCKED) {
+                            runCatching { IVpnService.reapply(context) }
+                        }
+                        CoreLogBuffer.w("AiShield", "AI 防封护盾检测到高危地区或出口 IP 漂移，已触发硬熔断")
+                    }
+                }
 
                 LeakCheckResult(
                     publicIp = exitGeo.publicIp,

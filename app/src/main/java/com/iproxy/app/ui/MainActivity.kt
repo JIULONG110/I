@@ -352,6 +352,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                 )
                                 3 -> SettingsScreen(
                                     settings = settings,
+                                    nodes = nodes,
                                     isCheckingUpdate = isCheckingUpdate,
                                     batteryOptimizationIgnored = batteryOptimizationIgnored,
                                     isCheckingLeak = isCheckingLeak,

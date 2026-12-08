@@ -586,7 +586,7 @@ class IVpnService : VpnService() {
         if (userRequestedStop || plannedSwitch) return false
         if (proxyOnlyMode) return false
         val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
-        return settings.killSwitch && settings.autoReconnect
+        return settings.isNetworkLockEffective() && settings.autoReconnect
     }
 
     /**
@@ -637,7 +637,7 @@ class IVpnService : VpnService() {
                         }
                         break
                     }
-                    val keepTun = lockedMode && settings.killSwitch && !settings.proxyOnlyMode
+                    val keepTun = lockedMode && settings.isNetworkLockEffective() && !settings.proxyOnlyMode
                     if (lockedMode && !keepTun) {
                         lockedMode = false
                         reconnectPreserveTun = false
@@ -662,7 +662,9 @@ class IVpnService : VpnService() {
                         }
                     }
                     if (_runtimeState.value.status == VpnStatus.CONNECTED) break
-                    if (!failoverAttempted && settings.autoFallbackNode &&
+                    val allowAutoFallback = settings.autoFallbackNode &&
+                        !(settings.aiShieldEnabled && settings.aiDedicatedNodeId.isBlank())
+                    if (!failoverAttempted && allowAutoFallback &&
                         activeUnderlyingNetwork != null &&
                         (attempt >= 3 || _runtimeState.value.status == VpnStatus.ERROR) &&
                         trySelectBackupNode(settings)) {
@@ -708,7 +710,7 @@ class IVpnService : VpnService() {
             terminateServiceCleanly()
             return
         }
-        if (settings.killSwitch && !settings.proxyOnlyMode) {
+        if (settings.isNetworkLockEffective() && !settings.proxyOnlyMode) {
             enterLockedState(reason)
             startReconnectLoop(preserveTun = true)
             return
@@ -763,7 +765,7 @@ class IVpnService : VpnService() {
         settings: AppSettings,
         allNodes: List<ServerNode>
     ): Map<String, List<String>> {
-        val candidateHosts = XrayConfigGenerator.collectTargetHosts(node, allNodes)
+        val candidateHosts = XrayConfigGenerator.collectTargetHosts(node, allNodes, settings)
             .filter { !FormatUtils.isIpLiteral(it) }
         if (candidateHosts.isEmpty()) return emptyMap()
 
@@ -817,7 +819,7 @@ class IVpnService : VpnService() {
                             val tag = parts[0]
                             val dir = parts[1]
                             val value = parts[2].toLongOrNull() ?: 0L
-                            if (tag == "proxy" || tag.startsWith("proxy-") || tag == "direct") {
+                            if (tag == "proxy" || tag.startsWith("proxy-") || tag == "ai-proxy" || tag == "direct") {
                                 if (dir == "uplink") sampleUp += value
                                 if (dir == "downlink") sampleDown += value
                             }
