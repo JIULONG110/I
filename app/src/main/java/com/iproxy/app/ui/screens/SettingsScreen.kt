@@ -140,6 +140,12 @@ fun SettingsScreen(
     var speedUrl by remember(settings.speedTestUrl) { mutableStateOf(settings.speedTestUrl) }
     var showImportBackupDialog by remember { mutableStateOf(false) }
     var showAiNodePickerDialog by remember { mutableStateOf(false) }
+    val eligibleAiNodes = remember(nodes) {
+        nodes.filter { AiShieldPolicy.isEligibleDedicatedNode(it) }
+    }
+    val selectedAiNode = remember(eligibleAiNodes, settings.aiDedicatedNodeId) {
+        eligibleAiNodes.firstOrNull { it.id == settings.aiDedicatedNodeId }
+    }
     var isExportingBackup by remember { mutableStateOf(false) }
     var isImportingBackup by remember { mutableStateOf(false) }
     val isBackupBusy = isExportingBackup || isImportingBackup
@@ -354,12 +360,6 @@ fun SettingsScreen(
         }
 
         // 2.5 AI 防封护盾（Claude / ChatGPT / Gemini）
-        val eligibleAiNodes = remember(nodes) {
-            nodes.filter(AiShieldPolicy::isEligibleDedicatedNode)
-        }
-        val selectedAiNode = remember(eligibleAiNodes, settings.aiDedicatedNodeId) {
-            eligibleAiNodes.firstOrNull { it.id == settings.aiDedicatedNodeId }
-        }
         val aiNodeSubtitle = when {
             settings.proxyCore == ProxyCore.SING_BOX && settings.aiDedicatedNodeId.isNotBlank() ->
                 "当前为 sing-box 内核，暂不支持独立 AI 固定出口；请切回 Xray 内核"
