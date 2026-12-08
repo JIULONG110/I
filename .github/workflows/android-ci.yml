@@ -482,6 +482,9 @@ jobs:
           gh release download v1.0.69 --repo JIULONG110/I --pattern app-universal-release.apk --dir /tmp/iproxy-previous
       - name: 配置模拟器启动参数
         run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
           mkdir -p "$HOME/.android"
           printf 'Vulkan = off\nGLDirectMem = on\n' > "$HOME/.android/advancedFeatures.ini"
           "$ANDROID_HOME/platform-tools/adb" start-server || true
