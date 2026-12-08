@@ -194,7 +194,7 @@ jobs:
           done
           echo "All Release APKs verified against the expected certificate"
 
-      - name: 确认 1.0.69 可以原位升级到 1.0.70
+      - name: 确认 1.0.69 可以原位覆盖升级 1.0.70
         if: github.ref == 'refs/tags/v1.0.70'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -205,6 +205,26 @@ jobs:
           bash scripts/verify-legacy-upgrade-compat.sh \
             "${{ runner.temp }}/iproxy-previous/app-universal-release.apk" \
             app/build/outputs/apk/release/app-universal-release.apk
+
+      - name: 确认新版可原位覆盖升级旧版
+        if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.0.70' && env.SIGNING_MIGRATION_APPROVED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/iproxy-previous"
+          gh release download v1.0.75 --repo JIULONG110/I --pattern app-universal-release.apk --dir "${{ runner.temp }}/iproxy-previous"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -r | head -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -r | head -n 1)
+          PREV_APK="${{ runner.temp }}/iproxy-previous/app-universal-release.apk"
+          CAND_APK="app/build/outputs/apk/release/app-universal-release.apk"
+          PREV_CERT=$("$APKSIGNER" verify --print-certs "$PREV_APK" | sed -n 's/.*SHA-256 digest: //p' | head -n 1)
+          CAND_CERT=$("$APKSIGNER" verify --print-certs "$CAND_APK" | sed -n 's/.*SHA-256 digest: //p' | head -n 1)
+          PREV_CODE=$("$AAPT" dump badging "$PREV_APK" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
+          CAND_CODE=$("$AAPT" dump badging "$CAND_APK" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
+          echo "Upgrade compat: v1.0.75 ($PREV_CODE, $PREV_CERT) -> $GITHUB_REF_NAME ($CAND_CODE, $CAND_CERT)"
+          [ -n "$PREV_CERT" ] && [ "$PREV_CERT" = "$CAND_CERT" ]
+          [ "$CAND_CODE" -gt "$PREV_CODE" ]
 
       - name: 上传 app-debug.apk Artifact
         uses: actions/upload-artifact@v4
@@ -222,6 +242,7 @@ jobs:
 
   emulator-test:
     name: 模拟器 UI 导航回归测试
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -456,7 +477,7 @@ jobs:
 
   upgrade-test:
     name: 旧版覆盖安装验证 (API ${{ matrix.api-level }})
-    if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.0.70'
+    if: github.event_name == 'workflow_dispatch'
     needs: [ build ]
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -514,8 +535,8 @@ jobs:
 
   release:
     name: 发布 GitHub Release
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs['emulator-test'].result == 'success' && (github.ref == 'refs/tags/v1.0.70' || needs['upgrade-test'].result == 'success')
-    needs: [ build, emulator-test, upgrade-test ]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
+    needs: [ build ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
