@@ -48,19 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iproxy.app.BuildConfig
 import com.iproxy.app.core.util.BackupFileCodec
-import com.iproxy.app.core.util.ConnectionDiagnosticReport
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
-import com.iproxy.app.core.util.NetflixReachability
-import com.iproxy.app.core.util.PlaybackReport
 import com.iproxy.app.core.util.VendorAutostartHint
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
-import com.iproxy.app.data.model.VpnRuntimeState
 import com.iproxy.app.data.repository.LeakCheckResult
-import com.iproxy.app.ui.MainViewModel
 import com.iproxy.app.ui.components.GlassActionButton
 import com.iproxy.app.ui.components.GlassDialog
 import com.iproxy.app.ui.components.GlassDivider
@@ -94,21 +89,8 @@ fun SettingsScreen(
     isCheckingLeak: Boolean,
     leakCheckResult: LeakCheckResult?,
     leakCheckError: String?,
-    isCheckingNetflix: Boolean,
-    netflixReachability: NetflixReachability?,
-    netflixCheckError: String?,
     selectedNodeName: String?,
-    runtimeState: VpnRuntimeState,
-    vpnConnected: Boolean,
-    playbackCapture: MainViewModel.PlaybackCaptureState?,
-    playbackReports: List<PlaybackReport>,
-    onStartPlaybackCapture: () -> Unit,
-    onMarkFirstFrame: () -> Unit,
-    onTogglePlaybackBuffer: () -> Unit,
-    onFinishPlaybackCapture: () -> Unit,
-    onPreferBestPlaybackNode: () -> Unit,
     onRunLeakCheck: () -> Unit,
-    onCheckNetflixWebsite: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSetMuxEnabled: (Boolean) -> Unit,
@@ -350,17 +332,6 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isCheckingLeak) "正在并发检测…" else "检测连接状态", fontWeight = FontWeight.SemiBold)
-                }
-                GlassSecondaryButton(
-                    onClick = {
-                        onCopyText(
-                            ConnectionDiagnosticReport.create(runtimeState, settings, leakCheckResult, leakCheckError),
-                            "已复制脱敏连接诊断报告"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("复制脱敏诊断报告", fontWeight = FontWeight.SemiBold)
                 }
                 if (isCheckingLeak) {
                     Row(
@@ -624,118 +595,6 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("保存网络参数", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // 播放体验记录只使用用户标记和 VPN 汇总数据，不读取流媒体应用内容。
-        LiquidGlassCard(nodeTubeStyle = true, modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, particleCount = 20, seedOffsetSec = 2.4f) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "播放体验与节点优选",
-                    modifier = Modifier.padding(start = 15.dp, end = 15.dp, top = 15.dp),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ProtoTextPrimary
-                )
-                Text(
-                    "开始记录后切到播放器；回到此处标记首帧、缓冲开始与结束（标记时间含切换应用耗时）。中断和 VPN 下行估算自动记录，不等同于 Netflix 自身统计；sing-box 估算还包含本应用其他流量。",
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    color = ProtoTextMuted
-                )
-                GlassDivider()
-                if (playbackCapture == null) {
-                    UtilityActionRow(
-                        title = "开始播放体验记录",
-                        subtitle = "连接后开始；不会自动切换正在使用的节点",
-                        enabled = vpnConnected,
-                        onClick = onStartPlaybackCapture
-                    )
-                } else {
-                    Text(
-                        "记录中：${playbackCapture.nodeName} · ${playbackCapture.elapsedMs / 1000} 秒",
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
-                        fontSize = 12.sp,
-                        color = ProtoTextPrimary
-                    )
-                    UtilityActionRow(
-                        title = if (playbackCapture.firstFrameMarked) "已标记首帧" else "标记出现首帧",
-                        enabled = !playbackCapture.firstFrameMarked,
-                        onClick = onMarkFirstFrame
-                    )
-                    UtilityActionRow(
-                        title = if (playbackCapture.buffering) "标记缓冲结束" else "标记缓冲开始",
-                        onClick = onTogglePlaybackBuffer
-                    )
-                    UtilityActionRow(title = "结束并保存记录", onClick = onFinishPlaybackCapture)
-                }
-                GlassDivider()
-                SettingToggleRow(
-                    title = "连接前优选播放节点",
-                    subtitle = "仅在手动发起连接时，从已测速节点中优选；默认关闭",
-                    checked = settings.autoPreferPlaybackNode,
-                    onCheckedChange = { enabled -> onUpdateSettings { it.copy(autoPreferPlaybackNode = enabled) } }
-                )
-                SettingToggleRow(
-                    title = "重连失败时尝试备用节点",
-                    subtitle = "需开启自动重连；失败后选择近期测通的备用节点，播放中可能中断",
-                    checked = settings.autoFallbackNode,
-                    onCheckedChange = { enabled ->
-                        if (enabled && !settings.autoReconnect) {
-                            onShowMessage("请先开启断线后自动重连")
-                        } else {
-                            onUpdateSettings { it.copy(autoFallbackNode = enabled) }
-                        }
-                    }
-                )
-                GlassDivider()
-                UtilityActionRow(
-                    title = if (isCheckingNetflix) "正在检查 Netflix 网站…" else "检查 Netflix 网站连通性",
-                    subtitle = "只测网站是否响应，不代表片库或影片播放权限",
-                    enabled = vpnConnected && !isCheckingNetflix,
-                    onClick = onCheckNetflixWebsite
-                )
-                if (netflixReachability != null && netflixReachability.nodeId == runtimeState.activeNodeId) {
-                    Text(
-                        netflixReachability.summary,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = ProtoTextSubtle
-                    )
-                }
-                if (netflixCheckError != null) {
-                    Text(
-                        "网站检查失败：$netflixCheckError",
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = Color(0xFFFCA5A5)
-                    )
-                }
-                GlassDivider()
-                UtilityActionRow(
-                    title = "按播放稳定性优选节点",
-                    subtitle = "综合近期带宽、延迟和已记录的缓冲；连接中只排序",
-                    onClick = onPreferBestPlaybackNode
-                )
-                playbackReports.take(3).forEachIndexed { index, report ->
-                    val averageMbps = if (report.durationMs > 0) {
-                        report.downlinkBytes * 8.0 / (report.durationMs / 1000.0) / 1_000_000.0
-                    } else 0.0
-                    Text(
-                        "${if (index == 0) "最近一次" else "历史 ${index + 1}"}：${report.nodeName} · " +
-                            "${report.durationMs / 60_000} 分钟 · 首帧 ${report.firstFrameMs?.let { "${it / 1000.0} 秒" } ?: "未标记"} · " +
-                            "缓冲 ${report.bufferCount} 次 / ${report.bufferDurationMs / 1000} 秒 · " +
-                            "连接中断 ${report.interruptions} 次 / ${report.interruptionDurationMs / 1000} 秒 · " +
-                            "平均 VPN 下行估算 ${String.format(Locale.US, "%.1f", averageMbps)} Mbps",
-                        modifier = Modifier.padding(start = 15.dp, end = 15.dp, bottom = 15.dp),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = ProtoTextMuted
-                    )
                 }
             }
         }
