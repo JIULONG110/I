@@ -2,6 +2,7 @@ package com.iproxy.app.data.repository
 
 import android.content.Context
 import com.iproxy.app.core.util.DnsVerdict
+import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
@@ -230,17 +231,21 @@ class AppRepositoryLeakCheckTest {
     @Test
     fun `备用GeoIP与纯IP解析器兼容ipwho与ipsb格式`() {
         val ipWho = AppRepository.parseIpWhoIsGeoInfo(
-            """{"ip":"203.0.113.8","success":true,"country":"Japan","region":"Tokyo","city":"Tokyo","connection":{"asn":24940,"isp":"Example ISP"}}"""
+            """{"ip":"203.0.113.8","success":true,"country":"Japan","country_code":"JP","region":"Tokyo","city":"Tokyo","timezone":{"id":"Asia/Tokyo"},"connection":{"asn":24940,"isp":"Example ISP"}}"""
         )
         assertEquals("203.0.113.8", ipWho?.publicIp)
         assertEquals("Japan", ipWho?.country)
+        assertEquals("JP", ipWho?.countryCode)
+        assertEquals("Asia/Tokyo", ipWho?.timezone)
         assertEquals("AS24940", ipWho?.asn)
         assertEquals("Example ISP", ipWho?.isp)
 
         val ipSb = AppRepository.parseIpSbGeoInfo(
-            """{"ip":"203.0.113.9","country":"Singapore","region":"Singapore","city":"Singapore","organization":"Cloud Co","asn":13335}"""
+            """{"ip":"203.0.113.9","country":"Singapore","country_code":"SG","region":"Singapore","city":"Singapore","timezone":"Asia/Singapore","organization":"Cloud Co","asn":13335}"""
         )
         assertEquals("203.0.113.9", ipSb?.publicIp)
+        assertEquals("SG", ipSb?.countryCode)
+        assertEquals("Asia/Singapore", ipSb?.timezone)
         assertEquals("AS13335", ipSb?.asn)
         assertEquals("Cloud Co", ipSb?.isp)
 
@@ -308,13 +313,145 @@ class AppRepositoryLeakCheckTest {
         }
     }
 
+    @Test
+    fun `主出口在香港但AI专属出口在韩国时独立实测ai-proxy不触发港澳熔断且记录韩国基线IP`() = runBlocking {
+        val hkMain = ServerNode(
+            id = "hk-main",
+            name = "香港高速",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.10",
+            port = 443
+        )
+        val krAi = ServerNode(
+            id = "kr-y01",
+            name = "韩国Y01",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.88",
+            port = 443
+        )
+        val settingsState = MutableStateFlow(
+            AppSettings(
+                socksPort = socks.port,
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                aiShieldEnabled = true,
+                aiDedicatedNodeId = "kr-y01",
+                aiHardFailClosed = true
+            )
+        )
+        val storage = mockk<AppStorage>()
+        every { storage.readSettingsSnapshotSync() } answers { settingsState.value }
+        every { storage.nodesFlow } returns MutableStateFlow(listOf(hkMain, krAi))
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow("hk-main")
+        every { storage.settingsFlow } returns settingsState
+        coEvery { storage.updateSettings(any()) } coAnswers {
+            val transform = firstArg<(AppSettings) -> AppSettings>()
+            settingsState.value = transform(settingsState.value).sanitized()
+        }
+
+        val hkServer = fakeIpApiWithGeo(
+            ip = "203.0.113.10",
+            country = "Hong Kong",
+            countryCode = "HK",
+            region = "Hong Kong",
+            city = "Hong Kong",
+            timezone = "Asia/Hong_Kong"
+        )
+        val krServer = fakeIpApiWithGeo(
+            ip = "203.0.113.88",
+            country = "South Korea",
+            countryCode = "KR",
+            region = "Seoul",
+            city = "Seoul",
+            timezone = "Asia/Seoul"
+        )
+        val aiSocks = Socks5Stub()
+        val repo = AppRepository(mockk<Context>(relaxed = true), storage)
+        try {
+            val result = repo.runLeakCheck(
+                ipApiUrl = directUrl(hkServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                dnsSocksPort = socks.port,
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = dns.port,
+                aiSocksPort = aiSocks.port,
+                aiIpApiUrl = directUrl(krServer)
+            )
+            assertTrue(result.isSuccess, "自检应成功: ${result.exceptionOrNull()}")
+            val check = result.getOrThrow()
+            assertEquals("Hong Kong", check.country)
+            assertEquals("Asia/Hong_Kong", check.exitTimezone)
+            assertTrue(check.aiExitMeasured)
+            assertEquals("韩国Y01", check.aiExitNodeName)
+            assertEquals("203.0.113.88", check.aiPublicIp)
+            assertEquals("South Korea", check.aiCountry)
+            assertEquals("KR", check.aiCountryCode)
+            assertEquals("Seoul", check.aiCity)
+            assertEquals("Asia/Seoul", check.aiTimezone)
+            assertEquals(IpPurity.RESIDENTIAL, check.aiIpPurity)
+
+            // 关键：主节点在香港不得触发 AI 熔断，且基线记录为韩国 AI 出口 IP
+            assertEquals(false, settingsState.value.aiCircuitTripped)
+            assertEquals("203.0.113.88", settingsState.value.aiPinnedExitIp)
+
+            // AI 专属出口发生漂移或切到澳门等禁用地区时，应以 ai-proxy 实测结果触发熔断
+            val moAiServer = fakeIpApiWithGeo(
+                ip = "203.0.113.99",
+                country = "Macao",
+                countryCode = "MO",
+                region = "Macao",
+                city = "Macao",
+                timezone = "Asia/Macau"
+            )
+            try {
+                val trippedCheck = repo.runLeakCheck(
+                    ipApiUrl = directUrl(hkServer),
+                    directIpApiUrl = directUrl(directServer),
+                    socksPort = socks.port,
+                    dnsSocksPort = socks.port,
+                    dnsResolverHost = "127.0.0.1",
+                    dnsResolverPort = dns.port,
+                    aiSocksPort = aiSocks.port,
+                    aiIpApiUrl = directUrl(moAiServer)
+                )
+                assertTrue(trippedCheck.isSuccess)
+                assertEquals(true, settingsState.value.aiCircuitTripped)
+                assertTrue(settingsState.value.aiCircuitTrippedReason.contains("受限地区"))
+            } finally {
+                moAiServer.stop(0)
+            }
+        } finally {
+            hkServer.stop(0)
+            krServer.stop(0)
+            aiSocks.stop()
+        }
+    }
+
     /** 返回写死 IP 的假 ip-api：只认 status=success，其余字段填固定值。 */
-    private fun fakeIpApi(ip: String): HttpServer {
+    private fun fakeIpApi(ip: String): HttpServer =
+        fakeIpApiWithGeo(
+            ip = ip,
+            country = "United States",
+            countryCode = "US",
+            region = "California",
+            city = "Los Angeles",
+            timezone = "America/Los_Angeles"
+        )
+
+    private fun fakeIpApiWithGeo(
+        ip: String,
+        country: String,
+        countryCode: String,
+        region: String,
+        city: String,
+        timezone: String
+    ): HttpServer {
         return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { ex ->
                 val body = (
-                    """{"status":"success","country":"United States","regionName":"California",""" +
-                        """"city":"Los Angeles","isp":"Test ISP","org":"Test ISP","as":"AS12345 Test","query":"$ip","hosting":false,"proxy":false}"""
+                    """{"status":"success","country":"$country","countryCode":"$countryCode","regionName":"$region",""" +
+                        """"city":"$city","timezone":"$timezone","isp":"Test ISP","org":"Test ISP","as":"AS12345 Test","query":"$ip","hosting":false,"proxy":false}"""
                     ).toByteArray()
                 ex.responseHeaders.set("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, body.size.toLong())

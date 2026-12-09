@@ -40,6 +40,23 @@ object XrayConfigGenerator {
      */
     fun dnsProbeSocksPort(settings: AppSettings): Int = DnsLeakCheck.probeSocksPort(settings)
 
+    /**
+     * AI 专属出口探测专用 SOCKS 入站端口：从 `socksPort + 3` 开始顺延，
+     * 避开 `socksPort`、`httpPort` 与 `dnsProbeSocksPort(settings)`，限制在 1024..65535。
+     */
+    fun aiProbeSocksPort(settings: AppSettings): Int {
+        val dnsPort = dnsProbeSocksPort(settings)
+        val candidate = settings.socksPort + 3
+        var port = if (candidate in 1024..65535) candidate else 1024
+        repeat(65535 - 1024 + 1) {
+            if (port != settings.socksPort && port != settings.httpPort && port != dnsPort) {
+                return port
+            }
+            port = if (port >= 65535) 1024 else port + 1
+        }
+        return 10811
+    }
+
     /** TCP 系代理协议：TCP Fast Open 只对这类出站的 TCP 拨号生效。 */
     private val TCP_STREAM_PROTOCOLS = setOf(
         ProtocolType.VLESS,
@@ -89,7 +106,7 @@ object XrayConfigGenerator {
         root.add("policy", buildStatsPolicy())
 
         // 3. 入站监听（本地 SOCKS5 供 hev-socks5-tunnel 使用 + 本地 HTTP 代理）
-        root.add("inbounds", buildInbounds(settings))
+        root.add("inbounds", buildInbounds(settings, hasAiOutbound = plan.hasAiOutbound))
 
         // 4. 出站节点（proxy / proxy-* + chain-* + direct + block + dns-out）
         val outbounds = JsonArray()
@@ -823,7 +840,7 @@ object XrayConfigGenerator {
         return result
     }
 
-    private fun buildInbounds(settings: AppSettings): JsonArray {
+    private fun buildInbounds(settings: AppSettings, hasAiOutbound: Boolean = false): JsonArray {
         val listenHost = if (settings.allowLanShare) "0.0.0.0" else "127.0.0.1"
         val destOverride = JsonArray().apply {
             add("http")
@@ -862,13 +879,23 @@ object XrayConfigGenerator {
                 })
                 add("sniffing", sniffing.deepCopy())
             })
+            // AI 专属出口自检入站：强制仅监听 127.0.0.1，独立探测 ai-proxy 真实出口。
+            if (hasAiOutbound) {
+                add(buildAiProbeInbound(settings))
+            }
         }
     }
 
-    private fun buildDnsProbeInbound(settings: AppSettings): JsonObject = JsonObject().apply {
-        addProperty("tag", "socks-dns")
+    private fun buildDnsProbeInbound(settings: AppSettings): JsonObject =
+        buildLoopbackSocksInbound(tag = "socks-dns", port = dnsProbeSocksPort(settings))
+
+    private fun buildAiProbeInbound(settings: AppSettings): JsonObject =
+        buildLoopbackSocksInbound(tag = "socks-ai-probe", port = aiProbeSocksPort(settings))
+
+    private fun buildLoopbackSocksInbound(tag: String, port: Int): JsonObject = JsonObject().apply {
+        addProperty("tag", tag)
         addProperty("listen", "127.0.0.1")
-        addProperty("port", dnsProbeSocksPort(settings))
+        addProperty("port", port)
         addProperty("protocol", "socks")
         add("settings", JsonObject().apply {
             addProperty("auth", "noauth")
@@ -1394,6 +1421,14 @@ object XrayConfigGenerator {
         val balancerTag = plan.balancerTag
 
         if (settings.routingMode != RoutingMode.DIRECT) {
+            if (settings.aiShieldEnabled && plan.hasAiOutbound) {
+                // 最高优先级路由：确保即使处于硬熔断状态，连接自检仍能探测真实 ai-proxy 出口以供核实并解除熔断
+                rules.add(JsonObject().apply {
+                    addProperty("type", "field")
+                    add("inboundTag", JsonArray().apply { add("socks-ai-probe") })
+                    addProperty("outboundTag", "ai-proxy")
+                })
+            }
             // 接管来自 socks 入站的 DNS 请求交由内置 DNS 模块分流/FakeDNS 处理
             rules.add(JsonObject().apply {
                 addProperty("type", "field")

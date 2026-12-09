@@ -36,11 +36,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +91,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /**
  * 设置页：全面采用 3D 蓝色实体玻璃材质与持续流动蓝色星链粒子，开启/关闭状态均有动效且一目了然。
@@ -113,7 +119,18 @@ fun SettingsScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    var envRefreshTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                envRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var remoteDns by remember(settings.remoteDns) { mutableStateOf(settings.remoteDns) }
     var directDns by remember(settings.directDns) { mutableStateOf(settings.directDns) }
     var socksPortStr by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
@@ -598,6 +615,10 @@ fun SettingsScreen(
                         value = listOf(leakCheckResult.country, leakCheckResult.region, leakCheckResult.city)
                             .filter { it.isNotBlank() }.joinToString(" ")
                     )
+                    if (leakCheckResult.exitTimezone.isNotBlank()) {
+                        GlassDivider()
+                        LeakCheckRow(label = "出口时区", value = leakCheckResult.exitTimezone)
+                    }
                     GlassDivider()
                     LeakCheckRow(label = "运营商", value = leakCheckResult.isp)
                     GlassDivider()
@@ -652,13 +673,88 @@ fun SettingsScreen(
                             color = ProtoTextSubtle
                         )
                     }
+                    if (leakCheckResult.aiExitMeasured) {
+                        val aiNodeLabel = leakCheckResult.aiExitNodeName
+                            .ifBlank { selectedAiNode?.name ?: "AI 专属出口" }
+                        val aiLocation = listOf(
+                            leakCheckResult.aiCountry,
+                            leakCheckResult.aiRegion,
+                            leakCheckResult.aiCity
+                        ).filter { it.isNotBlank() }.distinct().joinToString(" ")
+                        val (aiPurityText, aiPurityColor) = when (leakCheckResult.aiIpPurity) {
+                            IpPurity.RESIDENTIAL -> "住宅 IP" to Color(0xFF4ADE80)
+                            IpPurity.DATACENTER -> "机房 IP" to Color(0xFFFBBF24)
+                            IpPurity.UNKNOWN -> "未测出" to Color(0xFFFBBF24)
+                        }
+                        val aiTrustScore = leakCheckResult.aiIpTrustScore
+
+                        GlassDivider()
+                        Text(
+                            text = "AI 专属出口实测",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF79D1FF)
+                        )
+                        LeakCheckRow(label = "AI 专属节点", value = aiNodeLabel)
+                        GlassDivider()
+                        LeakCheckRow(label = "AI 出口 IP", value = leakCheckResult.aiPublicIp)
+                        GlassDivider()
+                        LeakCheckRow(label = "AI 出口地区", value = aiLocation)
+                        GlassDivider()
+                        LeakCheckRow(label = "AI 运营商", value = leakCheckResult.aiIsp)
+                        if (leakCheckResult.aiAsn.isNotBlank()) {
+                            GlassDivider()
+                            LeakCheckRow(label = "AI ASN", value = leakCheckResult.aiAsn)
+                        }
+                        GlassDivider()
+                        LeakCheckRow(label = "AI 出口时区", value = leakCheckResult.aiTimezone)
+                        GlassDivider()
+                        Text(
+                            text = if (aiTrustScore != null) "$aiPurityText $aiTrustScore" else aiPurityText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = aiPurityColor
+                        )
+                        if (leakCheckResult.aiIpPurityReason.isNotBlank()) {
+                            Text(
+                                text = leakCheckResult.aiIpPurityReason,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = ProtoTextSubtle
+                            )
+                        }
+                    }
+                    val useAiExit = leakCheckResult.aiExitMeasured
+                    val aiTargetCountry = if (useAiExit) {
+                        leakCheckResult.aiCountry.ifBlank { leakCheckResult.aiCountryCode }
+                    } else {
+                        leakCheckResult.country.ifBlank { leakCheckResult.countryCode }
+                    }
+                    val aiTargetTimezone = if (useAiExit) {
+                        leakCheckResult.aiTimezone
+                    } else {
+                        leakCheckResult.exitTimezone
+                    }
+                    val aiTargetNodeLabel = if (useAiExit) {
+                        leakCheckResult.aiExitNodeName.ifBlank { selectedAiNode?.name ?: "AI 专属节点" }
+                    } else {
+                        targetName
+                    }
+                    val effectiveAiLeakVerdict = if (useAiExit &&
+                        leakCheckResult.directIp.isNotBlank() &&
+                        leakCheckResult.aiPublicIp == leakCheckResult.directIp
+                    ) {
+                        LeakVerdict.LEAK_DETECTED
+                    } else {
+                        leakCheckResult.verdict
+                    }
                     val aiRisk = remember(leakCheckResult) {
                         AiShieldPolicy.evaluateExitRisk(
-                            country = leakCheckResult.country,
-                            ipPurity = leakCheckResult.ipPurity,
-                            ipTrustScore = leakCheckResult.ipTrustScore,
+                            country = aiTargetCountry,
+                            ipPurity = if (useAiExit) leakCheckResult.aiIpPurity else leakCheckResult.ipPurity,
+                            ipTrustScore = if (useAiExit) leakCheckResult.aiIpTrustScore else leakCheckResult.ipTrustScore,
                             dnsVerdict = leakCheckResult.dnsVerdict,
-                            leakVerdict = leakCheckResult.verdict
+                            leakVerdict = effectiveAiLeakVerdict
                         )
                     }
                     val aiRiskColor = when (aiRisk.level) {
@@ -667,13 +763,33 @@ fun SettingsScreen(
                         AiRiskLevel.HIGH_RISK -> Color(0xFFF87171)
                         AiRiskLevel.UNKNOWN -> Color(0xFFFBBF24)
                     }
-                    val envWarning = remember { AiShieldPolicy.inspectDeviceEnvironment() }
+                    val alignmentPlan = remember(leakCheckResult, envRefreshTick) {
+                        AiShieldPolicy.buildAlignmentPlan(
+                            country = aiTargetCountry,
+                            exitTimezone = aiTargetTimezone,
+                            currentLocale = Locale.getDefault(),
+                            currentTimeZone = TimeZone.getDefault()
+                        )
+                    }
+                    val envWarning = remember(envRefreshTick) {
+                        AiShieldPolicy.inspectDeviceEnvironment()
+                    }
                     GlassDivider()
                     Text(
                         text = "AI 风控评估 · ${aiRisk.title}",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = aiRiskColor
+                    )
+                    Text(
+                        text = if (useAiExit) {
+                            "评估对象：AI 专属出口「$aiTargetNodeLabel」"
+                        } else {
+                            "评估对象：当前主出口「$aiTargetNodeLabel」"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFBFF5FF)
                     )
                     Text(
                         text = aiRisk.reason,
@@ -687,15 +803,107 @@ fun SettingsScreen(
                         lineHeight = 16.sp,
                         color = ProtoTextMuted
                     )
-                    if (selectedAiNode != null && selectedAiNode.id != leakCheckResult.testedNodeId) {
+                    if (alignmentPlan != null && (alignmentPlan.needsTimeZoneFix || alignmentPlan.needsLocaleFix)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x1E4BE8FF))
+                                .border(1.dp, Color(0x664BE8FF), RoundedCornerShape(16.dp))
+                                .padding(12.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "AI 出口时区与地区一键对齐",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF79D1FF)
+                                )
+                                Text(
+                                    text = "当前本机时区：${alignmentPlan.currentTimeZoneId} (${alignmentPlan.currentUtcOffset})",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = ProtoTextPrimary
+                                )
+                                Text(
+                                    text = "目标节点时区：${alignmentPlan.targetCityLabel} · ${alignmentPlan.targetTimeZoneId} (${alignmentPlan.targetUtcOffset})（相差 ${alignmentPlan.offsetDiffHours} 小时）",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = Color(0xFF4ADE80)
+                                )
+                                Text(
+                                    text = "建议系统语言/地区：${alignmentPlan.recommendedLocaleLabel}",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = ProtoTextSubtle
+                                )
+                                GlassSecondaryButton(
+                                    onClick = {
+                                        onCopyText(
+                                            alignmentPlan.targetCityLabel,
+                                            "已复制「${alignmentPlan.targetCityLabel}」，请关闭自动时区后直接搜索选择 (${alignmentPlan.targetUtcOffset})"
+                                        )
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(AndroidSettings.ACTION_DATE_SETTINGS).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                            )
+                                        }.onFailure {
+                                            onShowMessage("无法打开系统日期与时区设置，请手动搜索选择「${alignmentPlan.targetCityLabel}」")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "复制「${alignmentPlan.targetCityLabel}」并去改时区",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                GlassGhostButton(
+                                    onClick = {
+                                        onShowMessage("建议切换为：${alignmentPlan.recommendedLocaleLabel}")
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(AndroidSettings.ACTION_LOCALE_SETTINGS).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                            )
+                                        }.onFailure {
+                                            onShowMessage("无法打开系统语言设置，请手动前往切换（建议：${alignmentPlan.recommendedLocaleLabel}）")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "一键去改系统语言/地区",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = "Android 非 Root 禁止应用静默改系统时区，已为你自动复制目标城市并直达设置页，直接搜索点选即可。",
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = ProtoTextMuted
+                                )
+                            }
+                        }
+                    }
+                    if (!useAiExit && selectedAiNode != null && selectedAiNode.id != leakCheckResult.testedNodeId) {
                         Text(
-                            text = "提示：上方测得的是当前主出口；AI 域名当前固定通过专属节点「${selectedAiNode.name}」分流。",
+                            text = if (settings.proxyCore == ProxyCore.SING_BOX) {
+                                "提示：当前为 sing-box 内核，暂不支持独立实测 AI 专属节点「${selectedAiNode.name}」。"
+                            } else {
+                                "提示：上方测得的是当前主出口；AI 域名当前固定通过专属节点「${selectedAiNode.name}」分流，可重新检测验证专属出口。"
+                            },
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = Color(0xFF79D1FF)
                         )
                     }
-                    if (!envWarning.isNullOrBlank()) {
+                    if (!envWarning.isNullOrBlank() &&
+                        (alignmentPlan == null || (!alignmentPlan.needsTimeZoneFix && !alignmentPlan.needsLocaleFix))
+                    ) {
                         Text(
                             text = envWarning,
                             fontSize = 11.sp,

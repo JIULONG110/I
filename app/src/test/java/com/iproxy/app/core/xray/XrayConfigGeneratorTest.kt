@@ -635,5 +635,88 @@ class XrayConfigGeneratorTest {
             )
         ).asJsonObject
         assertFalse(invalidRoot.getAsJsonArray("outbounds").any { it.asJsonObject.get("tag").asString == "ai-proxy" })
+        assertFalse(invalidRoot.getAsJsonArray("inbounds").any { it.asJsonObject.get("tag").asString == "socks-ai-probe" })
+    }
+
+    @Test
+    fun `aiProbeSocksPort skips socksPort httpPort and dnsProbeSocksPort within 1024_65535`() {
+        val defaultSettings = AppSettings(socksPort = 10808, httpPort = 10809)
+        assertEquals(10811, XrayConfigGenerator.aiProbeSocksPort(defaultSettings))
+
+        // httpPort 占用 +3 时应自动顺延
+        assertEquals(
+            10812,
+            XrayConfigGenerator.aiProbeSocksPort(AppSettings(socksPort = 10808, httpPort = 10811))
+        )
+
+        // 接近 65535 时回绕到 1024 并避开已有端口
+        val edgeSettings = AppSettings(socksPort = 65534, httpPort = 65535)
+        val dnsPort = XrayConfigGenerator.dnsProbeSocksPort(edgeSettings)
+        val aiPort = XrayConfigGenerator.aiProbeSocksPort(edgeSettings)
+        assertTrue(aiPort in 1024..65535)
+        assertTrue(aiPort != edgeSettings.socksPort && aiPort != edgeSettings.httpPort && aiPort != dnsPort)
+    }
+
+    @Test
+    fun `socks-ai-probe inbound routes directly to ai-proxy at top priority even when circuit tripped`() {
+        val hkMain = ServerNode(
+            id = "hk-main",
+            name = "香港节点",
+            protocol = ProtocolType.VLESS,
+            server = "hk.example.com",
+            port = 443,
+            passwordOrUuid = "uuid-hk"
+        )
+        val krAi = ServerNode(
+            id = "kr-y01",
+            name = "韩国Y01",
+            protocol = ProtocolType.VLESS,
+            server = "kr.example.com",
+            port = 443,
+            passwordOrUuid = "uuid-kr"
+        )
+        val allNodes = listOf(hkMain, krAi)
+        val trippedSettings = AppSettings(
+            routingMode = RoutingMode.RULE_BYPASS_CN,
+            socksPort = 10808,
+            httpPort = 10809,
+            aiShieldEnabled = true,
+            aiDedicatedNodeId = "kr-y01",
+            aiHardFailClosed = true,
+            aiCircuitTripped = true
+        )
+
+        val root = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(hkMain, trippedSettings, emptyMap(), allNodes)
+        ).asJsonObject
+
+        val inbounds = root.getAsJsonArray("inbounds").associateBy { it.asJsonObject.get("tag").asString }
+        val aiProbeInbound = inbounds["socks-ai-probe"]?.asJsonObject
+        assertNotNull(aiProbeInbound, "启用 AI 专属出口时应生成 socks-ai-probe 入站")
+        assertEquals("127.0.0.1", aiProbeInbound!!.get("listen").asString)
+        assertEquals(XrayConfigGenerator.aiProbeSocksPort(trippedSettings), aiProbeInbound.get("port").asInt)
+        assertEquals("socks", aiProbeInbound.get("protocol").asString)
+        assertEquals("noauth", aiProbeInbound.getAsJsonObject("settings").get("auth").asString)
+        assertTrue(aiProbeInbound.getAsJsonObject("settings").get("udp").asBoolean)
+
+        val rules = root.getAsJsonObject("routing").getAsJsonArray("rules")
+        val firstRule = rules[0].asJsonObject
+        assertEquals(
+            listOf("socks-ai-probe"),
+            firstRule.getAsJsonArray("inboundTag").map { it.asString },
+            "socks-ai-probe 规则必须排在 routing.rules 最前面，优先于硬熔断规则"
+        )
+        assertEquals("ai-proxy", firstRule.get("outboundTag").asString)
+
+        // DIRECT 模式下不得生成 ai-proxy 与 socks-ai-probe
+        val directRoot = JsonParser.parseString(
+            XrayConfigGenerator.generateConfig(
+                hkMain,
+                trippedSettings.copy(routingMode = RoutingMode.DIRECT),
+                emptyMap(),
+                allNodes
+            )
+        ).asJsonObject
+        assertFalse(directRoot.getAsJsonArray("inbounds").any { it.asJsonObject.get("tag").asString == "socks-ai-probe" })
     }
 }

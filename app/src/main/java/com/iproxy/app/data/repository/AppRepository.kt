@@ -16,6 +16,7 @@ import com.iproxy.app.core.util.FormatUtils
 import com.iproxy.app.core.util.HttpSecurity
 import com.iproxy.app.core.util.HttpSecurity.hardenHttpsRedirects
 import com.iproxy.app.core.util.IpPurity
+import com.iproxy.app.core.util.IpPurityResult
 import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.core.util.LeakVerdictResult
 import com.iproxy.app.core.xray.XrayConfigGenerator
@@ -118,7 +119,22 @@ data class LeakCheckResult(
     val testedNodeName: String = "",
     val routingMode: RoutingMode = RoutingMode.RULE_BYPASS_CN,
     val dnsModuleSummary: String = "",
-    val dnsModuleResolved: Boolean = false
+    val dnsModuleResolved: Boolean = false,
+    val countryCode: String = "",
+    val exitTimezone: String = "",
+    val aiExitMeasured: Boolean = false,
+    val aiExitNodeName: String = "",
+    val aiPublicIp: String = "",
+    val aiCountry: String = "",
+    val aiCountryCode: String = "",
+    val aiRegion: String = "",
+    val aiCity: String = "",
+    val aiIsp: String = "",
+    val aiAsn: String = "",
+    val aiTimezone: String = "",
+    val aiIpPurity: IpPurity = IpPurity.UNKNOWN,
+    val aiIpPurityReason: String = "",
+    val aiIpTrustScore: Int? = null
 )
 
 /**
@@ -1045,8 +1061,32 @@ class AppRepository(
         }.getOrNull()
     }
 
+    private data class AiProbeSnapshot(
+        val geo: ExitGeoInfo,
+        val purity: IpPurityResult,
+        val trustScore: Int?
+    )
+
+    private fun buildSocksHttpClient(
+        socksHost: String,
+        socksPort: Int,
+        timeoutSeconds: Long
+    ): OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, socksPort)))
+        .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        .hardenHttpsRedirects()
+        .build()
+
+    private fun effectiveRiskCountry(geo: ExitGeoInfo): String = when {
+        AiShieldPolicy.isUnsupportedRegion(geo.countryCode) -> geo.countryCode
+        geo.country.isNotBlank() -> geo.country
+        else -> geo.countryCode
+    }
+
     /**
-     * 一键泄漏自检：结构化并发检测直连基线、代理出口、真实 DNS 出口以及主 DNS 模块（dns-out / FakeDNS）。
+     * 一键泄漏自检：结构化并发检测直连基线、代理出口、真实 DNS 出口、主 DNS 模块，
+     * 并在启用 Xray AI 专属固定出口时通过 `socks-ai-probe` 独立实测 `ai-proxy` 出口。
      *
      * @param ipApiUrl 出口查询地址（默认生产地址）；测试时指向本地假服务器
      * @param directIpApiUrl 直连基线查询地址（默认与 ipApiUrl 相同）；测试时指向另一个本地假服务器
@@ -1056,6 +1096,8 @@ class AppRepository(
      *   测试时指向本地 SOCKS 桩的端口
      * @param dnsResolverHost DNS 探测用的解析服务器（默认 1.1.1.1）；测试时指向本地假 DNS 服务器
      * @param dnsResolverPort DNS 探测用的端口（默认 53）；测试时指向本地假 DNS 服务器的端口
+     * @param aiSocksPort AI 专属出口探测端口（默认取 `XrayConfigGenerator.aiProbeSocksPort(settings)`）
+     * @param aiIpApiUrl AI 专属出口查询地址（默认同 `ipApiUrl`）；测试时可指向单独假服务器
      */
     suspend fun runLeakCheck(
         ipApiUrl: String = IP_API_URL,
@@ -1064,7 +1106,9 @@ class AppRepository(
         socksPort: Int? = null,
         dnsSocksPort: Int? = null,
         dnsResolverHost: String = DnsLeakCheck.CLOUDFLARE_DNS,
-        dnsResolverPort: Int = DnsLeakCheck.DNS_PORT
+        dnsResolverPort: Int = DnsLeakCheck.DNS_PORT,
+        aiSocksPort: Int? = null,
+        aiIpApiUrl: String = ipApiUrl
     ): Result<LeakCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val settings = storage.readSettingsSnapshotSync()
@@ -1074,21 +1118,31 @@ class AppRepository(
             val testedNode = currentNodes.firstOrNull { it.id == selectedId } ?: currentNodes.firstOrNull()
             val useDirectFallback = directIpApiUrl == IP_API_URL
             val useExitFallback = ipApiUrl == IP_API_URL
+            val useAiFallback = aiIpApiUrl == IP_API_URL
             val probeMainDnsModule = dnsSocksPort == null &&
                 dnsResolverHost == DnsLeakCheck.CLOUDFLARE_DNS &&
                 settings.routingMode != RoutingMode.DIRECT
+
+            val aiDedicatedId = settings.aiDedicatedNodeId.trim()
+            val aiNodeCandidate = if (aiDedicatedId.isNotEmpty()) {
+                currentNodes.firstOrNull { it.id == aiDedicatedId }
+            } else {
+                null
+            }
+            val aiDedicatedNode = aiNodeCandidate?.takeIf(AiShieldPolicy::isEligibleDedicatedNode)
+            val shouldProbeAiExit = settings.proxyCore == ProxyCore.XRAY &&
+                settings.aiShieldEnabled &&
+                aiDedicatedId.isNotEmpty() &&
+                settings.routingMode != RoutingMode.DIRECT &&
+                (aiNodeCandidate == null || aiDedicatedNode != null)
+            val aiProbePort = aiSocksPort ?: XrayConfigGenerator.aiProbeSocksPort(settings)
 
             val directClient = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
                 .hardenHttpsRedirects()
                 .build()
-            val proxiedClient = OkHttpClient.Builder()
-                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, port)))
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(6, TimeUnit.SECONDS)
-                .hardenHttpsRedirects()
-                .build()
+            val proxiedClient = buildSocksHttpClient(socksHost, port, 6L)
             val fastProxyClient = proxiedClient.newBuilder()
                 .connectTimeout(4, TimeUnit.SECONDS)
                 .readTimeout(4, TimeUnit.SECONDS)
@@ -1119,6 +1173,35 @@ class AppRepository(
                         null
                     }
                 }
+                val aiProbeDeferred = if (shouldProbeAiExit) {
+                    async {
+                        val aiClient = buildSocksHttpClient(socksHost, aiProbePort, 6L)
+                        val fastAiClient = aiClient.newBuilder()
+                            .connectTimeout(4, TimeUnit.SECONDS)
+                            .readTimeout(4, TimeUnit.SECONDS)
+                            .build()
+                        runCatching {
+                            val aiGeo = fetchExitGeoInfo(
+                                client = aiClient,
+                                primaryUrl = aiIpApiUrl,
+                                useFallbacks = useAiFallback,
+                                socksHost = socksHost,
+                                socksPort = aiProbePort
+                            )
+                            val aiPurity = IpPurity.decide(aiGeo.hosting, aiGeo.proxy)
+                            val aiTrustScore = fetchTrustScore(aiGeo.publicIp, fastAiClient)
+                            AiProbeSnapshot(
+                                geo = aiGeo,
+                                purity = aiPurity,
+                                trustScore = aiTrustScore
+                            )
+                        }.onFailure { err ->
+                            CoreLogBuffer.w("LeakCheck", "AI 专属出口探测失败: ${err.message ?: err.javaClass.simpleName}")
+                        }.getOrNull()
+                    }
+                } else {
+                    null
+                }
 
                 val exitGeo = try {
                     fetchExitGeoInfo(
@@ -1131,6 +1214,7 @@ class AppRepository(
                 } catch (err: SocksTunnelUnreachableException) {
                     realDnsDeferred.cancel()
                     dnsModuleDeferred.cancel()
+                    aiProbeDeferred?.cancel()
                     val directIp = directIpDeferred.await()
                     return@coroutineScope LeakCheckResult(
                         publicIp = "",
@@ -1156,6 +1240,7 @@ class AppRepository(
                     directIpDeferred.cancel()
                     realDnsDeferred.cancel()
                     dnsModuleDeferred.cancel()
+                    aiProbeDeferred?.cancel()
                     throw err
                 }
 
@@ -1167,6 +1252,8 @@ class AppRepository(
                 val dnsModuleResolved = dnsModule?.status in
                     setOf(DnsLeakCheck.DnsModuleStatus.OK, DnsLeakCheck.DnsModuleStatus.FAKEDNS_ACTIVE)
                 val trustScore = trustScoreDeferred.await()
+                val measuredAi = aiProbeDeferred?.await()?.takeIf { it.geo.publicIp.isNotBlank() }
+                val aiExitMeasured = measuredAi != null
 
                 val isDirectMode = settings.routingMode == RoutingMode.DIRECT
                 val remoteDnsRisk = if (isDirectMode) null else DnsLeakCheck.assessRemoteDnsRisk(settings.remoteDns)
@@ -1216,18 +1303,27 @@ class AppRepository(
                     remoteDnsRisk = remoteDnsRisk
                 )
 
-                val hasActiveSeparateAiNode = settings.routingMode != RoutingMode.DIRECT &&
+                val hasActiveSeparateAiNode = aiDedicatedNode != null &&
+                    settings.routingMode != RoutingMode.DIRECT &&
                     settings.aiShieldEnabled &&
-                    settings.aiDedicatedNodeId.isNotBlank() &&
-                    settings.aiDedicatedNodeId != testedNode?.id &&
-                    currentNodes.firstOrNull { it.id == settings.aiDedicatedNodeId }
-                        ?.let(AiShieldPolicy::isEligibleDedicatedNode) == true
+                    aiDedicatedNode.id != testedNode?.id
+
+                val riskCountry = if (measuredAi != null) {
+                    effectiveRiskCountry(measuredAi.geo)
+                } else {
+                    effectiveRiskCountry(exitGeo)
+                }
+                val riskIp = if (measuredAi != null) {
+                    measuredAi.geo.publicIp
+                } else {
+                    exitGeo.publicIp
+                }
 
                 if (!isDirectMode &&
                     settings.aiShieldEnabled &&
                     settings.aiHardFailClosed &&
-                    exitGeo.publicIp.isNotBlank() &&
-                    !hasActiveSeparateAiNode
+                    riskIp.isNotBlank() &&
+                    (aiExitMeasured || !hasActiveSeparateAiNode)
                 ) {
                     var shouldReapplyForTrip = false
                     storage.updateSettings { cur ->
@@ -1235,8 +1331,8 @@ class AppRepository(
                             return@updateSettings cur
                         }
                         val tripReason = AiShieldPolicy.evaluateCircuitTripReason(
-                            country = exitGeo.country,
-                            currentExitIp = exitGeo.publicIp,
+                            country = riskCountry,
+                            currentExitIp = riskIp,
                             pinnedExitIp = cur.aiPinnedExitIp
                         )
                         when {
@@ -1252,7 +1348,7 @@ class AppRepository(
                                 }
                             }
                             cur.aiPinnedExitIp.isBlank() -> {
-                                cur.copy(aiPinnedExitIp = exitGeo.publicIp.trim())
+                                cur.copy(aiPinnedExitIp = riskIp.trim())
                             }
                             else -> cur
                         }
@@ -1290,7 +1386,22 @@ class AppRepository(
                     testedNodeName = testedNode?.name.orEmpty(),
                     routingMode = settings.routingMode,
                     dnsModuleSummary = dnsPathSummary,
-                    dnsModuleResolved = dnsModuleResolved
+                    dnsModuleResolved = dnsModuleResolved,
+                    countryCode = exitGeo.countryCode,
+                    exitTimezone = exitGeo.timezone,
+                    aiExitMeasured = aiExitMeasured,
+                    aiExitNodeName = if (measuredAi != null) aiDedicatedNode?.name.orEmpty() else "",
+                    aiPublicIp = measuredAi?.geo?.publicIp.orEmpty(),
+                    aiCountry = measuredAi?.geo?.country.orEmpty(),
+                    aiCountryCode = measuredAi?.geo?.countryCode.orEmpty(),
+                    aiRegion = measuredAi?.geo?.region.orEmpty(),
+                    aiCity = measuredAi?.geo?.city.orEmpty(),
+                    aiIsp = measuredAi?.geo?.isp.orEmpty(),
+                    aiAsn = measuredAi?.geo?.asn.orEmpty(),
+                    aiTimezone = measuredAi?.geo?.timezone.orEmpty(),
+                    aiIpPurity = measuredAi?.purity?.purity ?: IpPurity.UNKNOWN,
+                    aiIpPurityReason = measuredAi?.purity?.reason.orEmpty(),
+                    aiIpTrustScore = measuredAi?.trustScore
                 )
             }
         }.onFailure { err ->
@@ -1707,7 +1818,7 @@ class AppRepository(
         // ip-api.com 免费版只支持 HTTP（HTTPS 会返回 403），限流 45 次/分钟；
         // 一次自检固定发 2 次请求（直连基线 1 次 + 出口 1 次）。
         private const val IP_API_URL =
-            "http://ip-api.com/json/?fields=status,message,country,regionName,city,isp,org,as,query,hosting,proxy"
+            "http://ip-api.com/json/?fields=status,message,country,countryCode,regionName,city,timezone,isp,org,as,query,hosting,proxy"
         private const val GEO_REPO_PATH = "Loyalsoldier/v2ray-rules-dat"
         private const val GEO_DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
         private const val GEO_DOWNLOAD_RETRY_DELAY_MS = 1000L
@@ -1742,8 +1853,10 @@ class AppRepository(
         internal data class ExitGeoInfo(
             val publicIp: String,
             val country: String = "",
+            val countryCode: String = "",
             val region: String = "",
             val city: String = "",
+            val timezone: String = "",
             val isp: String = "",
             val asn: String = "",
             val hosting: Boolean? = null,
@@ -1771,8 +1884,10 @@ class AppRepository(
             return ExitGeoInfo(
                 publicIp = publicIp,
                 country = obj.optString("country"),
+                countryCode = obj.optString("countryCode"),
                 region = obj.optString("regionName"),
                 city = obj.optString("city"),
+                timezone = obj.optString("timezone"),
                 isp = obj.optString("isp"),
                 asn = obj.optString("as").substringBefore(" "),
                 hosting = obj.optBoolean("hosting"),
@@ -1789,11 +1904,20 @@ class AppRepository(
             val asnNum = conn?.optInt("asn")
             val asn = if (asnNum != null && asnNum > 0) "AS$asnNum" else ""
             val isp = conn?.optString("isp").orEmpty().ifBlank { conn?.optString("org").orEmpty() }
+            val tzElem = obj.get("timezone")
+            val timezone = when {
+                tzElem == null -> ""
+                tzElem.isJsonObject -> tzElem.asJsonObject.optString("id")
+                tzElem.isJsonPrimitive -> tzElem.asString
+                else -> ""
+            }
             return ExitGeoInfo(
                 publicIp = ip,
                 country = obj.optString("country"),
+                countryCode = obj.optString("country_code").ifBlank { obj.optString("countryCode") },
                 region = obj.optString("region"),
                 city = obj.optString("city"),
+                timezone = timezone,
                 isp = isp,
                 asn = asn,
                 hosting = null,
@@ -1811,8 +1935,10 @@ class AppRepository(
             return ExitGeoInfo(
                 publicIp = ip,
                 country = obj.optString("country"),
+                countryCode = obj.optString("country_code").ifBlank { obj.optString("countryCode") },
                 region = obj.optString("region"),
                 city = obj.optString("city"),
+                timezone = obj.optString("timezone"),
                 isp = isp,
                 asn = asn,
                 hosting = null,
