@@ -61,7 +61,6 @@ import com.iproxy.app.core.xray.RoutingRuleMatcher
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.LogEntry
 import com.iproxy.app.data.model.PerAppMode
-import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.repository.InstalledAppInfo
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
@@ -233,11 +232,7 @@ private fun RulesConfigTab(
     val scope = rememberCoroutineScope()
     val ruleMatcher = remember(context) { RoutingRuleMatcher(context) }
     val effectiveSettings = remember(settings, directRules, proxyRules, blockRules) {
-        if (settings.proxyCore == ProxyCore.SING_BOX) settings.copy(
-            customDirectRules = "",
-            customProxyRules = "",
-            customBlockRules = ""
-        ) else settings.copy(
+        settings.copy(
             customDirectRules = directRules,
             customProxyRules = proxyRules,
             customBlockRules = blockRules
@@ -246,8 +241,6 @@ private fun RulesConfigTab(
     val hasUnsavedDrafts = directRules != settings.customDirectRules ||
         proxyRules != settings.customProxyRules ||
         blockRules != settings.customBlockRules
-    val unsupportedSingBoxRules = settings.proxyCore == ProxyCore.SING_BOX &&
-        (directRules.isNotBlank() || proxyRules.isNotBlank() || blockRules.isNotBlank())
 
     var testInput by remember { mutableStateOf("") }
     var lastTestedInput by remember { mutableStateOf("") }
@@ -481,10 +474,6 @@ private fun RulesConfigTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("自定义规则（每行一个域名或 IP/CIDR）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProtoTextPrimary)
-                if (settings.proxyCore == ProxyCore.SING_BOX) {
-                    Text("sing-box 暂不支持自定义规则；切换到 Xray 后才能保存。",
-                        fontSize = 11.sp, color = Color(0xFFFFD180))
-                }
                 GlassTextField(
                     denseParticles = true,
                     value = proxyRules,
@@ -517,7 +506,6 @@ private fun RulesConfigTab(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassActionButton(
-                        enabled = !unsupportedSingBoxRules,
                         onClick = {
                             onUpdateSettings {
                                 it.copy(
@@ -564,7 +552,6 @@ private fun RulesConfigTab(
             },
             isTesting = isTestingRule,
             hasUnsavedDrafts = hasUnsavedDrafts,
-            draftsAppliedToTest = settings.proxyCore == ProxyCore.XRAY,
             result = testResult,
             error = testError
         )
@@ -582,7 +569,6 @@ private fun DomainRouteTesterCard(
     onRunTest: (String) -> Unit,
     isTesting: Boolean,
     hasUnsavedDrafts: Boolean,
-    draftsAppliedToTest: Boolean,
     result: RouteMatchResult?,
     error: String?
 ) {
@@ -656,11 +642,7 @@ private fun DomainRouteTesterCard(
 
             if (hasUnsavedDrafts) {
                 Text(
-                    text = if (draftsAppliedToTest) {
-                        "当前测试已纳入上方未保存的规则草稿，正式生效请点击「保存自定义规则」。"
-                    } else {
-                        "sing-box 不支持自定义规则，本次测试未纳入上方草稿。"
-                    },
+                    text = "当前测试已纳入上方未保存的规则草稿，正式生效请点击「保存自定义规则」。",
                     fontSize = 11.sp,
                     color = Color(0xFFFFD180)
                 )

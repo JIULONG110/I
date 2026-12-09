@@ -234,17 +234,10 @@ fun SettingsScreen(
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingToggleRow(
                 title = "sing-box 内核",
-                subtitle = "开启后用 sing-box；当前不支持 FakeDNS 与自定义分流规则，关闭时用 Xray",
+                subtitle = "开启后用 sing-box 原生 TUN 直通内核，已完整支持 AI 防封护盾、链式代理、FakeDNS 与自定义分流",
                 checked = settings.proxyCore == ProxyCore.SING_BOX,
                 onCheckedChange = { enabled ->
-                    if (enabled && (settings.enableFakeDns ||
-                            (settings.aiShieldEnabled && settings.aiDedicatedNodeId.isNotBlank()) ||
-                            settings.customDirectRules.isNotBlank() ||
-                            settings.customProxyRules.isNotBlank() || settings.customBlockRules.isNotBlank())) {
-                        onShowMessage("请先关闭 FakeDNS、清空自定义规则与 AI 专属固定出口，再切换 sing-box")
-                    } else {
-                        onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
-                    }
+                    onUpdateSettings { it.copy(proxyCore = if (enabled) ProxyCore.SING_BOX else ProxyCore.XRAY) }
                 }
             )
             SettingToggleRow(
@@ -285,14 +278,10 @@ fun SettingsScreen(
             )
             SettingToggleRow(
                 title = "FakeDNS 加速",
-                subtitle = if (settings.proxyCore == ProxyCore.SING_BOX) "当前 sing-box 内核不支持；请切换 Xray" else "减少 DNS 查询延迟，提升网页首包速度",
+                subtitle = "减少 DNS 查询延迟，提升网页首包速度",
                 checked = settings.enableFakeDns,
                 onCheckedChange = { enabled ->
-                    if (enabled && settings.proxyCore == ProxyCore.SING_BOX) {
-                        onShowMessage("FakeDNS 暂需 Xray 内核")
-                    } else {
-                        onUpdateSettings { it.copy(enableFakeDns = enabled) }
-                    }
+                    onUpdateSettings { it.copy(enableFakeDns = enabled) }
                 }
             )
             SettingToggleRow(
@@ -360,8 +349,6 @@ fun SettingsScreen(
 
         // 2.5 AI 防封护盾（Claude / ChatGPT / Gemini）
         val aiNodeSubtitle = when {
-            settings.proxyCore == ProxyCore.SING_BOX && settings.aiDedicatedNodeId.isNotBlank() ->
-                "当前为 sing-box 内核，暂不支持独立 AI 固定出口；请切回 Xray 内核"
             selectedAiNode != null ->
                 "已固定：${selectedAiNode.name}（${selectedAiNode.badgeText()}）"
             settings.aiDedicatedNodeId.isNotBlank() ->
@@ -445,12 +432,7 @@ fun SettingsScreen(
                 UtilityActionRow(
                     title = "AI 专属固定出口",
                     subtitle = aiNodeSubtitle,
-                    onClick = {
-                        if (settings.proxyCore == ProxyCore.SING_BOX) {
-                            onShowMessage("sing-box 内核暂不支持独立 AI 固定出口，请切回 Xray 内核")
-                        }
-                        showAiNodePickerDialog = true
-                    }
+                    onClick = { showAiNodePickerDialog = true }
                 )
 
                 SettingToggleRow(
@@ -904,11 +886,7 @@ fun SettingsScreen(
                     }
                     if (!useAiExit && selectedAiNode != null && selectedAiNode.id != leakCheckResult.testedNodeId) {
                         Text(
-                            text = if (settings.proxyCore == ProxyCore.SING_BOX) {
-                                "提示：当前为 sing-box 内核，暂不支持独立实测 AI 专属节点「${selectedAiNode.name}」。"
-                            } else {
-                                "提示：上方测得的是当前主出口；AI 域名当前固定通过专属节点「${selectedAiNode.name}」分流，可重新检测验证专属出口。"
-                            },
+                            text = "提示：上方测得的是当前主出口；AI 域名当前固定通过专属节点「${selectedAiNode.name}」分流，可重新检测验证专属出口。",
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = Color(0xFF79D1FF)
@@ -1267,21 +1245,12 @@ fun SettingsScreen(
             onDismissRequest = { showAiNodePickerDialog = false },
             title = "选择 AI 专属固定出口",
             content = {
-                if (settings.proxyCore == ProxyCore.SING_BOX) {
-                    Text(
-                        text = "提示：当前使用 sing-box 内核，暂不支持独立 AI 固定出口；请先关闭 sing-box 开关切回 Xray。",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = Color(0xFFFBBF24)
-                    )
-                } else {
-                    Text(
-                        text = "支持静态节点、链式代理（PROXY_CHAIN）与自定义出站；切换出口后会自动清空旧的基线 IP。",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = ProtoTextMuted
-                    )
-                }
+                Text(
+                    text = "支持静态节点与链式代理（PROXY_CHAIN）等独立出口；切换出口后会自动清空旧的基线 IP。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = ProtoTextMuted
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1336,19 +1305,15 @@ fun SettingsScreen(
                                 minHeight = 62.dp,
                                 active = selected,
                                 onClick = {
-                                    if (settings.proxyCore == ProxyCore.SING_BOX) {
-                                        onShowMessage("请先切回 Xray 内核再启用独立 AI 固定出口")
-                                    } else {
-                                        onUpdateSettings {
-                                            it.copy(
-                                                aiDedicatedNodeId = candidate.id,
-                                                aiPinnedExitIp = "",
-                                                aiCircuitTripped = false,
-                                                aiCircuitTrippedReason = ""
-                                            )
-                                        }
-                                        showAiNodePickerDialog = false
+                                    onUpdateSettings {
+                                        it.copy(
+                                            aiDedicatedNodeId = candidate.id,
+                                            aiPinnedExitIp = "",
+                                            aiCircuitTripped = false,
+                                            aiCircuitTrippedReason = ""
+                                        )
                                     }
+                                    showAiNodePickerDialog = false
                                 }
                             ) {
                                 Column(

@@ -429,18 +429,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val requestedSettings = transform(currentSettings).sanitized()
                 if (currentSettings.proxyCore != requestedSettings.proxyCore &&
                     requestedSettings.proxyCore == ProxyCore.SING_BOX) {
+                    val allNodes = repository.storage.readNodesSync()
                     val selected = repository.storage.getSelectedNodeSync()
-                    if (selected != null && !CoreNodeEligibility.supports(selected, ProxyCore.SING_BOX)) {
+                    if (selected != null && !CoreNodeEligibility.supports(selected, ProxyCore.SING_BOX, allNodes)) {
                         emitToast("当前节点暂不支持 sing-box，请先切换到兼容节点")
-                        return@withLock
-                    }
-                    if (requestedSettings.enableFakeDns ||
-                        (requestedSettings.aiShieldEnabled && requestedSettings.aiDedicatedNodeId.isNotBlank()) ||
-                        requestedSettings.customDirectRules.isNotBlank() ||
-                        requestedSettings.customProxyRules.isNotBlank() ||
-                        requestedSettings.customBlockRules.isNotBlank()
-                    ) {
-                        emitToast("sing-box 暂不支持 FakeDNS、自定义规则与独立 AI 出口，请先关闭或清空")
                         return@withLock
                     }
                 }

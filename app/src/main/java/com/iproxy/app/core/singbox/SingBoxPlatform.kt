@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.os.ParcelFileDescriptor
 import android.system.OsConstants
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
@@ -23,10 +24,11 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.NetworkInterface as BoxNetworkInterface
 import java.net.NetworkInterface
 
-/** 仅为 SOCKS 入站提供 Android 网络接口与 VPN 出站保护。TUN 仍由 IVpnService 管理。 */
+/** 为 sing-box 提供 Android 网络接口、出站 socket 保护与原生 TUN 描述符直通。 */
 internal class SingBoxPlatform(
     private val service: VpnService,
-    private val physicalNetwork: () -> Network?
+    private val physicalNetwork: () -> Network?,
+    private val tunFdProvider: () -> ParcelFileDescriptor?
 ) : PlatformInterface {
     private val connectivity = service.getSystemService(ConnectivityManager::class.java)
     @Volatile private var listener: InterfaceUpdateListener? = null
@@ -51,7 +53,11 @@ internal class SingBoxPlatform(
     override fun usePlatformAutoDetectInterfaceControl() = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        check(service.protect(fd)) { "sing-box 出站连接无法绕过 VPN" }
+        if (tunFdProvider() != null) {
+            check(service.protect(fd)) { "sing-box 出站连接无法绕过 VPN" }
+        } else {
+            runCatching { service.protect(fd) }
+        }
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
@@ -114,7 +120,11 @@ internal class SingBoxPlatform(
         override fun next() = iterator.next()
     }
 
-    override fun openTun(options: TunOptions): Int = error("TUN 由 Android VPN 服务管理")
+    override fun openTun(options: TunOptions): Int {
+        val pfd = tunFdProvider() ?: error("Android TUN 接口尚未建立，无法启用 sing-box 原生 TUN")
+        // 返回独立 dup 副本并将句柄所有权交给 libbox，防止内核停止或重建时关闭 IVpnService 持有的网络锁 TUN 句柄
+        return ParcelFileDescriptor.dup(pfd.fileDescriptor).detachFd()
+    }
     override fun localDNSTransport(): LocalDNSTransport? = null
     override fun findConnectionOwner(ipProtocol: Int, sourceAddress: String, sourcePort: Int, destinationAddress: String, destinationPort: Int): ConnectionOwner = error("未启用进程识别")
     override fun underNetworkExtension() = false

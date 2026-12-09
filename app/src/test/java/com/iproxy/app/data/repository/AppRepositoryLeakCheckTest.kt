@@ -9,6 +9,7 @@ import com.iproxy.app.core.util.LeakVerdict
 import com.iproxy.app.data.local.AppStorage
 import com.iproxy.app.data.model.AppSettings
 import com.iproxy.app.data.model.ProtocolType
+import com.iproxy.app.data.model.ProxyCore
 import com.iproxy.app.data.model.RoutingMode
 import com.iproxy.app.data.model.ServerNode
 import com.sun.net.httpserver.HttpServer
@@ -597,6 +598,91 @@ class AppRepositoryLeakCheckTest {
         } finally {
             krServer.stop(0)
             krDns.stop()
+        }
+    }
+
+    @Test
+    fun `SING_BOX 内核开启 AI 防封护盾与专属固定出口时同样独立实测 ai-proxy 与 aiDnsVerdict`() = runBlocking {
+        val hkMain = ServerNode(
+            id = "hk-main",
+            name = "香港高速",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.10",
+            port = 443
+        )
+        val krAi = ServerNode(
+            id = "kr-y01",
+            name = "韩国Y01",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.88",
+            port = 443
+        )
+        val settingsState = MutableStateFlow(
+            AppSettings(
+                proxyCore = ProxyCore.SING_BOX,
+                socksPort = socks.port,
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                aiShieldEnabled = true,
+                aiDedicatedNodeId = "kr-y01",
+                aiHardFailClosed = true
+            )
+        )
+        val storage = mockk<AppStorage>()
+        every { storage.readSettingsSnapshotSync() } answers { settingsState.value }
+        every { storage.nodesFlow } returns MutableStateFlow(listOf(hkMain, krAi))
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow("hk-main")
+        every { storage.settingsFlow } returns settingsState
+        coEvery { storage.updateSettings(any()) } coAnswers {
+            val transform = firstArg<(AppSettings) -> AppSettings>()
+            settingsState.value = transform(settingsState.value).sanitized()
+        }
+
+        val hkServer = fakeIpApiWithGeo(
+            ip = "203.0.113.10",
+            country = "Hong Kong",
+            countryCode = "HK",
+            region = "Hong Kong",
+            city = "Hong Kong",
+            timezone = "Asia/Hong_Kong"
+        )
+        val krServer = fakeIpApiWithGeo(
+            ip = "203.0.113.88",
+            country = "South Korea",
+            countryCode = "KR",
+            region = "Seoul",
+            city = "Seoul",
+            timezone = "Asia/Seoul"
+        )
+        val krDns = FakeDnsServer(whoamiIp = "203.0.113.88")
+        val aiSocks = Socks5Stub()
+        val repo = AppRepository(mockk<Context>(relaxed = true), storage)
+        try {
+            val result = repo.runLeakCheck(
+                ipApiUrl = directUrl(hkServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                dnsSocksPort = closedPort(),
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = krDns.port,
+                aiSocksPort = aiSocks.port,
+                aiIpApiUrl = directUrl(krServer)
+            )
+            assertTrue(result.isSuccess, "sing-box 下 AI 独立自检应成功: ${result.exceptionOrNull()}")
+            val check = result.getOrThrow()
+            assertTrue(check.aiExitMeasured)
+            assertEquals("韩国Y01", check.aiExitNodeName)
+            assertEquals("South Korea", check.aiCountry)
+            assertEquals("203.0.113.88", check.aiPublicIp)
+            assertEquals(DnsVerdict.NOT_LEAKED, check.aiDnsVerdict)
+            assertEquals("203.0.113.88", check.aiDnsResolverIp)
+            assertEquals(false, settingsState.value.aiCircuitTripped)
+            assertEquals("203.0.113.88", settingsState.value.aiPinnedExitIp)
+        } finally {
+            hkServer.stop(0)
+            krServer.stop(0)
+            krDns.stop()
+            aiSocks.stop()
         }
     }
 

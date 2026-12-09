@@ -93,6 +93,42 @@ class IVpnServiceConfigTest {
     }
 
     @Test
+    fun `sing-box native TUN watchdog checks engine liveness and SOCKS probe without hev`() = runBlocking {
+        assertTrue(
+            IVpnService.isWatchdogHealthy(
+                proxyOnlyMode = false,
+                hevRunning = false,
+                isSingBox = true,
+                singBoxRunning = true
+            ) { true }
+        )
+        assertFalse(
+            IVpnService.isWatchdogHealthy(
+                proxyOnlyMode = false,
+                hevRunning = true,
+                isSingBox = true,
+                singBoxRunning = false
+            ) { error("sing-box engine already stopped") }
+        )
+        assertFalse(
+            IVpnService.isWatchdogHealthy(
+                proxyOnlyMode = false,
+                hevRunning = false,
+                isSingBox = true,
+                singBoxRunning = true
+            ) { false }
+        )
+        assertTrue(
+            IVpnService.isWatchdogHealthy(
+                proxyOnlyMode = true,
+                hevRunning = false,
+                isSingBox = true,
+                singBoxRunning = true
+            ) { true }
+        )
+    }
+
+    @Test
     fun `recover on handoff and after the last network returns but ignore duplicate notifications`() {
         val history = PhysicalNetworkHistory()
         assertFalse(history.update(null))

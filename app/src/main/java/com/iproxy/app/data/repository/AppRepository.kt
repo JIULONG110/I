@@ -1023,8 +1023,9 @@ class AppRepository(
         measureNodesDelay(targetNodeIds)
         synchronized(nodeWriteLock) {
             val settings = storage.readSettingsSnapshotSync()
-            val sorted = storage.readNodesSync().sortedWith(
-                compareBy<ServerNode> { !CoreNodeEligibility.supports(it, settings.proxyCore) }
+            val rawNodes = storage.readNodesSync()
+            val sorted = rawNodes.sortedWith(
+                compareBy<ServerNode> { !CoreNodeEligibility.supports(it, settings.proxyCore, rawNodes) }
                     .then(NODE_LATENCY_COMPARATOR)
             )
             storage.saveNodesSync(sorted)
@@ -1035,7 +1036,7 @@ class AppRepository(
                 IVpnService.runtimeState.value.status == VpnStatus.ERROR
             if (isDisconnected && (selectedNode == null || (selectedNode.latencyMs != null && selectedNode.latencyMs <= 0L))) {
                 val fastestReachable = sorted.firstOrNull {
-                    CoreNodeEligibility.supports(it, settings.proxyCore) &&
+                    CoreNodeEligibility.supports(it, settings.proxyCore, rawNodes) &&
                         it.latencyMs != null && it.latencyMs > 0L
                 }
                 if (fastestReachable != null && fastestReachable.id != selectedId) {
@@ -1134,7 +1135,7 @@ class AppRepository(
                 null
             }
             val aiDedicatedNode = aiNodeCandidate?.takeIf(AiShieldPolicy::isEligibleDedicatedNode)
-            val shouldProbeAiExit = settings.proxyCore == ProxyCore.XRAY &&
+            val shouldProbeAiExit = (settings.proxyCore == ProxyCore.XRAY || settings.proxyCore == ProxyCore.SING_BOX) &&
                 settings.aiShieldEnabled &&
                 aiDedicatedId.isNotEmpty() &&
                 settings.routingMode != RoutingMode.DIRECT &&
@@ -1173,7 +1174,7 @@ class AppRepository(
                             socksHost = socksHost,
                             mainSocksPort = port,
                             remoteDns = settings.remoteDns,
-                            expectFakeDns = settings.proxyCore == ProxyCore.XRAY && settings.enableFakeDns,
+                            expectFakeDns = settings.enableFakeDns,
                             resolverHost = dnsResolverHost,
                             resolverPort = dnsResolverPort
                         )

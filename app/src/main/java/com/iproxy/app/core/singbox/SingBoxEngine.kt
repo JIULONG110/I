@@ -2,6 +2,7 @@ package com.iproxy.app.core.singbox
 
 import android.net.Network
 import android.net.VpnService
+import android.os.ParcelFileDescriptor
 import com.iproxy.app.BuildConfig
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
@@ -10,13 +11,14 @@ import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.SystemProxyStatus
 
-/** 官方 libbox 的应用内实例。与 Xray 共用 Android VPN/TUN 和本地 SOCKS 端口。 */
+/** 官方 libbox 的应用内实例。支持 Android 原生 TUN 直通与本地 SOCKS/HTTP 入站。 */
 internal class SingBoxEngine(
     private val service: VpnService,
     physicalNetwork: () -> Network?,
+    tunFdProvider: () -> ParcelFileDescriptor?,
     private val onUnexpectedStop: () -> Unit
 ) {
-    private val platform = SingBoxPlatform(service, physicalNetwork)
+    private val platform = SingBoxPlatform(service, physicalNetwork, tunFdProvider)
     private var server: CommandServer? = null
 
     fun start(config: String) {

@@ -292,7 +292,7 @@ class IVpnService : VpnService() {
             val resolvedHosts = resolveProxyServerHosts(node, settings, allNodes)
             val coreConfig = if (settings.proxyCore == ProxyCore.SING_BOX) {
                 SingBoxConfigGenerator.generate(
-                    node, settings, resolvedHosts, ensureSingBoxRuleDirectory()
+                    node, settings, resolvedHosts, ensureSingBoxRuleDirectory(), allNodes
                 )
             } else {
                 val assetDir = ensureXrayAssetsDirectory(applicationContext)
@@ -325,13 +325,19 @@ class IVpnService : VpnService() {
                 syncUnderlyingNetworkToVpn()
             }
 
-            // 先启动本地 SOCKS 入站，再将 Android TUN 数据包交给 hev-socks5-tunnel。
-            if (settings.proxyCore == ProxyCore.SING_BOX) {
-                SingBoxEngine(this, { activeUnderlyingNetwork }) {
-                    if (generation == activeCoreGeneration && !userRequestedStop && !plannedSwitch) {
-                        serviceScope.launch { lifecycleMutex.withLock { handleUnexpectedDisconnect("sing-box 内核已停止") } }
+            // 先启动核心：sing-box 通过 openTun 原生直通接管 vpnInterface，Xray 则稍后经 hev-socks5-tunnel 转发。
+            val singBoxSelected = settings.proxyCore == ProxyCore.SING_BOX
+            if (singBoxSelected) {
+                SingBoxEngine(
+                    service = this,
+                    physicalNetwork = { activeUnderlyingNetwork },
+                    tunFdProvider = { vpnInterface },
+                    onUnexpectedStop = {
+                        if (generation == activeCoreGeneration && !userRequestedStop && !plannedSwitch) {
+                            serviceScope.launch { lifecycleMutex.withLock { handleUnexpectedDisconnect("sing-box 内核已停止") } }
+                        }
                     }
-                }.also { engine ->
+                ).also { engine ->
                     singBoxEngine = engine
                     engine.start(coreConfig)
                 }
@@ -341,15 +347,14 @@ class IVpnService : VpnService() {
                     controller.startLoop(coreConfig, 0)
                 }
             }
-            val singBoxSelected = settings.proxyCore == ProxyCore.SING_BOX
             verifySocksInboundReady(
                 settings.socksPort,
                 if (singBoxSelected) "sing-box" else "Xray",
                 if (singBoxSelected) SING_BOX_SOCKS_PROBE_TIMEOUT_MS else SOCKS_PROBE_TIMEOUT_MS
             )
 
-            // 再启动 hev-socks5-tunnel 将 TUN 数据包喂给本地 SOCKS5
-            if (!settings.proxyOnlyMode && tunFd > 0) {
+            // 仅 Xray 需要启动 hev-socks5-tunnel 将 TUN 数据包喂给本地 SOCKS5；sing-box 已原生直通 TUN
+            if (!singBoxSelected && !settings.proxyOnlyMode && tunFd > 0) {
                 val hevOk = startHevTunnel(settings, tunFd)
                 if (!hevOk) {
                     error("hev-socks5-tunnel 启动失败：TUN 流量未能桥接到本地代理，常见原因是安装包架构与设备不匹配，或本地端口被占用")
@@ -373,7 +378,7 @@ class IVpnService : VpnService() {
             )
             plannedSwitch = false
             refreshTubeNotification(_runtimeState.value)
-            startTrafficStatsPolling(settings.socksPort)
+            startTrafficStatsPolling(settings.socksPort, singBoxSelected)
             IQuickTileService.requestTileSync(applicationContext)
         } catch (e: UnsatisfiedLinkError) {
             handleStartFailure(
@@ -769,7 +774,7 @@ class IVpnService : VpnService() {
         return result
     }
 
-    private fun startTrafficStatsPolling(socksPort: Int) {
+    private fun startTrafficStatsPolling(socksPort: Int, isSingBox: Boolean) {
         statsJob?.cancel()
         statsJob = serviceScope.launch {
             var totalUp = 0L
@@ -824,20 +829,29 @@ class IVpnService : VpnService() {
                 )
                 refreshTubeNotification(_runtimeState.value)
 
-                // 看门狗：按固定时间窗口确认转发链路与 SOCKS 入站存活（仅本地代理模式不校验 hev）
+                // 看门狗：按固定时间窗口确认转发链路与 SOCKS 入站存活（sing-box 原生直通校验引擎存活，Xray 校验 hev）
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastWatchdogMs >= WATCHDOG_INTERVAL_MS) {
                     lastWatchdogMs = now
-                    val hevOk = if (proxyOnlyMode) {
+                    val singBoxRunning = if (isSingBox) singBoxEngine != null else false
+                    val hevOk = if (proxyOnlyMode || isSingBox) {
                         false
                     } else {
                         runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
                     }
-                    val healthy = isWatchdogHealthy(proxyOnlyMode, hevOk) {
+                    val healthy = isWatchdogHealthy(
+                        proxyOnlyMode = proxyOnlyMode,
+                        hevRunning = hevOk,
+                        isSingBox = isSingBox,
+                        singBoxRunning = singBoxRunning
+                    ) {
                         probeSocksOnce(socksPort, WATCHDOG_PROBE_TIMEOUT_MS)
                     }
                     if (!healthy) {
-                        CoreLogBuffer.w(TAG, "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, hev=$hevOk)")
+                        CoreLogBuffer.w(
+                            TAG,
+                            "看门狗：隧道存活探测失败 (proxyOnly=$proxyOnlyMode, isSingBox=$isSingBox, hev=$hevOk, singBox=$singBoxRunning)"
+                        )
                         lifecycleMutex.withLock {
                             if (generation == activeCoreGeneration && isActive) {
                                 handleUnexpectedDisconnect("隧道存活探测失败")
@@ -1188,9 +1202,14 @@ class IVpnService : VpnService() {
         internal suspend fun isWatchdogHealthy(
             proxyOnlyMode: Boolean,
             hevRunning: Boolean,
+            isSingBox: Boolean = false,
+            singBoxRunning: Boolean = false,
             probeSocks: () -> Boolean
         ): Boolean {
-            if (!proxyOnlyMode && !hevRunning) return false
+            if (!proxyOnlyMode) {
+                val tunnelReady = if (isSingBox) singBoxRunning else hevRunning
+                if (!tunnelReady) return false
+            }
             if (probeSocks()) return true
             // 给繁忙的本地 SOCKS 监听器一次重试机会，避免一次超时打断所有播放连接。
             delay(250L)
