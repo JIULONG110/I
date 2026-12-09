@@ -20,8 +20,8 @@ android {
         applicationId = "com.iproxy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 180
-        versionName = "1.0.80"
+        versionCode = 181
+        versionName = "1.0.81"
         val releaseSigner = System.getenv("ANDROID_EXPECTED_SIGNER_SHA256").orEmpty().trim()
         require(releaseSigner.isEmpty() || releaseSigner.matches(Regex("[0-9a-fA-F]{64}"))) {
             "ANDROID_EXPECTED_SIGNER_SHA256 must be a 64-character hex digest"

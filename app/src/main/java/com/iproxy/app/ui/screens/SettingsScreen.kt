@@ -709,6 +709,19 @@ fun SettingsScreen(
                         GlassDivider()
                         LeakCheckRow(label = "AI 出口时区", value = leakCheckResult.aiTimezone)
                         GlassDivider()
+                        LeakCheckRow(
+                            label = "AI DNS 出口",
+                            value = when (leakCheckResult.aiDnsVerdict) {
+                                DnsVerdict.NOT_LEAKED -> if (leakCheckResult.aiDnsResolverIp.isNotBlank()) {
+                                    "${leakCheckResult.aiDnsResolverIp}（未泄漏）"
+                                } else {
+                                    "未泄漏"
+                                }
+                                DnsVerdict.LEAK_DETECTED -> "${leakCheckResult.aiDnsResolverIp.ifBlank { "检测到异常" }}（可能泄漏）"
+                                DnsVerdict.NOT_MEASURED -> leakCheckResult.aiDnsResolverIp.ifBlank { "未测出" }
+                            }
+                        )
+                        GlassDivider()
                         Text(
                             text = if (aiTrustScore != null) "$aiPurityText $aiTrustScore" else aiPurityText,
                             fontSize = 16.sp,
@@ -753,7 +766,7 @@ fun SettingsScreen(
                             country = aiTargetCountry,
                             ipPurity = if (useAiExit) leakCheckResult.aiIpPurity else leakCheckResult.ipPurity,
                             ipTrustScore = if (useAiExit) leakCheckResult.aiIpTrustScore else leakCheckResult.ipTrustScore,
-                            dnsVerdict = leakCheckResult.dnsVerdict,
+                            dnsVerdict = if (useAiExit) leakCheckResult.aiDnsVerdict else leakCheckResult.dnsVerdict,
                             leakVerdict = effectiveAiLeakVerdict
                         )
                     }

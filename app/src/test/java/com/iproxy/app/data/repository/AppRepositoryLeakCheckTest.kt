@@ -1,6 +1,8 @@
 package com.iproxy.app.data.repository
 
 import android.content.Context
+import com.iproxy.app.core.util.AiRiskLevel
+import com.iproxy.app.core.util.AiShieldPolicy
 import com.iproxy.app.core.util.DnsVerdict
 import com.iproxy.app.core.util.IpPurity
 import com.iproxy.app.core.util.LeakVerdict
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 泄漏自检的仓库级测试：不依赖外网。
@@ -428,6 +431,175 @@ class AppRepositoryLeakCheckTest {
         }
     }
 
+    @Test
+    fun `主节点与AI专属节点不同且主通道DNS失败但AI通道DNS正常时aiDnsVerdict仍为NOT_LEAKED`() = runBlocking {
+        val hkMain = ServerNode(
+            id = "hk-main",
+            name = "香港高速",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.10",
+            port = 443
+        )
+        val krAi = ServerNode(
+            id = "kr-y01",
+            name = "韩国Y01",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.88",
+            port = 443
+        )
+        val settingsState = MutableStateFlow(
+            AppSettings(
+                socksPort = socks.port,
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                aiShieldEnabled = true,
+                aiDedicatedNodeId = "kr-y01",
+                aiHardFailClosed = true
+            )
+        )
+        val storage = mockk<AppStorage>()
+        every { storage.readSettingsSnapshotSync() } answers { settingsState.value }
+        every { storage.nodesFlow } returns MutableStateFlow(listOf(hkMain, krAi))
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow("hk-main")
+        every { storage.settingsFlow } returns settingsState
+        coEvery { storage.updateSettings(any()) } coAnswers {
+            val transform = firstArg<(AppSettings) -> AppSettings>()
+            settingsState.value = transform(settingsState.value).sanitized()
+        }
+
+        val hkServer = fakeIpApiWithGeo(
+            ip = "203.0.113.10",
+            country = "Hong Kong",
+            countryCode = "HK",
+            region = "Hong Kong",
+            city = "Hong Kong",
+            timezone = "Asia/Hong_Kong"
+        )
+        val krServer = fakeIpApiWithGeo(
+            ip = "203.0.113.88",
+            country = "South Korea",
+            countryCode = "KR",
+            region = "Seoul",
+            city = "Seoul",
+            timezone = "Asia/Seoul"
+        )
+        val krDns = FakeDnsServer(whoamiIp = "203.0.113.88")
+        val aiSocks = Socks5Stub()
+        val repo = AppRepository(mockk<Context>(relaxed = true), storage)
+        try {
+            val result = repo.runLeakCheck(
+                ipApiUrl = directUrl(hkServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                // 模拟主节点不支持 TCP/53 导致主通道 DNS 探测失败
+                dnsSocksPort = closedPort(),
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = krDns.port,
+                aiSocksPort = aiSocks.port,
+                aiIpApiUrl = directUrl(krServer)
+            )
+            assertTrue(result.isSuccess, "自检应成功: ${result.exceptionOrNull()}")
+            val check = result.getOrThrow()
+            assertEquals(DnsVerdict.NOT_MEASURED, check.dnsVerdict)
+            assertEquals(false, check.dnsMeasured)
+            assertEquals("", check.dnsResolverIp)
+            assertTrue(check.aiExitMeasured)
+            assertEquals(DnsVerdict.NOT_LEAKED, check.aiDnsVerdict)
+            assertEquals("203.0.113.88", check.aiDnsResolverIp)
+
+            val aiRisk = AiShieldPolicy.evaluateExitRisk(
+                country = check.aiCountry,
+                ipPurity = check.aiIpPurity,
+                ipTrustScore = check.aiIpTrustScore,
+                dnsVerdict = check.aiDnsVerdict,
+                leakVerdict = check.verdict
+            )
+            assertEquals(AiRiskLevel.SAFE, aiRisk.level)
+        } finally {
+            hkServer.stop(0)
+            krServer.stop(0)
+            krDns.stop()
+            aiSocks.stop()
+        }
+    }
+
+    @Test
+    fun `主节点与AI专属节点为同一节点时复用主出口实测且不向ip-api发重复请求`() = runBlocking {
+        val sharedKrNode = ServerNode(
+            id = "kr-y01",
+            name = "韩国Y01",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.88",
+            port = 443
+        )
+        val settingsState = MutableStateFlow(
+            AppSettings(
+                socksPort = socks.port,
+                routingMode = RoutingMode.RULE_BYPASS_CN,
+                aiShieldEnabled = true,
+                aiDedicatedNodeId = "kr-y01",
+                aiHardFailClosed = true
+            )
+        )
+        val storage = mockk<AppStorage>()
+        every { storage.readSettingsSnapshotSync() } answers { settingsState.value }
+        every { storage.nodesFlow } returns MutableStateFlow(listOf(sharedKrNode))
+        every { storage.subscriptionsFlow } returns MutableStateFlow(emptyList())
+        every { storage.selectedNodeIdFlow } returns MutableStateFlow("kr-y01")
+        every { storage.settingsFlow } returns settingsState
+        coEvery { storage.updateSettings(any()) } coAnswers {
+            val transform = firstArg<(AppSettings) -> AppSettings>()
+            settingsState.value = transform(settingsState.value).sanitized()
+        }
+
+        val ipApiHits = AtomicInteger(0)
+        val krServer = fakeIpApiWithGeo(
+            ip = "203.0.113.88",
+            country = "South Korea",
+            countryCode = "KR",
+            region = "Seoul",
+            city = "Seoul",
+            timezone = "Asia/Seoul",
+            requestCounter = ipApiHits
+        )
+        val krDns = FakeDnsServer(whoamiIp = "203.0.113.88")
+        val repo = AppRepository(mockk<Context>(relaxed = true), storage)
+        try {
+            val result = repo.runLeakCheck(
+                ipApiUrl = directUrl(krServer),
+                directIpApiUrl = directUrl(directServer),
+                socksPort = socks.port,
+                dnsSocksPort = socks.port,
+                dnsResolverHost = "127.0.0.1",
+                dnsResolverPort = krDns.port
+            )
+            assertTrue(result.isSuccess, "自检应成功: ${result.exceptionOrNull()}")
+            val check = result.getOrThrow()
+            // 主出口与 AI 专属节点相同时仅请求 1 次 ip-api
+            assertEquals(1, ipApiHits.get())
+            assertTrue(check.aiExitMeasured)
+            assertEquals("韩国Y01", check.aiExitNodeName)
+            assertEquals(check.publicIp, check.aiPublicIp)
+            assertEquals(check.country, check.aiCountry)
+            assertEquals(check.countryCode, check.aiCountryCode)
+            assertEquals(check.region, check.aiRegion)
+            assertEquals(check.city, check.aiCity)
+            assertEquals(check.isp, check.aiIsp)
+            assertEquals(check.ipAsn, check.aiAsn)
+            assertEquals(check.exitTimezone, check.aiTimezone)
+            assertEquals(check.ipPurity, check.aiIpPurity)
+            assertEquals(check.ipTrustScore, check.aiIpTrustScore)
+            assertEquals(check.dnsVerdict, check.aiDnsVerdict)
+            assertEquals(check.dnsResolverIp, check.aiDnsResolverIp)
+            assertEquals(DnsVerdict.NOT_LEAKED, check.aiDnsVerdict)
+            assertEquals("203.0.113.88", settingsState.value.aiPinnedExitIp)
+            assertEquals(false, settingsState.value.aiCircuitTripped)
+        } finally {
+            krServer.stop(0)
+            krDns.stop()
+        }
+    }
+
     /** 返回写死 IP 的假 ip-api：只认 status=success，其余字段填固定值。 */
     private fun fakeIpApi(ip: String): HttpServer =
         fakeIpApiWithGeo(
@@ -445,10 +617,12 @@ class AppRepositoryLeakCheckTest {
         countryCode: String,
         region: String,
         city: String,
-        timezone: String
+        timezone: String,
+        requestCounter: AtomicInteger? = null
     ): HttpServer {
         return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { ex ->
+                requestCounter?.incrementAndGet()
                 val body = (
                     """{"status":"success","country":"$country","countryCode":"$countryCode","regionName":"$region",""" +
                         """"city":"$city","timezone":"$timezone","isp":"Test ISP","org":"Test ISP","as":"AS12345 Test","query":"$ip","hosting":false,"proxy":false}"""

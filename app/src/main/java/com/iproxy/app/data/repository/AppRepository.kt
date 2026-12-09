@@ -134,7 +134,9 @@ data class LeakCheckResult(
     val aiTimezone: String = "",
     val aiIpPurity: IpPurity = IpPurity.UNKNOWN,
     val aiIpPurityReason: String = "",
-    val aiIpTrustScore: Int? = null
+    val aiIpTrustScore: Int? = null,
+    val aiDnsVerdict: DnsVerdict = DnsVerdict.NOT_MEASURED,
+    val aiDnsResolverIp: String = ""
 )
 
 /**
@@ -1064,7 +1066,9 @@ class AppRepository(
     private data class AiProbeSnapshot(
         val geo: ExitGeoInfo,
         val purity: IpPurityResult,
-        val trustScore: Int?
+        val trustScore: Int?,
+        val dns: DnsLeakCheck.RealDnsResult? = null,
+        val dnsVerdictOverride: DnsVerdict? = null
     )
 
     private fun buildSocksHttpClient(
@@ -1135,6 +1139,10 @@ class AppRepository(
                 aiDedicatedId.isNotEmpty() &&
                 settings.routingMode != RoutingMode.DIRECT &&
                 (aiNodeCandidate == null || aiDedicatedNode != null)
+            val sameAsMainNode = aiDedicatedNode != null && testedNode != null && aiDedicatedNode.id == testedNode.id
+            val shouldLaunchSeparateAiProbe = shouldProbeAiExit &&
+                (!sameAsMainNode || aiSocksPort != null || aiIpApiUrl != ipApiUrl)
+            val reuseMainExitAsAi = shouldProbeAiExit && sameAsMainNode && !shouldLaunchSeparateAiProbe
             val aiProbePort = aiSocksPort ?: XrayConfigGenerator.aiProbeSocksPort(settings)
 
             val directClient = OkHttpClient.Builder()
@@ -1173,7 +1181,7 @@ class AppRepository(
                         null
                     }
                 }
-                val aiProbeDeferred = if (shouldProbeAiExit) {
+                val aiProbeDeferred = if (shouldLaunchSeparateAiProbe) {
                     async {
                         val aiClient = buildSocksHttpClient(socksHost, aiProbePort, 6L)
                         val fastAiClient = aiClient.newBuilder()
@@ -1189,12 +1197,30 @@ class AppRepository(
                                 socksPort = aiProbePort
                             )
                             val aiPurity = IpPurity.decide(aiGeo.hosting, aiGeo.proxy)
-                            val aiTrustScore = fetchTrustScore(aiGeo.publicIp, fastAiClient)
-                            AiProbeSnapshot(
-                                geo = aiGeo,
-                                purity = aiPurity,
-                                trustScore = aiTrustScore
-                            )
+                            coroutineScope {
+                                val aiTrustScoreDeferred = async { fetchTrustScore(aiGeo.publicIp, fastAiClient) }
+                                val aiRealDnsDeferred = async {
+                                    runCatching {
+                                        DnsLeakCheck.probeRealDns(
+                                            socksHost = socksHost,
+                                            socksPort = aiProbePort,
+                                            resolverHost = dnsResolverHost,
+                                            resolverPort = dnsResolverPort
+                                        )
+                                    }.onFailure { err ->
+                                        CoreLogBuffer.w(
+                                            "LeakCheck",
+                                            "AI 专属通道 DNS 探测失败: ${err.message ?: err.javaClass.simpleName}"
+                                        )
+                                    }.getOrNull()
+                                }
+                                AiProbeSnapshot(
+                                    geo = aiGeo,
+                                    purity = aiPurity,
+                                    trustScore = aiTrustScoreDeferred.await(),
+                                    dns = aiRealDnsDeferred.await()
+                                )
+                            }
                         }.onFailure { err ->
                             CoreLogBuffer.w("LeakCheck", "AI 专属出口探测失败: ${err.message ?: err.javaClass.simpleName}")
                         }.getOrNull()
@@ -1253,7 +1279,6 @@ class AppRepository(
                     setOf(DnsLeakCheck.DnsModuleStatus.OK, DnsLeakCheck.DnsModuleStatus.FAKEDNS_ACTIVE)
                 val trustScore = trustScoreDeferred.await()
                 val measuredAi = aiProbeDeferred?.await()?.takeIf { it.geo.publicIp.isNotBlank() }
-                val aiExitMeasured = measuredAi != null
 
                 val isDirectMode = settings.routingMode == RoutingMode.DIRECT
                 val remoteDnsRisk = if (isDirectMode) null else DnsLeakCheck.assessRemoteDnsRisk(settings.remoteDns)
@@ -1303,18 +1328,44 @@ class AppRepository(
                     remoteDnsRisk = remoteDnsRisk
                 )
 
+                val aiSnapshot = measuredAi ?: if (reuseMainExitAsAi && exitGeo.publicIp.isNotBlank()) {
+                    AiProbeSnapshot(
+                        geo = exitGeo,
+                        purity = purityResult,
+                        trustScore = trustScore,
+                        dns = realDns,
+                        dnsVerdictOverride = dnsVerdictResult.verdict
+                    )
+                } else {
+                    null
+                }
+                val aiExitMeasured = aiSnapshot != null
+                val aiDnsVerdict = when {
+                    aiSnapshot == null -> DnsVerdict.NOT_MEASURED
+                    aiSnapshot.dnsVerdictOverride != null -> aiSnapshot.dnsVerdictOverride
+                    else -> DnsVerdict.decideWithDiagnostics(
+                        exitIp = aiSnapshot.geo.publicIp,
+                        dnsIp = aiSnapshot.dns?.whoamiIp,
+                        directIp = directIp,
+                        directMode = isDirectMode,
+                        remoteDnsRisk = remoteDnsRisk,
+                        dnsModuleError = null
+                    ).verdict
+                }
+                val aiDnsResolverIp = aiSnapshot?.dns?.whoamiIp.orEmpty()
+
                 val hasActiveSeparateAiNode = aiDedicatedNode != null &&
                     settings.routingMode != RoutingMode.DIRECT &&
                     settings.aiShieldEnabled &&
                     aiDedicatedNode.id != testedNode?.id
 
-                val riskCountry = if (measuredAi != null) {
-                    effectiveRiskCountry(measuredAi.geo)
+                val riskCountry = if (aiSnapshot != null) {
+                    effectiveRiskCountry(aiSnapshot.geo)
                 } else {
                     effectiveRiskCountry(exitGeo)
                 }
-                val riskIp = if (measuredAi != null) {
-                    measuredAi.geo.publicIp
+                val riskIp = if (aiSnapshot != null) {
+                    aiSnapshot.geo.publicIp
                 } else {
                     exitGeo.publicIp
                 }
@@ -1390,18 +1441,20 @@ class AppRepository(
                     countryCode = exitGeo.countryCode,
                     exitTimezone = exitGeo.timezone,
                     aiExitMeasured = aiExitMeasured,
-                    aiExitNodeName = if (measuredAi != null) aiDedicatedNode?.name.orEmpty() else "",
-                    aiPublicIp = measuredAi?.geo?.publicIp.orEmpty(),
-                    aiCountry = measuredAi?.geo?.country.orEmpty(),
-                    aiCountryCode = measuredAi?.geo?.countryCode.orEmpty(),
-                    aiRegion = measuredAi?.geo?.region.orEmpty(),
-                    aiCity = measuredAi?.geo?.city.orEmpty(),
-                    aiIsp = measuredAi?.geo?.isp.orEmpty(),
-                    aiAsn = measuredAi?.geo?.asn.orEmpty(),
-                    aiTimezone = measuredAi?.geo?.timezone.orEmpty(),
-                    aiIpPurity = measuredAi?.purity?.purity ?: IpPurity.UNKNOWN,
-                    aiIpPurityReason = measuredAi?.purity?.reason.orEmpty(),
-                    aiIpTrustScore = measuredAi?.trustScore
+                    aiExitNodeName = if (aiSnapshot != null) aiDedicatedNode?.name.orEmpty() else "",
+                    aiPublicIp = aiSnapshot?.geo?.publicIp.orEmpty(),
+                    aiCountry = aiSnapshot?.geo?.country.orEmpty(),
+                    aiCountryCode = aiSnapshot?.geo?.countryCode.orEmpty(),
+                    aiRegion = aiSnapshot?.geo?.region.orEmpty(),
+                    aiCity = aiSnapshot?.geo?.city.orEmpty(),
+                    aiIsp = aiSnapshot?.geo?.isp.orEmpty(),
+                    aiAsn = aiSnapshot?.geo?.asn.orEmpty(),
+                    aiTimezone = aiSnapshot?.geo?.timezone.orEmpty(),
+                    aiIpPurity = aiSnapshot?.purity?.purity ?: IpPurity.UNKNOWN,
+                    aiIpPurityReason = aiSnapshot?.purity?.reason.orEmpty(),
+                    aiIpTrustScore = aiSnapshot?.trustScore,
+                    aiDnsVerdict = aiDnsVerdict,
+                    aiDnsResolverIp = aiDnsResolverIp
                 )
             }
         }.onFailure { err ->
