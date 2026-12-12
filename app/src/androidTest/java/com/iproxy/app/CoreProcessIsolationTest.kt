@@ -186,13 +186,13 @@ class CoreProcessIsolationTest {
             assertEquals(uiPid, Process.myPid())
 
             withTimeout(5_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
-            // FakeDNS is intentionally unsupported by sing-box; switching must restore Xray.
+            // sing-box now supports FakeIP; switching with this setting should stay on sing-box.
             storage.updateSettings { it.copy(proxyCore = ProxyCore.SING_BOX, enableFakeDns = true) }
             assertTrue(VpnCoreSwitcher.request(context, ProxyCore.XRAY, reconnect = true))
             withTimeout(85_000) { while (VpnCoreSwitcher.isSwitching()) delay(50) }
-            assertEquals(ProxyCore.XRAY, storage.getSettingsOnce().proxyCore)
+            assertEquals(ProxyCore.SING_BOX, storage.getSettingsOnce().proxyCore)
             assertEquals(VpnStatus.CONNECTED, IVpnService.runtimeState.value.status)
-            assertEquals("Xray", IVpnService.runtimeState.value.coreVersion)
+            assertEquals("sing-box", IVpnService.runtimeState.value.coreVersion)
         } finally {
             withTimeout(5_000) {
                 while (VpnCoreSwitcher.isSwitching()) delay(50)
