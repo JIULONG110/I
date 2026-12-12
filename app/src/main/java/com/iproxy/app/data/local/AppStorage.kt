@@ -126,6 +126,20 @@ class AppStorage(private val context: Context) {
         mmkv.encode(KEY_GEO_DB_UPDATED_AT, timestampMs)
     }
 
+    fun markCustomSubscriptionNoticePending() {
+        if (!mmkv.decodeBool(KEY_CUSTOM_SUB_NOTICE_SEEN, false)) {
+            mmkv.encode(KEY_CUSTOM_SUB_NOTICE_PENDING, true)
+        }
+    }
+
+    fun isCustomSubscriptionNoticePending(): Boolean =
+        mmkv.decodeBool(KEY_CUSTOM_SUB_NOTICE_PENDING, false)
+
+    fun acknowledgeCustomSubscriptionNotice() {
+        mmkv.encode(KEY_CUSTOM_SUB_NOTICE_SEEN, true)
+        mmkv.removeValueForKey(KEY_CUSTOM_SUB_NOTICE_PENDING)
+    }
+
     suspend fun getSettingsOnce(): AppSettings {
         return settingsFlow.first()
     }
@@ -199,6 +213,8 @@ class AppStorage(private val context: Context) {
         private const val KEY_SETTINGS_SNAPSHOT = "settings_snapshot_json"
         private const val KEY_GEO_ASSETS_APP_VERSION = "geo_assets_app_version"
         private const val KEY_GEO_DB_UPDATED_AT = "geo_db_updated_at_ms"
+        private const val KEY_CUSTOM_SUB_NOTICE_SEEN = "custom_sub_notice_seen"
+        private const val KEY_CUSTOM_SUB_NOTICE_PENDING = "custom_sub_notice_pending"
         private val KEY_SETTINGS_JSON = stringPreferencesKey("settings_json")
     }
 }

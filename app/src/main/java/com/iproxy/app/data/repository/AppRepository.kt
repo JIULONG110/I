@@ -521,6 +521,10 @@ class AppRepository(
                 Triple(curAll, nextMerged, outcome)
             }
 
+            if (mergeResult.syncedSubNodes.any { it.protocol == ProtocolType.CUSTOM_JSON }) {
+                storage.markCustomSubscriptionNoticePending()
+            }
+
             synchronized(subWriteLock) {
                 val subs = storage.readSubscriptionsSync().toMutableList()
                 val idx = subs.indexOfFirst { it.id == initialSub.id }

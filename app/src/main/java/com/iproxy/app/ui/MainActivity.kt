@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +48,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iproxy.app.ui.components.AppUpdateDialog
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
@@ -54,6 +58,8 @@ import com.iproxy.app.ui.components.ColdOpenSplash
 import com.iproxy.app.ui.components.ColdOpenSplashGate
 import com.iproxy.app.ui.components.LiquidBackdrop
 import com.iproxy.app.ui.components.LiquidBottomNavBar
+import com.iproxy.app.ui.components.GlassActionButton
+import com.iproxy.app.ui.components.GlassDialog
 import com.iproxy.app.ui.components.drawGlassCapsule3D
 import com.iproxy.app.ui.components.rememberReduceMotionState
 import com.iproxy.app.ui.screens.HomeScreen
@@ -109,12 +115,22 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
     val updateDownloadError by viewModel.updateDownloadError.collectAsState()
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsState()
     val signatureMismatch by viewModel.signatureMismatch.collectAsState()
+    val customSubscriptionNoticePending by viewModel.customSubscriptionNoticePending.collectAsState()
 
     var currentTab by remember { mutableIntStateOf(0) }
     var showQrScanner by remember { mutableStateOf(false) }
     var showPerAppSelector by remember { mutableStateOf(false) }
     var openSubDialogOnNodes by remember { mutableStateOf(false) }
     var showColdOpenSplash by remember { mutableStateOf(!ColdOpenSplashGate.finished) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshFromStorageOnResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Android 13+ 通知权限引导（用于展示实时网速通知栏）。等开屏视频播完再问，避免挡住整段开屏。
     val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -438,6 +454,24 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                         onSaveApkAndUninstall = { viewModel.savePendingApkAndUninstall() },
                         onRetryCheck = { viewModel.checkForAppUpdate() },
                         onDismiss = { viewModel.dismissUpdateDialog() }
+                    )
+                }
+                if (!showColdOpenSplash && availableUpdate == null && customSubscriptionNoticePending) {
+                    GlassDialog(
+                        onDismissRequest = { viewModel.acknowledgeCustomSubscriptionNotice() },
+                        title = "订阅含自定义配置节点",
+                        content = {
+                            Text(
+                                "订阅首次加入了完整 Xray 自定义配置节点。这类节点可能自带路由和出站规则；请核实订阅来源后再使用。",
+                                color = Color(0xFFF4EFFF),
+                                fontSize = 13.sp
+                            )
+                        },
+                        buttons = {
+                            GlassActionButton(onClick = { viewModel.acknowledgeCustomSubscriptionNotice() }) {
+                                Text("我知道了")
+                            }
+                        }
                     )
                 }
             }

@@ -23,6 +23,7 @@ internal object VpnProcessBridge {
     private const val KEY_PID = "pid"
     private const val KEY_STATE_EPOCH = "state_epoch"
     private const val KEY_PENDING_SWITCH = "pending_switch"
+    private const val KEY_CONNECTION_DESIRED = "connection_desired"
     private const val ACTION_STATE = "com.iproxy.app.VPN_STATE"
     private const val ACTION_LOG = "com.iproxy.app.VPN_LOG"
     private const val ACTION_SWITCH_EXITING = "com.iproxy.app.VPN_SWITCH_EXITING"
@@ -45,6 +46,14 @@ internal object VpnProcessBridge {
     }
 
     fun epoch(context: Context): Long = store(context).decodeLong(KEY_EPOCH, 0L)
+
+    /** Defaults to true so an existing installed session keeps its pre-upgrade behavior. */
+    fun connectionDesired(context: Context): Boolean =
+        store(context).decodeBool(KEY_CONNECTION_DESIRED, true)
+
+    fun setConnectionDesired(context: Context, desired: Boolean) {
+        store(context).encode(KEY_CONNECTION_DESIRED, desired)
+    }
 
     fun advanceEpoch(context: Context): Long {
         val next = epoch(context) + 1L

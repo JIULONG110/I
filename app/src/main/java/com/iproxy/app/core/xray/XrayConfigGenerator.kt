@@ -1566,17 +1566,23 @@ object XrayConfigGenerator {
             }
         }
 
-        // 5. 若启用策略组均衡器且非纯直连模式，添加兜底规则将未匹配流量全部导流到均衡器
-        if (settings.routingMode != RoutingMode.DIRECT && balancerTag != null) {
+        // 5. Explicitly route every unmatched TCP/UDP flow; never depend on outbound order.
+        if (settings.routingMode != RoutingMode.DIRECT) {
             rules.add(JsonObject().apply {
                 addProperty("type", "field")
                 addProperty("network", "tcp,udp")
-                addProperty("balancerTag", balancerTag)
+                assignProxyTarget(this, balancerTag)
             })
         }
 
         return JsonObject().apply {
-            addProperty("domainStrategy", "IPIfNonMatch")
+            // A final catch-all always matches. IPIfNonMatch would therefore never retry
+            // geoip:cn/private rules with a resolved domain; resolve on demand instead.
+            addProperty("domainStrategy", if (settings.routingMode == RoutingMode.DIRECT) {
+                "IPIfNonMatch"
+            } else {
+                "IPOnDemand"
+            })
             if (plan.balancers.size() > 0) {
                 add("balancers", plan.balancers)
             }

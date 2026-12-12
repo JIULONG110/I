@@ -10,6 +10,21 @@ import org.junit.jupiter.api.Test
 class SubscriptionParserTest {
 
     @Test
+    fun `skips overdeep inline Clash item and continues with valid nodes`() {
+        val deepValue = "{ nested: ".repeat(10_000) + "leaf: value" + " }".repeat(10_000)
+        val yaml = """
+            proxies:
+              - { name: Deep, type: ss, server: deep.example.com, port: 8388, cipher: aes-128-gcm, password: secret, extra: $deepValue }
+              - { name: Valid, type: ss, server: valid.example.com, port: 8388, cipher: aes-128-gcm, password: secret }
+        """.trimIndent()
+
+        val result = SubscriptionParser.parseContent(yaml, subscriptionId = "sub")
+
+        assertEquals(listOf("Valid"), result.nodes.map { it.name })
+        assertTrue(result.warnings.any { it.contains("嵌套超过 32 层") })
+    }
+
+    @Test
     fun `parses Base64 subscription with Subscription-Userinfo header`() {
         val rawLinks = listOf(
             "vless://uuid-1@us.example.com:443?security=tls&type=ws&path=/ws#Node1",
