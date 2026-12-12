@@ -130,6 +130,10 @@ class IVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_REAPPLY -> {
+                if (!VpnProcessBridge.connectionDesired(applicationContext)) {
+                    stopVpnTunnel(commandTicket.incrementAndGet())
+                    return START_NOT_STICKY
+                }
                 // 计划内重建隧道（设置变更 / 规则库更新 / 订阅同步热重载）：先置位，
                 // 重启期间 shutdown 回调、看门狗与重连循环都不把它当成意外掉线或泄漏。
                 userRequestedStop = false
@@ -140,6 +144,10 @@ class IVpnService : VpnService() {
                 return START_STICKY
             }
             ACTION_START, SERVICE_INTERFACE, null -> {
+                if (!VpnProcessBridge.connectionDesired(applicationContext)) {
+                    stopVpnTunnel(commandTicket.incrementAndGet())
+                    return START_NOT_STICKY
+                }
                 userRequestedStop = false
                 val ticket = commandTicket.incrementAndGet()
                 if (!startForegroundSafely()) return START_NOT_STICKY
@@ -177,7 +185,8 @@ class IVpnService : VpnService() {
     private fun launchTunnelStart(ticket: Long) {
         serviceScope.launch {
             lifecycleMutex.withLock {
-                if (userRequestedStop || commandTicket.get() != ticket) {
+                if (userRequestedStop || commandTicket.get() != ticket ||
+                    !VpnProcessBridge.connectionDesired(applicationContext)) {
                     return@withLock
                 }
                 try {
@@ -199,6 +208,7 @@ class IVpnService : VpnService() {
 
     override fun onRevoke() {
         CoreLogBuffer.w(TAG, "系统撤销了 VPN 权限，停止服务")
+        VpnProcessBridge.setConnectionDesired(applicationContext, false)
         stopVpnTunnel(commandTicket.incrementAndGet())
     }
 
@@ -362,7 +372,7 @@ class IVpnService : VpnService() {
             }
 
             // 用户在本次尝试进行中点了停止：手动停止优先，不宣告已连接
-            if (userRequestedStop) {
+            if (userRequestedStop || !VpnProcessBridge.connectionDesired(applicationContext)) {
                 stopVpnTunnelSync(resetState = false)
                 return
             }
@@ -623,7 +633,8 @@ class IVpnService : VpnService() {
                 var lockedMode = preserveTun
                 while (isActive) {
                     val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
-                    if (userRequestedStop || plannedSwitch) break
+                    if (userRequestedStop || plannedSwitch ||
+                        !VpnProcessBridge.connectionDesired(applicationContext)) break
                     if (!settings.autoReconnect) {
                         lifecycleMutex.withLock {
                             stopVpnTunnelSync()
@@ -658,15 +669,18 @@ class IVpnService : VpnService() {
                     withTimeoutOrNull(ReconnectPolicy.nextDelayMs(attempt)) {
                         reconnectWakeChannel.receive()
                     }
-                    if (!isActive || userRequestedStop || plannedSwitch) break
+                    if (!isActive || userRequestedStop || plannedSwitch ||
+                        !VpnProcessBridge.connectionDesired(applicationContext)) break
                     lifecycleMutex.withLock {
-                        if (isActive && !userRequestedStop && !plannedSwitch) {
+                        if (isActive && !userRequestedStop && !plannedSwitch &&
+                            VpnProcessBridge.connectionDesired(applicationContext)) {
                             startVpnTunnelInternal(retry = true)
                         }
                     }
                     if (_runtimeState.value.status == VpnStatus.CONNECTED) break
                     if (_runtimeState.value.status == VpnStatus.ERROR) break
-                    if (userRequestedStop || plannedSwitch) break
+                    if (userRequestedStop || plannedSwitch ||
+                        !VpnProcessBridge.connectionDesired(applicationContext)) break
                 }
             } finally {
                 reconnectLoopActive = false
@@ -678,7 +692,8 @@ class IVpnService : VpnService() {
      * 看门狗入口：连接态下核心/隧道意外死亡时触发（需在 lifecycleMutex 保护下调用）。
      */
     private fun handleUnexpectedDisconnect(reason: String) {
-        if (userRequestedStop || plannedSwitch) return
+        if (userRequestedStop || plannedSwitch ||
+            !VpnProcessBridge.connectionDesired(applicationContext)) return
         if (_runtimeState.value.status != VpnStatus.CONNECTED) return
         val settings = AppStorage(applicationContext).readSettingsSnapshotSync()
         if (!settings.autoReconnect) {
@@ -875,8 +890,16 @@ class IVpnService : VpnService() {
         reconnectPreserveTun = false
         serviceScope.launch {
             lifecycleMutex.withLock {
+                if (commandTicket.get() != ticket) return@withLock
                 stopVpnTunnelSync(resetState = true)
                 terminateServiceCleanly(expectedTicket = ticket)
+            }
+            // The native TUN owner may retain a dup fd after closeService(). This process owns
+            // only the VPN core, so exiting it releases every descriptor still held by JNI/Go.
+            if (commandTicket.get() == ticket &&
+                !VpnProcessBridge.connectionDesired(applicationContext) &&
+                VpnProcessBridge.isCurrentVpnProcess(this@IVpnService)) {
+                Process.killProcess(Process.myPid())
             }
         }
     }
@@ -912,20 +935,25 @@ class IVpnService : VpnService() {
         }
 
         runCatching { coreController?.stopLoop() }
+            .onFailure { CoreLogBuffer.e(TAG, "停止 Xray 内核失败", it) }
         coreController = null
         runCatching { singBoxEngine?.stop() }
+            .onFailure { CoreLogBuffer.e(TAG, "停止 sing-box 内核失败", it) }
         singBoxEngine = null
     }
 
     /** 只关闭 TUN。 */
     private fun closeTunnelSync() {
         runCatching { vpnInterface?.close() }
+            .onFailure { CoreLogBuffer.e(TAG, "关闭 Android VPN TUN 失败", it) }
         vpnInterface = null
     }
 
     private fun stopVpnTunnelSync(resetState: Boolean = true) {
-        stopForwardingSync()
+        // Revoke the OS VPN route before waiting for either native core to shut down.
+        activeCoreGeneration = 0L
         closeTunnelSync()
+        stopForwardingSync()
 
         if (resetState) {
             updateState(VpnRuntimeState(status = VpnStatus.DISCONNECTED))
@@ -1348,9 +1376,11 @@ class IVpnService : VpnService() {
         const val ACTION_STOP = "com.iproxy.app.action.STOP"
         const val ACTION_REAPPLY = "com.iproxy.app.action.REAPPLY"
         const val ACTION_CORE_SWITCH_STOP = "com.iproxy.app.action.CORE_SWITCH_STOP"
+        private const val STOP_WATCHDOG_MS = 5_000L
 
         private val _runtimeState = MutableStateFlow(VpnRuntimeState())
         val runtimeState: StateFlow<VpnRuntimeState> = _runtimeState.asStateFlow()
+        private val stopWatchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         @Volatile private var serviceContext: Context? = null
         @Volatile private var runtimeEpoch: Long = 0L
 
@@ -1385,6 +1415,7 @@ class IVpnService : VpnService() {
         }
 
         fun start(context: Context) {
+            VpnProcessBridge.setConnectionDesired(context.applicationContext, true)
             val intent = Intent(context, IVpnService::class.java).apply {
                 action = ACTION_START
             }
@@ -1393,7 +1424,8 @@ class IVpnService : VpnService() {
 
         /** 计划内重建隧道：用新设置/新规则库重启一次，重启期间不触发网络锁与重连循环。 */
         fun reapply(context: Context) {
-            if (VpnCoreSwitcher.isSwitching()) return
+            if (VpnCoreSwitcher.isSwitching() ||
+                !VpnProcessBridge.connectionDesired(context.applicationContext)) return
             val intent = Intent(context, IVpnService::class.java).apply {
                 action = ACTION_REAPPLY
             }
@@ -1401,10 +1433,31 @@ class IVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, IVpnService::class.java).apply {
+            val appContext = context.applicationContext
+            VpnProcessBridge.setConnectionDesired(appContext, false)
+            val oldPid = VpnProcessBridge.vpnProcessPid(appContext)
+            val intent = Intent(appContext, IVpnService::class.java).apply {
                 action = ACTION_STOP
             }
-            runCatching { context.startService(intent) }
+            val delivery = runCatching {
+                requireNotNull(appContext.startService(intent)) { "系统未接收 VPN 停止命令" }
+            }
+            delivery.onFailure {
+                CoreLogBuffer.e(TAG, "发送 VPN 停止命令失败", it)
+                runCatching { appContext.stopService(Intent(appContext, IVpnService::class.java)) }
+            }
+            if (oldPid != null && oldPid != Process.myPid()) {
+                stopWatchdogScope.launch {
+                    delay(STOP_WATCHDOG_MS)
+                    if (!VpnProcessBridge.connectionDesired(appContext) &&
+                        VpnProcessBridge.vpnProcessPid(appContext) == oldPid) {
+                        CoreLogBuffer.w(TAG, "VPN 进程停止超时，强制释放系统隧道")
+                        Process.killProcess(oldPid)
+                        acceptRemoteState(VpnRuntimeState(status = VpnStatus.DISCONNECTED))
+                    }
+                }
+            }
+            delivery.getOrThrow()
         }
 
         /**

@@ -345,9 +345,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val current = runtimeState.value.status
-        if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING || current == VpnStatus.LOCKED) {
+        if (current == VpnStatus.CONNECTED || current == VpnStatus.CONNECTING ||
+            current == VpnStatus.LOCKED || current == VpnStatus.DISCONNECTING) {
             settingsReapplyJob?.cancel()
-            IVpnService.stop(getApplication())
+            runCatching { IVpnService.stop(getApplication()) }
+                .onFailure { emitToast("断开 VPN 失败：${it.message ?: "请重试"}") }
         } else {
             startConnectionFlow()
         }

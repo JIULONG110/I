@@ -29,14 +29,17 @@ class IQuickTileService : TileService() {
         if (VpnCoreSwitcher.isSwitching()) return
         val currentStatus = IVpnService.runtimeState.value.status
         if (currentStatus == VpnStatus.CONNECTED || currentStatus == VpnStatus.CONNECTING || currentStatus == VpnStatus.LOCKED) {
-            IVpnService.stop(applicationContext)
-            qsTile?.apply {
-                state = Tile.STATE_INACTIVE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    subtitle = "已断开"
+            runCatching { IVpnService.stop(applicationContext) }
+                .onSuccess {
+                    qsTile?.apply {
+                        state = Tile.STATE_INACTIVE
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            subtitle = "断开中"
+                        }
+                        updateTile()
+                    }
                 }
-                updateTile()
-            }
+                .onFailure { syncTileUi() }
             return
         }
 
