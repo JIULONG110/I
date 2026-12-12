@@ -28,6 +28,7 @@ import com.iproxy.app.service.VpnCoreSwitcher
 import com.iproxy.app.service.IVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -94,6 +95,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isRefreshingSubs = MutableStateFlow(false)
     val isRefreshingSubs: StateFlow<Boolean> = _isRefreshingSubs.asStateFlow()
+
+    private val _customSubscriptionNoticePending =
+        MutableStateFlow(repository.storage.isCustomSubscriptionNoticePending())
+    val customSubscriptionNoticePending: StateFlow<Boolean> =
+        _customSubscriptionNoticePending.asStateFlow()
 
     private val _isUpdatingGeo = MutableStateFlow(false)
     val isUpdatingGeo: StateFlow<Boolean> = _isUpdatingGeo.asStateFlow()
@@ -524,6 +530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             repository.addAndRefreshSubscription(sub)
                 .onSuccess { count ->
+                    refreshCustomSubscriptionNotice()
                     emitToast("订阅添加成功，$count 个节点已自动测速优选")
                     scheduleAutoOptimizeNodes()
                 }
@@ -544,6 +551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     refreshIfUrlChanged = true
                 ).onSuccess { count ->
                     if (count != null) {
+                        refreshCustomSubscriptionNotice()
                         emitToast("订阅已更新（$count 个节点），正在后台测速")
                         scheduleAutoOptimizeNodes()
                     } else {
@@ -563,6 +571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isRefreshingSubs.value = true
             repository.refreshSubscription(subId)
                 .onSuccess { count ->
+                    refreshCustomSubscriptionNotice()
                     emitToast("订阅已更新（$count 个节点），正在后台测速")
                     scheduleAutoOptimizeNodes()
                 }
@@ -579,10 +588,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isRefreshingSubs.value = true
             val count = repository.refreshAllSubscriptions()
+            refreshCustomSubscriptionNotice()
             emitToast("全部订阅刷新完成，共 $count 个节点")
             scheduleAutoOptimizeNodes()
             _isRefreshingSubs.value = false
         }
+    }
+
+    fun refreshFromStorageOnResume() {
+        refreshCustomSubscriptionNotice()
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.storage.refreshFromMmkv()
+        }
+    }
+
+    private fun refreshCustomSubscriptionNotice() {
+        _customSubscriptionNoticePending.value = repository.storage.isCustomSubscriptionNoticePending()
+    }
+
+    fun acknowledgeCustomSubscriptionNotice() {
+        repository.storage.acknowledgeCustomSubscriptionNotice()
+        _customSubscriptionNoticePending.value = false
     }
 
     fun deleteSubscription(subId: String) {

@@ -28,6 +28,9 @@ data class SubscriptionParseResult(
  * 4. 完整 Xray JSON 文本
  */
 object SubscriptionParser {
+    private const val MAX_INLINE_YAML_DEPTH = 32
+
+    private class InlineYamlDepthExceeded : IllegalArgumentException()
 
     /**
      * 解析订阅响应体或剪贴板任意批量文本
@@ -168,6 +171,7 @@ object SubscriptionParser {
         val itemMaps = mutableListOf<MutableMap<String, String>>()
         var currentMap: MutableMap<String, String>? = null
         var nestedPrefix = ""
+        var overDepthCount = 0
 
         for (rawLine in lines) {
             val lineWithoutComment = stripYamlComment(rawLine)
@@ -192,8 +196,13 @@ object SubscriptionParser {
                 val afterDash = trimmed.removePrefix("-").trim()
                 if (afterDash.startsWith("{") && afterDash.endsWith("}")) {
                     // 单行流式格式: - { name: ..., type: ss, server: ..., port: 443, ... }
-                    val inlineMap = parseInlineYamlMap(afterDash)
-                    if (inlineMap.isNotEmpty()) {
+                    val inlineMap = try {
+                        parseInlineYamlMap(afterDash)
+                    } catch (_: InlineYamlDepthExceeded) {
+                        overDepthCount++
+                        null
+                    }
+                    if (!inlineMap.isNullOrEmpty()) {
                         itemMaps.add(inlineMap)
                     }
                     currentMap = null
@@ -226,6 +235,9 @@ object SubscriptionParser {
         val warnings = mutableListOf<String>()
         val skipped = itemMaps.size - result.size
         if (skipped > 0) warnings.add("$skipped 个 Clash 节点因协议或参数不兼容而跳过")
+        if (overDepthCount > 0) {
+            warnings.add("$overDepthCount 个 Clash 单行节点嵌套超过 $MAX_INLINE_YAML_DEPTH 层，已跳过")
+        }
         val topLevel = yaml.lines().map { it.trim() }
         if (topLevel.any { it == "proxy-groups:" || it == "rules:" }) {
             warnings.add("Clash 策略组与分流规则尚未导入，请单独检查当前分流设置")
@@ -233,7 +245,8 @@ object SubscriptionParser {
         return result to warnings
     }
 
-    private fun parseInlineYamlMap(inline: String): MutableMap<String, String> {
+    private fun parseInlineYamlMap(inline: String, depth: Int = 0): MutableMap<String, String> {
+        if (depth > MAX_INLINE_YAML_DEPTH) throw InlineYamlDepthExceeded()
         val inner = inline.removePrefix("{").removeSuffix("}").trim()
         val map = linkedMapOf<String, String>()
         // 简单拆分不在花括号/引号内的逗号
@@ -253,6 +266,7 @@ object SubscriptionParser {
                 }
                 ch == '{' || ch == '[' -> {
                     braceDepth++
+                    if (depth + braceDepth > MAX_INLINE_YAML_DEPTH) throw InlineYamlDepthExceeded()
                     sb.append(ch)
                 }
                 ch == '}' || ch == ']' -> {
@@ -274,7 +288,7 @@ object SubscriptionParser {
             val key = kv.first
             val valStr = kv.second
             if (valStr.startsWith("{") && valStr.endsWith("}")) {
-                val nested = parseInlineYamlMap(valStr)
+                val nested = parseInlineYamlMap(valStr, depth + 1)
                 nested.forEach { (nk, nv) -> map["$key.$nk"] = nv }
             } else {
                 map[key] = valStr

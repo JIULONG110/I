@@ -20,6 +20,28 @@ import org.junit.jupiter.api.Test
 class XrayConfigGeneratorTest {
 
     @Test
+    fun `proxy routing modes end with explicit unmatched traffic proxy rule`() {
+        val node = ServerNode(name = "SOCKS", protocol = ProtocolType.SOCKS,
+            server = "proxy.example.com", port = 1080)
+        for (mode in listOf(RoutingMode.RULE_BYPASS_CN, RoutingMode.GLOBAL_PROXY)) {
+            val root = JsonParser.parseString(XrayConfigGenerator.generateConfig(
+                node, AppSettings(routingMode = mode)
+            )).asJsonObject
+            val rules = root.getAsJsonObject("routing").getAsJsonArray("rules")
+            assertEquals("IPOnDemand", root.getAsJsonObject("routing").get("domainStrategy").asString)
+            val last = rules[rules.size() - 1].asJsonObject
+            assertEquals("field", last.get("type").asString)
+            assertEquals("tcp,udp", last.get("network").asString)
+            assertEquals("proxy", last.get("outboundTag").asString)
+        }
+        val direct = JsonParser.parseString(XrayConfigGenerator.generateConfig(
+            node, AppSettings(routingMode = RoutingMode.DIRECT)
+        )).asJsonObject
+        val directRules = direct.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertEquals("direct", directRules[directRules.size() - 1].asJsonObject.get("outboundTag").asString)
+    }
+
+    @Test
     fun `generates VLESS REALITY config with LAN share and CN bypass rules`() {
         val node = ServerNode(
             name = "Reality Node",
@@ -242,6 +264,8 @@ class XrayConfigGeneratorTest {
 
         val rulesStr = root.getAsJsonObject("routing").getAsJsonArray("rules").toString()
         assertTrue(rulesStr.contains("proxy-balancer"))
+        val rules = root.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertEquals("proxy-balancer", rules[rules.size() - 1].asJsonObject.get("balancerTag").asString)
     }
 
     @Test

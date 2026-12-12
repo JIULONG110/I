@@ -1095,13 +1095,25 @@ private fun NodeItemCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = node.badgeText(),
-                            fontSize = 9.5.sp,
-                            color = Color(0xFFD9CFFF),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (node.protocol == ProtocolType.CUSTOM_JSON ||
+                            node.protocol == ProtocolType.CUSTOM_OUTBOUND) {
+                            NodeSecurityBadge(
+                                label = if (node.protocol == ProtocolType.CUSTOM_OUTBOUND) {
+                                    "自定义配置·出站"
+                                } else {
+                                    "自定义配置"
+                                },
+                                accent = Color(0xFF5AEAFF)
+                            )
+                        } else {
+                            Text(
+                                text = node.badgeText(),
+                                fontSize = 9.5.sp,
+                                color = Color(0xFFD9CFFF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(5.dp))
                     Box(modifier = Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
@@ -1120,10 +1132,34 @@ private fun NodeItemCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (node.allowInsecure) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        NodeSecurityBadge(
+                            label = "已跳过证书校验",
+                            accent = Color(0xFFFFBE55)
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun NodeSecurityBadge(label: String, accent: Color) {
+    val shape = RoundedCornerShape(5.dp)
+    Text(
+        text = label,
+        color = accent,
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(shape)
+            .background(Color(0xDD17102D))
+            .border(0.7.dp, accent.copy(alpha = 0.88f), shape)
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    )
 }
 
 @Composable

@@ -179,7 +179,7 @@ class RoutingRuleMatcherTest {
     }
 
     @Test
-    fun `handles all three routing modes ipv6 block rule and IPIfNonMatch runtime note`() {
+    fun `handles all three routing modes ipv6 block rule and IPOnDemand runtime note`() {
         val matcher = RoutingRuleMatcher(
             geoSiteCategories = sampleGeoSiteMap(),
             geoIpCategories = sampleGeoIpMap()
@@ -219,14 +219,14 @@ class RoutingRuleMatcherTest {
         assertEquals(RouteAction.BLOCK, matcher.match("2400:3200::1", bypassCnNoV6).action)
         assertEquals(RouteAction.DIRECT, matcher.match("2400:3200::1", bypassCnNoV6.copy(enableIpv6 = true)).action)
 
-        // Unmatched domain in RULE_BYPASS_CN falls back to PROXY and notes IPIfNonMatch -> geoip:cn
+        // Unmatched domain in RULE_BYPASS_CN falls back to PROXY and notes IPOnDemand -> geoip:cn
         val unmatchedDomain = matcher.match("example.org", bypassCnNoV6)
         assertEquals(RouteAction.PROXY, unmatchedDomain.action)
         assertTrue(unmatchedDomain.mayHitGeoIpAtRuntime)
-        assertTrue(unmatchedDomain.explanation.contains("IPIfNonMatch"))
+        assertTrue(unmatchedDomain.explanation.contains("IPOnDemand"))
         assertTrue(unmatchedDomain.explanation.contains("geoip:cn"))
 
-        // Unmatched public IPv4 does not set domain IPIfNonMatch note
+        // Unmatched public IPv4 does not set the domain resolution note
         val unmatchedIp = matcher.match("1.1.1.1", bypassCnNoV6)
         assertEquals(RouteAction.PROXY, unmatchedIp.action)
         assertFalse(unmatchedIp.mayHitGeoIpAtRuntime)

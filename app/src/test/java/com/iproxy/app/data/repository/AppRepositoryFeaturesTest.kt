@@ -19,6 +19,7 @@ import com.sun.net.httpserver.HttpServer
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -46,6 +47,31 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class AppRepositoryFeaturesTest {
+
+    @Test
+    fun `custom JSON node from subscription requests a notice`() = runBlocking {
+        val payload = """{"remarks":"Custom","outbounds":[{"protocol":"freedom","tag":"direct"}]}"""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/custom") { exchange ->
+                val bytes = payload.toByteArray()
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val sub = Subscription(id = "custom-sub", name = "Custom",
+                url = "http://127.0.0.1:${server.address.port}/custom")
+            val harness = FakeStorageHarness(initialSubs = listOf(sub))
+            val repo = AppRepository(mockk<Context>(relaxed = true), harness.storage)
+
+            assertEquals(1, repo.refreshSubscription(sub.id).getOrThrow())
+            assertEquals(ProtocolType.CUSTOM_JSON, harness.readNodes().single().protocol)
+            verify(exactly = 1) { harness.storage.markCustomSubscriptionNoticePending() }
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @BeforeEach
     fun setUp() {

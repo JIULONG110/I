@@ -425,9 +425,9 @@ class RoutingRuleMatcher private constructor(
             isIpTarget = false,
             action = RouteAction.PROXY,
             ruleSource = "规则分流 · 默认代理",
-            matchedRule = "fallback -> proxy (domainStrategy: IPIfNonMatch)",
+            matchedRule = "fallback -> proxy (domainStrategy: IPOnDemand)",
             explanation = "未命中自定义规则与 GeoSite 直连库，默认走代理；" +
-                "注意：实际运行时路由启用了 IPIfNonMatch，若该域名解析出中国大陆 IP 仍会命中 geoip:cn 转为直连。",
+                "注意：实际运行时路由启用了 IPOnDemand，若该域名解析出中国大陆 IP 仍会命中 geoip:cn 转为直连。",
             mayHitGeoIpAtRuntime = true
         )
     }
