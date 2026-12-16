@@ -62,7 +62,11 @@ data class AppSettings(
     val aiHardFailClosed: Boolean = true,
     val aiPinnedExitIp: String = "",
     val aiCircuitTripped: Boolean = false,
-    val aiCircuitTrippedReason: String = ""
+    val aiCircuitTrippedReason: String = "",
+    /** 可选的用户个人 iplocate.io 免费 API Key，仅通过 HTTPS 校验 AI 出口托管/代理标记 */
+    val iplocateApiKey: String = "",
+    /** 降低导航与微粒动画动效强度，节省 OLED GPU 功耗与发热 */
+    val reduceParticleMotion: Boolean = false
 ) {
     /**
      * 防止 Gson UnsafeAllocator 在读取旧版本/残缺 JSON 时注入 null，并兜底非法端口与 MTU。
@@ -92,7 +96,9 @@ data class AppSettings(
         aiHardFailClosed = (aiHardFailClosed as Boolean?) ?: true,
         aiPinnedExitIp = (aiPinnedExitIp as String?) ?: "",
         aiCircuitTripped = (aiCircuitTripped as Boolean?) ?: false,
-        aiCircuitTrippedReason = (aiCircuitTrippedReason as String?) ?: ""
+        aiCircuitTrippedReason = (aiCircuitTrippedReason as String?) ?: "",
+        iplocateApiKey = ((iplocateApiKey as String?) ?: "").trim(),
+        reduceParticleMotion = (reduceParticleMotion as Boolean?) ?: false
     )
 
     /** 判断是否启用了应用内网络锁（含 AI 防封护盾强行联动）。 */

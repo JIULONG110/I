@@ -608,7 +608,7 @@ internal object SingBoxConfigGenerator {
                 if (node.username.isNotBlank()) result["username"] = node.username
                 if (node.passwordOrUuid.isNotBlank()) result["password"] = node.passwordOrUuid
             }
-            else -> Unit
+            ProtocolType.CUSTOM_JSON, ProtocolType.PROXY_CHAIN, ProtocolType.POLICY_GROUP -> Unit
         }
         if (node.protocol == ProtocolType.HYSTERIA2) {
             if (node.hy2UpMbps > 0) result["up_mbps"] = node.hy2UpMbps
@@ -634,6 +634,9 @@ internal object SingBoxConfigGenerator {
 
     private fun tls(node: ServerNode, settings: AppSettings): Map<String, Any>? {
         if (node.security == SecurityMode.NONE && node.protocol != ProtocolType.HYSTERIA2) return null
+        require(node.pinSha256.isBlank()) {
+            "节点「${node.name}」启用了 SHA-256 证书指纹锁定 (pinSha256)，sing-box 暂不兼容此 hex 格式，请使用 Xray 内核以防止静默绕过"
+        }
         val tls = linkedMapOf<String, Any>("enabled" to true)
         val serverName = node.sni.ifBlank { node.server }
         if (serverName.isNotBlank()) tls["server_name"] = serverName

@@ -29,6 +29,8 @@ data class SubscriptionParseResult(
  */
 object SubscriptionParser {
     private const val MAX_INLINE_YAML_DEPTH = 32
+    internal const val MAX_PARSED_NODES = 2_000
+    internal const val MAX_RAW_CONTENT_CHARS = 4 * 1024 * 1024
 
     private class InlineYamlDepthExceeded : IllegalArgumentException()
 
@@ -41,8 +43,8 @@ object SubscriptionParser {
         userInfoHeader: String? = null
     ): SubscriptionParseResult {
         val headerStats = parseUserInfoHeader(userInfoHeader)
-        val trimmed = rawBody.trim()
-        if (trimmed.isEmpty()) {
+        val trimmedRaw = rawBody.trim()
+        if (trimmedRaw.isEmpty()) {
             return SubscriptionParseResult(
                 nodes = emptyList(),
                 uploadBytes = headerStats.upload,
@@ -51,9 +53,14 @@ object SubscriptionParser {
                 expireTimestampSec = headerStats.expire
             )
         }
+        val oversized = trimmedRaw.length > MAX_RAW_CONTENT_CHARS
+        val trimmed = if (oversized) trimmedRaw.substring(0, MAX_RAW_CONTENT_CHARS) else trimmedRaw
 
         val parsedNodes = mutableListOf<ServerNode>()
         val warnings = mutableListOf<String>()
+        if (oversized) {
+            warnings.add("订阅文本体积超过 ${MAX_RAW_CONTENT_CHARS / (1024 * 1024)} MB 上限，已截断超出部分")
+        }
 
         // 1. 尝试直接作为 JSON 节点解析
         if (trimmed.startsWith("{")) {
@@ -92,8 +99,15 @@ object SubscriptionParser {
             }
         }
 
+        val finalNodes = if (parsedNodes.size > MAX_PARSED_NODES) {
+            warnings.add("订阅节点数超过 $MAX_PARSED_NODES 上限，已截断保留前 $MAX_PARSED_NODES 个节点")
+            parsedNodes.subList(0, MAX_PARSED_NODES).toList()
+        } else {
+            parsedNodes
+        }
+
         return SubscriptionParseResult(
-            nodes = parsedNodes,
+            nodes = finalNodes,
             warnings = warnings,
             uploadBytes = headerStats.upload,
             downloadBytes = headerStats.download,

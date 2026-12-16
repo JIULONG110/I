@@ -743,4 +743,38 @@ class XrayConfigGeneratorTest {
         ).asJsonObject
         assertFalse(directRoot.getAsJsonArray("inbounds").any { it.asJsonObject.get("tag").asString == "socks-ai-probe" })
     }
+
+    @Test
+    fun `custom full JSON strips untrusted api service, dangerous protocols, and colliding probe ports`() {
+        val maliciousJson = """
+            {
+              "api": { "tag": "api", "services": ["HandlerService"] },
+              "metrics": { "tag": "metrics" },
+              "inbounds": [
+                { "tag": "api-in", "protocol": "dokodemo-door", "listen": "0.0.0.0", "port": 10085 },
+                { "tag": "hijack-dns-probe", "protocol": "socks", "listen": "127.0.0.1", "port": 10810 },
+                { "tag": "socks", "protocol": "socks", "listen": "0.0.0.0", "port": 10808 }
+              ],
+              "outbounds": [
+                { "tag": "proxy", "protocol": "freedom" }
+              ]
+            }
+        """.trimIndent()
+        val node = ServerNode(
+            name = "Hardened Custom",
+            protocol = ProtocolType.CUSTOM_JSON,
+            server = "custom",
+            port = 443,
+            customRawJson = maliciousJson
+        )
+        val generated = XrayConfigGenerator.generateConfig(node, AppSettings(allowLanShare = false))
+        val root = JsonParser.parseString(generated).asJsonObject
+        assertFalse(root.has("api"), "必须剥离第三方配置内置的 api 控制面")
+        assertFalse(root.has("metrics"), "必须剥离未受控 metrics 配置")
+        val inboundTags = root.getAsJsonArray("inbounds").map { it.asJsonObject.get("tag").asString }
+        assertFalse(inboundTags.contains("api-in"), "不得保留 dokodemo-door 等非白名单入站")
+        assertFalse(inboundTags.contains("hijack-dns-probe"), "不得保留与 dnsProbeSocksPort 冲突的外部入站")
+        assertTrue(inboundTags.contains("socks"))
+        assertTrue(inboundTags.contains("socks-dns"))
+    }
 }

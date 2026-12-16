@@ -1,10 +1,13 @@
 package com.iproxy.app.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +56,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -139,6 +145,16 @@ fun SettingsScreen(
     var speedUrl by remember(settings.speedTestUrl) { mutableStateOf(settings.speedTestUrl) }
     var showImportBackupDialog by remember { mutableStateOf(false) }
     var showAiNodePickerDialog by remember { mutableStateOf(false) }
+    var iplocateKeyInput by remember(settings.iplocateApiKey) { mutableStateOf(settings.iplocateApiKey) }
+    var showIplocateKeyPlain by remember { mutableStateOf(false) }
+    var pendingExportMode by remember { mutableStateOf<BackupExportMode?>(null) }
+    var exportPasswordInput by remember { mutableStateOf("") }
+    var showExportPasswordPlain by remember { mutableStateOf(false) }
+    var pendingSafExportPassword by remember { mutableStateOf("") }
+    var pendingEncryptedBackupPayload by remember { mutableStateOf<String?>(null) }
+    var importPasswordInput by remember { mutableStateOf("") }
+    var showImportPasswordPlain by remember { mutableStateOf(false) }
+    var importPasswordError by remember { mutableStateOf<String?>(null) }
     val eligibleAiNodes = remember(nodes) {
         nodes.filter { AiShieldPolicy.isEligibleDedicatedNode(it) }
     }
@@ -151,23 +167,61 @@ fun SettingsScreen(
     // 设置页不加载任一原生内核；切换内核后只在连接时初始化选中的内核。
     val coreVersion = if (settings.proxyCore == ProxyCore.SING_BOX) "sing-box" else "Xray-core"
 
+    fun handleBackupImportPayload(
+        rawJson: String,
+        onBeforeEncryptedPrompt: () -> Unit = {},
+        onPlainValidationSuccess: () -> Unit = {},
+        onPlainError: (String) -> Unit = { onShowMessage(it) }
+    ) {
+        val trimmed = rawJson.trim()
+        if (BackupFileCodec.isEncryptedBackup(trimmed)) {
+            onBeforeEncryptedPrompt()
+            pendingEncryptedBackupPayload = trimmed
+            importPasswordInput = ""
+            showImportPasswordPlain = false
+            importPasswordError = null
+        } else {
+            val validJson = BackupFileCodec.validateBackupJson(trimmed).getOrElse { err ->
+                onPlainError(err.message ?: "备份格式无效")
+                return
+            }
+            onPlainValidationSuccess()
+            onImportBackup(validJson)
+        }
+    }
+
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupFileCodec.MIME_TYPE_JSON)
     ) { uri: Uri? ->
+        val exportPwd = pendingSafExportPassword
+        pendingSafExportPassword = ""
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             isExportingBackup = true
             try {
+                val json = withContext(Dispatchers.IO) { onExportBackup() }
+                val payload = if (exportPwd.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        BackupFileCodec.encryptBackupJson(json, exportPwd)
+                    }
+                } else {
+                    json
+                }
                 withContext(Dispatchers.IO) {
-                    val json = onExportBackup()
                     val outputStream = context.contentResolver.openOutputStream(uri)
                         ?: error("无法写入所选文件")
                     outputStream.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.write(payload.toByteArray(Charsets.UTF_8))
                         out.flush()
                     }
                 }
-                onShowMessage("已导出全部节点与配置备份文件")
+                onShowMessage(
+                    if (exportPwd.isNotEmpty()) {
+                        "已导出 AES-256-GCM 加密备份文件"
+                    } else {
+                        "已导出全部节点与配置备份文件（明文 JSON）"
+                    }
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -185,14 +239,14 @@ fun SettingsScreen(
         scope.launch {
             isImportingBackup = true
             try {
-                val validJson = withContext(Dispatchers.IO) {
+                val rawJson = withContext(Dispatchers.IO) {
                     val inputStream = context.contentResolver.openInputStream(uri)
                         ?: error("无法打开所选文件")
                     inputStream.use { input ->
-                        BackupFileCodec.readAndValidateBackup(input).getOrThrow()
+                        BackupFileCodec.readBoundedUtf8(input)
                     }
                 }
-                onImportBackup(validJson)
+                handleBackupImportPayload(rawJson)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -308,6 +362,12 @@ fun SettingsScreen(
                 subtitle = "将 TLS 握手分片发送以降低特定网络干扰",
                 checked = settings.enableFragment,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(enableFragment = v) } }
+            )
+            SettingToggleRow(
+                title = "减弱玻璃粒子动效",
+                subtitle = "关闭背景与按钮的持续流光粒子动画，降低 GPU 发热与电量消耗",
+                checked = settings.reduceParticleMotion,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(reduceParticleMotion = v) } }
             )
         }
 
@@ -469,6 +529,81 @@ fun SettingsScreen(
                         }
                     }
                 )
+
+                GlassDivider()
+
+                Text(
+                    text = "IP 纯净度 HTTPS 增强（可选）",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ProtoTextPrimary
+                )
+                Text(
+                    text = "全链路已彻底禁用明文 HTTP，默认使用 100% HTTPS 定位源（ipwho.is / ip.sb）。填入个人免费 iplocate.io API Key（1000 次/天）即可启用加密 HTTPS 住宅/机房/代理识别；留空则仅显示归属地。",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = ProtoTextSubtle
+                )
+                GlassTextField(
+                    value = iplocateKeyInput,
+                    onValueChange = { iplocateKeyInput = it },
+                    label = "iplocate.io API Key（留空即跳过托管检测）",
+                    placeholder = "可选，粘贴你的个人 Key",
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showIplocateKeyPlain) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        Box(modifier = Modifier.padding(end = 6.dp)) {
+                            GlassGhostButton(
+                                onClick = { showIplocateKeyPlain = !showIplocateKeyPlain },
+                                cornerRadius = 8.dp
+                            ) {
+                                Text(
+                                    text = if (showIplocateKeyPlain) "隐藏" else "显示",
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassSecondaryButton(
+                        onClick = {
+                            val trimmed = iplocateKeyInput.trim()
+                            iplocateKeyInput = trimmed
+                            onUpdateSettings { it.copy(iplocateApiKey = trimmed) }
+                            onShowMessage(
+                                if (trimmed.isNotEmpty()) {
+                                    "已保存个人 iplocate.io API Key，下次检测将走 HTTPS 校验纯净度"
+                                } else {
+                                    "已清空 iplocate.io Key，将仅使用基础 HTTPS 定位源"
+                                }
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("保存 Key", fontWeight = FontWeight.SemiBold)
+                    }
+                    if (settings.iplocateApiKey.isNotBlank() || iplocateKeyInput.isNotBlank()) {
+                        GlassGhostButton(
+                            onClick = {
+                                iplocateKeyInput = ""
+                                onUpdateSettings { it.copy(iplocateApiKey = "") }
+                                onShowMessage("已移除 iplocate.io API Key")
+                            }
+                        ) {
+                            Text("清空")
+                        }
+                    }
+                }
 
                 GlassDivider()
 
@@ -1050,7 +1185,9 @@ fun SettingsScreen(
                     ) {
                         GlassActionButton(
                             onClick = {
-                                exportBackupLauncher.launch(BackupFileCodec.defaultBackupFileName())
+                                exportPasswordInput = ""
+                                showExportPasswordPlain = false
+                                pendingExportMode = BackupExportMode.SAF_FILE
                             },
                             enabled = !isBackupBusy,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
@@ -1106,28 +1243,18 @@ fun SettingsScreen(
                 GlassDivider()
                 UtilityActionRow(
                     title = "导出全部节点与配置备份",
-                    subtitle = "复制备份 JSON 到剪贴板",
+                    subtitle = "复制明文或口令加密的备份 JSON 到剪贴板",
                     enabled = !isBackupBusy,
                     onClick = {
-                        scope.launch {
-                            isExportingBackup = true
-                            try {
-                                val json = withContext(Dispatchers.IO) { onExportBackup() }
-                                onCopyText(json, "已导出全部节点与设置备份 JSON 到剪贴板")
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                onShowMessage("导出备份失败：${t.message?.takeIf { it.isNotBlank() } ?: "未知错误"}")
-                            } finally {
-                                isExportingBackup = false
-                            }
-                        }
+                        exportPasswordInput = ""
+                        showExportPasswordPlain = false
+                        pendingExportMode = BackupExportMode.CLIPBOARD
                     }
                 )
                 GlassDivider()
                 UtilityActionRow(
                     title = "从备份 JSON 恢复配置",
-                    subtitle = "手动粘贴已导出的 JSON 文本",
+                    subtitle = "粘贴文本或从剪贴板导入（自动识别加密信封）",
                     enabled = !isBackupBusy,
                     onClick = { showImportBackupDialog = true }
                 )
@@ -1145,7 +1272,11 @@ fun SettingsScreen(
                         color = ProtoTextPrimary
                     )
                     Text(
-                        text = "核心引擎: $coreVersion + hev-socks5-tunnel",
+                        text = if (settings.proxyCore == ProxyCore.SING_BOX) {
+                            "核心引擎: $coreVersion（原生 TUN 直通）"
+                        } else {
+                            "核心引擎: $coreVersion + hev-socks5-tunnel"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = ProtoTextMuted
                     )
@@ -1201,13 +1332,29 @@ fun SettingsScreen(
                         jsonInput = it
                         pasteError = null
                     },
-                    label = "粘贴之前导出的备份 JSON",
+                    label = "粘贴之前导出的备份 JSON（支持加密信封）",
                     singleLine = false,
                     minLines = 5,
                     maxLines = 10,
                     isError = pasteError != null,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                GlassSecondaryButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        if (clipText.isBlank()) {
+                            pasteError = "剪贴板为空，请先复制备份 JSON"
+                        } else {
+                            jsonInput = clipText
+                            pasteError = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("从剪贴板填入", fontWeight = FontWeight.Medium)
+                }
                 if (!pasteError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -1224,17 +1371,230 @@ fun SettingsScreen(
                 GlassActionButton(
                     enabled = jsonInput.trim().startsWith("{"),
                     onClick = {
-                        BackupFileCodec.validateBackupJson(jsonInput)
-                            .onSuccess { validJson ->
-                                onImportBackup(validJson)
-                                showImportBackupDialog = false
-                            }
-                            .onFailure { err ->
-                                pasteError = err.message ?: "备份格式无效，请检查内容"
-                            }
+                        handleBackupImportPayload(
+                            rawJson = jsonInput,
+                            onBeforeEncryptedPrompt = { showImportBackupDialog = false },
+                            onPlainValidationSuccess = { showImportBackupDialog = false },
+                            onPlainError = { msg -> pasteError = msg }
+                        )
                     }
                 ) {
                     Text("确认恢复", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    val activeExportMode = pendingExportMode
+    if (activeExportMode != null) {
+        GlassDialog(
+            onDismissRequest = {
+                exportPasswordInput = ""
+                pendingExportMode = null
+            },
+            title = if (activeExportMode == BackupExportMode.SAF_FILE) {
+                "导出备份文件（可选加密）"
+            } else {
+                "复制备份 JSON（可选加密）"
+            },
+            content = {
+                Text(
+                    text = "留空则直接导出明文 JSON（兼容旧版）；填写口令后将使用 PBKDF2 + AES-256-GCM 加密封装。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = ProtoTextMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                GlassTextField(
+                    value = exportPasswordInput,
+                    onValueChange = { exportPasswordInput = it },
+                    label = "加密口令（留空 = 不加密）",
+                    placeholder = "可选，建议至少 6 位口令",
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showExportPasswordPlain) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        Box(modifier = Modifier.padding(end = 6.dp)) {
+                            GlassGhostButton(
+                                onClick = { showExportPasswordPlain = !showExportPasswordPlain },
+                                cornerRadius = 8.dp
+                            ) {
+                                Text(
+                                    text = if (showExportPasswordPlain) "隐藏" else "显示",
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            buttons = {
+                GlassGhostButton(
+                    onClick = {
+                        exportPasswordInput = ""
+                        pendingExportMode = null
+                    }
+                ) {
+                    Text("取消")
+                }
+                GlassActionButton(
+                    enabled = !isBackupBusy,
+                    onClick = {
+                        val pwd = exportPasswordInput
+                        exportPasswordInput = ""
+                        pendingExportMode = null
+                        if (activeExportMode == BackupExportMode.SAF_FILE) {
+                            pendingSafExportPassword = pwd
+                            exportBackupLauncher.launch(BackupFileCodec.defaultBackupFileName())
+                        } else {
+                            scope.launch {
+                                isExportingBackup = true
+                                try {
+                                    val json = withContext(Dispatchers.IO) { onExportBackup() }
+                                    val payload = if (pwd.isNotEmpty()) {
+                                        withContext(Dispatchers.Default) {
+                                            BackupFileCodec.encryptBackupJson(json, pwd)
+                                        }
+                                    } else {
+                                        json
+                                    }
+                                    onCopyText(
+                                        payload,
+                                        if (pwd.isNotEmpty()) {
+                                            "已复制 AES-256-GCM 加密备份到剪贴板"
+                                        } else {
+                                            "已导出全部节点与设置备份 JSON 到剪贴板"
+                                        }
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    onShowMessage("导出备份失败：${t.message?.takeIf { it.isNotBlank() } ?: "未知错误"}")
+                                } finally {
+                                    isExportingBackup = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (exportPasswordInput.isNotEmpty()) "加密导出" else "明文导出",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        )
+    }
+
+    val encryptedPayload = pendingEncryptedBackupPayload
+    if (encryptedPayload != null) {
+        GlassDialog(
+            onDismissRequest = {
+                pendingEncryptedBackupPayload = null
+                importPasswordInput = ""
+                importPasswordError = null
+            },
+            title = "输入备份解密口令",
+            content = {
+                Text(
+                    text = "检测到 AES-256-GCM 加密备份信封，请输入导出时设置的口令进行解密恢复。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = ProtoTextMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                GlassTextField(
+                    value = importPasswordInput,
+                    onValueChange = {
+                        importPasswordInput = it
+                        importPasswordError = null
+                    },
+                    label = "备份解密口令",
+                    singleLine = true,
+                    isError = importPasswordError != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showImportPasswordPlain) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        Box(modifier = Modifier.padding(end = 6.dp)) {
+                            GlassGhostButton(
+                                onClick = { showImportPasswordPlain = !showImportPasswordPlain },
+                                cornerRadius = 8.dp
+                            ) {
+                                Text(
+                                    text = if (showImportPasswordPlain) "隐藏" else "显示",
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!importPasswordError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = importPasswordError.orEmpty(),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = Color(0xFFFCA5A5)
+                    )
+                }
+            },
+            buttons = {
+                GlassGhostButton(
+                    onClick = {
+                        pendingEncryptedBackupPayload = null
+                        importPasswordInput = ""
+                        importPasswordError = null
+                    }
+                ) {
+                    Text("取消")
+                }
+                GlassActionButton(
+                    enabled = !isImportingBackup,
+                    onClick = {
+                        val pwd = importPasswordInput
+                        if (pwd.isEmpty()) {
+                            importPasswordError = "请输入解密密码"
+                            return@GlassActionButton
+                        }
+                        scope.launch {
+                            isImportingBackup = true
+                            try {
+                                val plainResult = withContext(Dispatchers.Default) {
+                                    BackupFileCodec.decryptBackupJson(encryptedPayload, pwd)
+                                }
+                                plainResult.onSuccess { plainJson ->
+                                    val validJson = BackupFileCodec.validateBackupJson(plainJson).getOrElse { err ->
+                                        importPasswordError = err.message ?: "解密后的备份结构无效"
+                                        return@onSuccess
+                                    }
+                                    pendingEncryptedBackupPayload = null
+                                    importPasswordInput = ""
+                                    importPasswordError = null
+                                    onImportBackup(validJson)
+                                }.onFailure { err ->
+                                    val msg = err.message.orEmpty()
+                                    importPasswordError = when {
+                                        msg.contains("密码") -> msg
+                                        else -> "密码错误或文件已被篡改：$msg"
+                                    }
+                                }
+                            } finally {
+                                isImportingBackup = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isImportingBackup) "解密中…" else "解密并恢复", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -1499,3 +1859,8 @@ private fun UtilityActionRow(
 }
 
 private fun Int.takeIn(min: Int, max: Int): Int? = if (this in min..max) this else null
+
+private enum class BackupExportMode {
+    SAF_FILE,
+    CLIPBOARD
+}

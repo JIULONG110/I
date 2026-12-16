@@ -23,6 +23,7 @@ object CoreNodeEligibility {
                 supports(hop, core, allNodes, visitedIds.toMutableSet())
             }
         }
+        if (node.pinSha256.isNotBlank()) return false
         if (node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN,
                 ProtocolType.SHADOWSOCKS, ProtocolType.HYSTERIA2, ProtocolType.SOCKS, ProtocolType.HTTP)) return false
         return node.protocol !in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN) ||

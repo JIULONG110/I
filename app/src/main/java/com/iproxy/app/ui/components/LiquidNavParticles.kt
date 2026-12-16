@@ -426,12 +426,22 @@ internal object NavParticleField {
  * 避免每秒 60/120 次触发整个页面重组，保持零重组高帧率与可测试空闲判定。
  */
 internal val LocalSharedParticleClockSec = staticCompositionLocalOf<State<Float>?> { null }
+internal val LocalUserReduceMotion = staticCompositionLocalOf { false }
 
 @Composable
-internal fun ProvideParticleAnimationClock(content: @Composable () -> Unit) {
-    val reduceMotion = rememberReduceMotionState()
-    val elapsedState = rememberStandaloneParticleClockState(reduceMotion = reduceMotion)
-    CompositionLocalProvider(LocalSharedParticleClockSec provides elapsedState) {
+internal fun ProvideParticleAnimationClock(
+    reduceMotionOverride: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val inheritedOverride = LocalUserReduceMotion.current
+    val effectiveOverride = inheritedOverride || reduceMotionOverride
+    val systemReduceMotion = rememberReduceMotionState()
+    val effectiveReduceMotion = systemReduceMotion || effectiveOverride
+    val elapsedState = rememberStandaloneParticleClockState(reduceMotion = effectiveReduceMotion)
+    CompositionLocalProvider(
+        LocalUserReduceMotion provides effectiveOverride,
+        LocalSharedParticleClockSec provides elapsedState
+    ) {
         content()
     }
 }
@@ -450,6 +460,7 @@ internal fun isSystemReduceMotionEnabled(context: Context): Boolean {
 @Composable
 internal fun rememberReduceMotionState(): Boolean {
     if (LocalInspectionMode.current) return false
+    if (LocalUserReduceMotion.current) return true
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var reduceMotion by remember(context) { mutableStateOf(isSystemReduceMotionEnabled(context)) }

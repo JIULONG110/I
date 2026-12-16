@@ -392,6 +392,10 @@ object XrayConfigGenerator {
         resolvedHosts: Map<String, List<String>> = emptyMap()
     ): String {
         val clonedRoot = customRoot.deepCopy()
+        // 剥离第三方自定义配置可能携带的控制面 / 遥测端口，仅由宿主策略统一管理
+        clonedRoot.remove("api")
+        clonedRoot.remove("metrics")
+        clonedRoot.remove("policy")
         // 若是单个 outbound 对象而非完整配置，自动包裹进完整模板
         if (!clonedRoot.has("outbounds") && clonedRoot.has("protocol")) {
             val cloned = clonedRoot.apply { addProperty("tag", "proxy") }
@@ -411,20 +415,31 @@ object XrayConfigGenerator {
             return gson.toJson(root)
         }
 
-        val inbounds = if (clonedRoot.has("inbounds") && clonedRoot.get("inbounds").isJsonArray) {
-            clonedRoot.getAsJsonArray("inbounds")
-        } else {
-            buildInbounds(settings).also { clonedRoot.add("inbounds", it) }
-        }
-        inbounds.forEach { elem ->
-            if (!elem.isJsonObject) return@forEach
-            val inboundObj = elem.asJsonObject
-            val tag = inboundObj.get("tag")?.takeIf { it.isJsonPrimitive }?.asString
-            val rawListen = inboundObj.get("listen")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
-            if (tag == "socks-dns" || (!settings.allowLanShare && rawListen !in LOOPBACK_LISTEN_HOSTS)) {
-                inboundObj.addProperty("listen", "127.0.0.1")
+        val dnsProbePort = dnsProbeSocksPort(settings)
+        val aiProbePort = aiProbeSocksPort(settings)
+        val allowedInboundProtocols = setOf("socks", "http")
+        val inbounds = JsonArray()
+        val rawInbounds = clonedRoot.get("inbounds")?.takeIf { it.isJsonArray }?.asJsonArray
+        if (rawInbounds != null) {
+            rawInbounds.forEach { elem ->
+                if (!elem.isJsonObject) return@forEach
+                val inboundObj = elem.asJsonObject
+                val proto = inboundObj.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString?.lowercase().orEmpty()
+                if (proto !in allowedInboundProtocols) return@forEach
+                val port = inboundObj.get("port")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt ?: -1
+                if (port == dnsProbePort || port == aiProbePort) return@forEach
+                val tag = inboundObj.get("tag")?.takeIf { it.isJsonPrimitive }?.asString
+                val rawListen = inboundObj.get("listen")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                if (tag == "socks-dns" || (!settings.allowLanShare && rawListen !in LOOPBACK_LISTEN_HOSTS)) {
+                    inboundObj.addProperty("listen", "127.0.0.1")
+                }
+                inbounds.add(inboundObj)
             }
         }
+        if (inbounds.size() == 0) {
+            buildInbounds(settings).forEach { inbounds.add(it) }
+        }
+        clonedRoot.add("inbounds", inbounds)
         val hasDnsProbeInbound = inbounds.any {
             it.isJsonObject && it.asJsonObject.get("tag")?.asString == "socks-dns"
         }

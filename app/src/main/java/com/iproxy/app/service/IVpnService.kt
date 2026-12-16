@@ -535,8 +535,9 @@ class IVpnService : VpnService() {
      */
     private fun verifySocksInboundReady(port: Int, coreName: String, timeoutMs: Int) {
         val deadlineMs = System.currentTimeMillis() + timeoutMs
+        var backoffMs = 20L
         while (true) {
-            if (userRequestedStop) {
+            if (userRequestedStop || Thread.currentThread().isInterrupted) {
                 error("连接已取消")
             }
             val remainingMs = (deadlineMs - System.currentTimeMillis()).toInt()
@@ -544,10 +545,18 @@ class IVpnService : VpnService() {
                 CoreLogBuffer.i(TAG, "$coreName 本地 SOCKS5 入站已就绪 (127.0.0.1:$port, noauth=OK)")
                 return
             }
-            if (System.currentTimeMillis() >= deadlineMs) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs >= deadlineMs) {
                 break
             }
-            Thread.sleep(50L)
+            val sleepMs = minOf(backoffMs, (deadlineMs - nowMs).coerceAtLeast(1L))
+            try {
+                Thread.sleep(sleepMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                error("连接已取消")
+            }
+            backoffMs = (backoffMs * 2L).coerceAtMost(80L)
         }
         error("$coreName 本地入站未就绪 (127.0.0.1:$port)：连接失败")
     }
@@ -730,11 +739,21 @@ class IVpnService : VpnService() {
         confFile.writeText(buildHevTunnelConfigYaml(settings))
 
         val started = TProxyService.TProxyStartService(confFile.absolutePath, tunFd)
-        val running = if (started) {
-            Thread.sleep(80L)
-            runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
-        } else {
-            false
+        var running = false
+        if (started) {
+            val pollDeadlineMs = SystemClock.elapsedRealtime() + 160L
+            while (SystemClock.elapsedRealtime() < pollDeadlineMs && !userRequestedStop) {
+                if (runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)) {
+                    running = true
+                    break
+                }
+                try {
+                    Thread.sleep(20L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
         }
         hevRunning = started && running
         CoreLogBuffer.i(
@@ -746,11 +765,28 @@ class IVpnService : VpnService() {
 
     private fun ensureSingBoxRuleDirectory(): File {
         val directory = File(filesDir, "sing-box/rules").apply { mkdirs() }
-        listOf("geoip-cn.srs", "geosite-cn.srs", "geosite-category-ads-all.srs").forEach { name ->
+        val expectedFiles = listOf("geoip-cn.srs", "geosite-cn.srs", "geosite-category-ads-all.srs")
+        val stampFile = File(directory, ".srs_version")
+        val expectedStamp = com.iproxy.app.BuildConfig.VERSION_CODE.toString()
+        val cacheValid = runCatching {
+            stampFile.exists() &&
+                stampFile.readText().trim() == expectedStamp &&
+                expectedFiles.all { File(directory, it).let { f -> f.exists() && f.length() > 0L } }
+        }.getOrDefault(false)
+        if (cacheValid) return directory
+
+        expectedFiles.forEach { name ->
+            val outFile = File(directory, name)
+            val tmpFile = File(directory, "$name.tmp")
             assets.open("singbox/$name").use { input ->
-                File(directory, name).outputStream().use { output -> input.copyTo(output) }
+                tmpFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
             }
         }
+        runCatching { stampFile.writeText(expectedStamp) }
         return directory
     }
 
@@ -799,6 +835,7 @@ class IVpnService : VpnService() {
             val generation = activeCoreGeneration
             var lastWatchdogMs = SystemClock.elapsedRealtime()
             val powerManager = getSystemService(PowerManager::class.java)
+            var lastHadTraffic = true
 
             while (isActive) {
                 val isInteractive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
@@ -834,15 +871,21 @@ class IVpnService : VpnService() {
                 totalUp += sampleUp
                 totalDown += sampleDown
 
-                updateState(
-                    _runtimeState.value.copy(
-                        uplinkSpeedBps = sampleUp,
-                        downlinkSpeedBps = sampleDown,
-                        totalUplinkBytes = totalUp,
-                        totalDownlinkBytes = totalDown
+                val hasTraffic = sampleUp > 0L || sampleDown > 0L
+                if (hasTraffic || lastHadTraffic) {
+                    lastHadTraffic = hasTraffic
+                    updateState(
+                        _runtimeState.value.copy(
+                            uplinkSpeedBps = sampleUp,
+                            downlinkSpeedBps = sampleDown,
+                            totalUplinkBytes = totalUp,
+                            totalDownlinkBytes = totalDown
+                        )
                     )
-                )
-                refreshTubeNotification(_runtimeState.value)
+                    if (isInteractive) {
+                        refreshTubeNotification(_runtimeState.value)
+                    }
+                }
 
                 // 看门狗：按固定时间窗口确认转发链路与 SOCKS 入站存活（sing-box 原生直通校验引擎存活，Xray 校验 hev）
                 val now = SystemClock.elapsedRealtime()
@@ -1199,6 +1242,9 @@ class IVpnService : VpnService() {
         }
         val text = nodeText to speedText
         if (lastTubeText == text) return
+        val powerManager = getSystemService(PowerManager::class.java)
+        val isInteractive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+        if (!isInteractive && state.status == VpnStatus.CONNECTED) return
         val now = System.currentTimeMillis()
         if (lastTubeText != null && now - lastTubeNotifyMs < TUBE_TEXT_MIN_INTERVAL_MS) return
         lastTubeText = text

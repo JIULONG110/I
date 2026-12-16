@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -780,6 +781,8 @@ fun GlassTextField(
     maxLines: Int = if (singleLine) 1 else 6,
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
     denseParticles: Boolean = false,
     capsuleHeight: Dp? = null
 ) {
@@ -812,6 +815,7 @@ fun GlassTextField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 keyboardOptions = keyboardOptions,
+                visualTransformation = visualTransformation,
                 textStyle = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 11.sp,
                     color = ProtoTextPrimary
@@ -871,11 +875,13 @@ fun GlassTextField(
             leadingIcon = leadingIcon?.let { icon ->
                 { Icon(imageVector = icon, contentDescription = null, tint = Color(0xFF4BE8FF)) }
             },
+            trailingIcon = trailingIcon,
             singleLine = singleLine,
             minLines = minLines,
             maxLines = maxLines,
             isError = isError,
             keyboardOptions = keyboardOptions,
+            visualTransformation = visualTransformation,
             shape = shape,
             colors = prototypeTextFieldColors(),
             modifier = Modifier.fillMaxWidth()

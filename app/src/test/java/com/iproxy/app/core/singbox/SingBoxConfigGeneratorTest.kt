@@ -652,4 +652,28 @@ class SingBoxConfigGeneratorTest {
             assertEquals(0, process.waitFor(), output)
         }
     }
+
+    @Test
+    fun `pinSha256 nodes fail closed on sing-box core and eligibility check`() {
+        val pinnedNode = ServerNode(
+            id = "pinned-1",
+            name = "Pinned VLESS",
+            protocol = ProtocolType.VLESS,
+            server = "203.0.113.55",
+            port = 443,
+            passwordOrUuid = "c7a1e454-56c4-4093-a90c-a124b699cc0d",
+            security = SecurityMode.TLS,
+            sni = "pinned.example.com",
+            pinSha256 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        )
+        org.junit.jupiter.api.Assertions.assertFalse(
+            CoreNodeEligibility.supports(pinnedNode, ProxyCore.SING_BOX)
+        )
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            SingBoxConfigGenerator.generate(
+                node = pinnedNode,
+                settings = AppSettings(proxyCore = ProxyCore.SING_BOX)
+            )
+        }
+    }
 }

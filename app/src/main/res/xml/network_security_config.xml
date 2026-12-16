@@ -2,9 +2,8 @@
 <network-security-config>
     <!-- 默认禁止全局明文 HTTP，防 MITM 劫持与降级攻击 -->
     <base-config cleartextTrafficPermitted="false" />
-    <!-- 仅对必须走 HTTP 的 ip-api.com 免费接口及本机回环地址放行明文（本地转换服务/测试） -->
+    <!-- 仅放行本机回环地址（本地自检探测/测试服务），公网地理与纯净度接口全部强制走 HTTPS -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">ip-api.com</domain>
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">10.0.2.2</domain>

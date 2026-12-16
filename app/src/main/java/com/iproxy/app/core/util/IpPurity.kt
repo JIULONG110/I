@@ -1,7 +1,7 @@
 package com.iproxy.app.core.util
 
 /**
- * 出口 IP 纯净度：拿 ip-api.com 的 hosting / proxy 标记判断该 IP 是
+ * 出口 IP 纯净度：依据加密 HTTPS IP 情报源（如用户选填的个人 iplocate.io API Key）提供的 hosting / proxy 标记判断该 IP 是
  * 机房 IP 还是住宅 IP。机房 IP（托管/数据中心）更容易被 AI 与流媒体
  * 服务限制；住宅 IP（住宅/商业宽带）纯净度更高。
  *
@@ -18,8 +18,8 @@ enum class IpPurity {
         /**
          * 纯函数：只根据输入算结论，不联网，方便单元测试。
          *
-         * @param hosting ip-api 的 hosting 标记（true = 机房/托管；false = 非机房；null = 未拿到）
-         * @param proxy ip-api 的 proxy 标记（true = 该 IP 被标记为已知代理）
+         * @param hosting HTTPS 情报源（如 iplocate.io）或覆写测试接口的 hosting 标记（true = 机房/托管；false = 非机房；null = 未拿到）
+         * @param proxy HTTPS 情报源或覆写测试接口的 proxy 标记（true = 该 IP 被标记为已知代理）
          */
         fun decide(
             hosting: Boolean?,

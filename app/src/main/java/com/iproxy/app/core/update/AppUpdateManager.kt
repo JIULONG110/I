@@ -22,6 +22,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class ReleaseAsset(
@@ -184,9 +185,17 @@ class AppUpdateManager(private val context: Context) {
                     if (partFile.length() < 100_000L) {
                         error("下载的 APK 文件体积异常 (${partFile.length()} bytes)")
                     }
-                    // 预解析 APK 包结构，拦截镜像站返回错误页面或截断文件；后续仍会由 verifyApkForInstall 强校验签名
+                    // 预解析 APK 包结构并校验发布签名信任锚，防止恶意或截断 APK 落盘；安装前还会校验版本兼容性
                     val archiveInfo = readPackageArchiveInfo(partFile)
                         ?: error("下载的 APK 文件解析失败或未下载完整")
+                    if (archiveInfo.packageName != context.packageName) {
+                        error("下载的 APK 包名不匹配 (${archiveInfo.packageName})")
+                    }
+                    val archiveSigners = extractSignerSha256Set(archiveInfo)
+                    val trustedSigner = resolveExpectedSignerSha256()
+                    if (!signerMatchesTrustAnchor(archiveSigners, trustedSigner)) {
+                        error("下载的 APK 未通过正式发布签名信任校验，已拒绝保存")
+                    }
 
                     if (targetFile.exists()) targetFile.delete()
                     if (!partFile.renameTo(targetFile)) {
@@ -264,6 +273,16 @@ class AppUpdateManager(private val context: Context) {
             if (!apkFile.exists()) {
                 error("安装包文件不存在，请重新下载")
             }
+            val archiveInfo = readPackageArchiveInfo(apkFile)
+                ?: error("安装包解析失败，文件可能已损坏或不完整")
+            if (archiveInfo.packageName != context.packageName) {
+                error("安装包应用标识不匹配 (${archiveInfo.packageName})")
+            }
+            val archiveSigners = extractSignerSha256Set(archiveInfo)
+            val trustedSigner = resolveExpectedSignerSha256()
+            if (!signerMatchesTrustAnchor(archiveSigners, trustedSigner)) {
+                error("安装包未通过正式发布签名信任校验，禁止导出")
+            }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 error("当前系统版本低于 Android 10，请点击「浏览器下载」获取安装包")
             }
@@ -316,12 +335,7 @@ class AppUpdateManager(private val context: Context) {
         val archiveInfo = readPackageArchiveInfo(apkFile)
             ?: return ApkCompatibilityResult.Invalid("安装包解析失败，文件可能已损坏或不完整")
         val archiveSigners = extractSignerSha256Set(archiveInfo)
-        val trustedSigner = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P &&
-            BuildConfig.EXPECTED_RELEASE_SIGNER_SHA256.isNotBlank()) {
-            LEGACY_SIGNER_SHA256
-        } else {
-            BuildConfig.EXPECTED_RELEASE_SIGNER_SHA256
-        }
+        val trustedSigner = resolveExpectedSignerSha256()
         if (!signerMatchesTrustAnchor(archiveSigners, trustedSigner)) {
             return ApkCompatibilityResult.Invalid("安装包不是受信任的正式发布签名")
         }
@@ -488,8 +502,28 @@ class AppUpdateManager(private val context: Context) {
         private const val GITHUB_REPO = "I"
         // API 26-27 can only verify the legacy v2 signer in the rotation bridge APK.
         private const val LEGACY_SIGNER_SHA256 = "F9824C445C379D297B1F4149D6A9C3BA5069DA24AAF31A114970B54531AA72A2"
-        internal fun signerMatchesTrustAnchor(signers: Set<String>, expected: String): Boolean =
-            signers.isNotEmpty() && (expected.isBlank() || expected in signers)
+
+        /**
+         * 解析当前构建环境对应的正式签名 SHA-256 信任锚。
+         * 当未注入发布签名指纹时返回空串，配合 [signerMatchesTrustAnchor] 强制 fail-closed。
+         */
+        internal fun resolveExpectedSignerSha256(
+            sdkInt: Int = Build.VERSION.SDK_INT,
+            configuredExpected: String = BuildConfig.EXPECTED_RELEASE_SIGNER_SHA256
+        ): String {
+            val normalized = configuredExpected.trim().uppercase(Locale.ROOT)
+            if (normalized.isBlank()) return ""
+            return if (sdkInt < Build.VERSION_CODES.P) LEGACY_SIGNER_SHA256 else normalized
+        }
+
+        /**
+         * Fail-Closed 校验安装包签名指纹：期望签名锚为空或实际签名为空时一律拒绝放行。
+         */
+        internal fun signerMatchesTrustAnchor(signers: Set<String>, expected: String): Boolean {
+            val normalizedExpected = expected.trim().uppercase(Locale.ROOT)
+            if (normalizedExpected.isBlank() || signers.isEmpty()) return false
+            return signers.any { it.trim().equals(normalizedExpected, ignoreCase = true) }
+        }
         const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
         private const val RELEASES_LATEST_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"

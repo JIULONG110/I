@@ -20,6 +20,7 @@ internal object VpnProcessBridge {
     private const val STORE_ID = "vpn_process_bridge"
     private const val KEY_EPOCH = "epoch"
     private const val KEY_STATE = "state"
+    private const val KEY_STATE_ENVELOPE = "state_envelope"
     private const val KEY_PID = "pid"
     private const val KEY_STATE_EPOCH = "state_epoch"
     private const val KEY_PENDING_SWITCH = "pending_switch"
@@ -38,6 +39,12 @@ internal object VpnProcessBridge {
         val previousCore: ProxyCore,
         val reconnect: Boolean,
         val recoveryAttempts: Int = 0
+    )
+
+    private data class PublishedStateEnvelope(
+        val epoch: Long,
+        val pid: Int,
+        val state: VpnRuntimeState
     )
 
     private fun store(context: Context): MMKV {
@@ -82,12 +89,11 @@ internal object VpnProcessBridge {
     }
 
     fun publishState(context: Context, state: VpnRuntimeState, epoch: Long) {
+        val pid = Process.myPid()
+        val envelopeJson = gson.toJson(PublishedStateEnvelope(epoch = epoch, pid = pid, state = state))
         val json = gson.toJson(state)
-        store(context).apply {
-            encode(KEY_STATE, json)
-            encode(KEY_PID, Process.myPid())
-            encode(KEY_STATE_EPOCH, epoch)
-        }
+        // 先单 key 原子写入完整信封，彻底消除并发跨进程读到半更新撕裂状态的竞态
+        store(context).encode(KEY_STATE_ENVELOPE, envelopeJson)
         context.sendBroadcast(Intent(context, VpnProcessEventReceiver::class.java).apply {
             action = ACTION_STATE
             putExtra(EXTRA_EPOCH, epoch)
@@ -106,7 +112,21 @@ internal object VpnProcessBridge {
 
     fun restoredState(context: Context): VpnRuntimeState {
         val kv = store(context)
-        if (kv.decodeLong(KEY_STATE_EPOCH, -1L) != epoch(context)) return VpnRuntimeState()
+        val currentEpoch = epoch(context)
+        kv.decodeString(KEY_STATE_ENVELOPE)?.let { rawEnvelope ->
+            val envelope = runCatching {
+                gson.fromJson(rawEnvelope, PublishedStateEnvelope::class.java)
+            }.getOrNull()
+            if (envelope != null &&
+                envelope.epoch == currentEpoch &&
+                envelope.pid > 0 &&
+                isVpnProcessAlive(context, envelope.pid)
+            ) {
+                return envelope.state
+            }
+            return VpnRuntimeState()
+        }
+        if (kv.decodeLong(KEY_STATE_EPOCH, -1L) != currentEpoch) return VpnRuntimeState()
         val pid = kv.decodeInt(KEY_PID, -1)
         if (pid <= 0 || !isVpnProcessAlive(context, pid)) return VpnRuntimeState()
         return runCatching {

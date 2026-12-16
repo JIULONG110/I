@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.iproxy.app.ui.components.LocalUserReduceMotion
 import com.iproxy.app.ui.components.AppUpdateDialog
 import com.iproxy.app.ui.components.BlueConstellationParticlesCanvas
 import com.iproxy.app.ui.components.ColdOpenSplash
@@ -251,45 +254,48 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    IProxyTheme {
-        if (showColdOpenSplash) {
-            ColdOpenSplash(
-                onFinished = {
-                    ColdOpenSplashGate.finished = true
-                    showColdOpenSplash = false
-                }
-            )
-            return@IProxyTheme
-        }
-        LiquidBackdrop(status = runtimeState.status) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                when {
-                    showQrScanner -> {
-                        QrScanScreen(
-                            onScanned = { scanned ->
-                                showQrScanner = false
-                                viewModel.importFromText(scanned)
-                                currentTab = 1
-                            },
-                            onScanError = { err ->
-                                scope.launch { snackbarHostState.showSnackbar(err) }
-                            },
-                            onBack = { showQrScanner = false }
-                        )
+    CompositionLocalProvider(LocalUserReduceMotion provides settings.reduceParticleMotion) {
+        IProxyTheme {
+            if (showColdOpenSplash) {
+                ColdOpenSplash(
+                    onFinished = {
+                        ColdOpenSplashGate.finished = true
+                        showColdOpenSplash = false
                     }
-                    showPerAppSelector -> {
-                        PerAppSelectorScreen(
-                            apps = installedApps,
-                            isLoading = isLoadingApps,
-                            selectedPackages = settings.selectedAppPackages,
-                            onLoadApps = { viewModel.loadInstalledAppsIfNeeded() },
-                            onTogglePackage = { viewModel.toggleAppSelection(it) },
-                            onBack = { showPerAppSelector = false }
-                        )
-                    }
-                    else -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when (currentTab) {
+                )
+                return@IProxyTheme
+            }
+            LiquidBackdrop(status = runtimeState.status) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when {
+                        showQrScanner -> {
+                            QrScanScreen(
+                                onScanned = { scanned ->
+                                    showQrScanner = false
+                                    viewModel.importFromText(scanned)
+                                    currentTab = 1
+                                },
+                                onScanError = { err ->
+                                    scope.launch { snackbarHostState.showSnackbar(err) }
+                                },
+                                onBack = { showQrScanner = false }
+                            )
+                        }
+                        showPerAppSelector -> {
+                            PerAppSelectorScreen(
+                                apps = installedApps,
+                                isLoading = isLoadingApps,
+                                selectedPackages = settings.selectedAppPackages,
+                                onLoadApps = { viewModel.loadInstalledAppsIfNeeded() },
+                                onTogglePackage = { viewModel.toggleAppSelection(it) },
+                                onBack = { showPerAppSelector = false }
+                            )
+                        }
+                        else -> {
+                            val tabStateHolder = rememberSaveableStateHolder()
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                tabStateHolder.SaveableStateProvider(key = currentTab) {
+                                    when (currentTab) {
                                 0 -> HomeScreen(
                                     runtimeState = runtimeState,
                                     nodes = nodes,
@@ -384,6 +390,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
                                 )
+                                }
                             }
 
                             SnackbarHost(
@@ -475,6 +482,7 @@ fun IProxyAppRoot(viewModel: MainViewModel = viewModel()) {
                     )
                 }
             }
+        }
         }
     }
 }
